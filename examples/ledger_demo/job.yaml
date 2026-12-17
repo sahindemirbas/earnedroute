@@ -1,0 +1,23 @@
+# Small job for the ledger demo. No routes are named, so the deterministic
+# fallback picks the roster default for each task type, after the ledger has
+# removed demoted routes.
+name: ledger-demo-job
+goal: Parse a delivery line, write a helper function and a short note for the store manager.
+budget_usd: 0.10
+max_iterations: 30
+subtasks:
+  - id: extract
+    task_type: extraction
+    prompt: >
+      Extract the SKU, quantity and unit price from this delivery line:
+      "FB-1042 oat milk 1L, 24 units at 1.35 EUR".
+  - id: code
+    task_type: coding
+    depends_on: [extract]
+    prompt: >
+      Write a Python function line_total(quantity, unit_price) that returns the line total
+      rounded to two decimals.
+  - id: note
+    task_type: drafting
+    depends_on: [extract]
+    prompt: Write a two sentence note to the store manager about this delivery line.

@@ -1,7 +1,6 @@
 # Evaluation task. All names and figures are synthetic.
 id: rsn_margin
-capability: reasoning
-difficulty: high
+task_type: reasoning
 max_tokens: 300
 input: 'A dish sells for 14.00 EUR excluding VAT. Ingredient cost is 3.85 EUR and packaging 0.35 EUR.
 

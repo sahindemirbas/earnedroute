@@ -4,7 +4,7 @@ from earnedroute.providers import MockProvider, MockScenario
 from earnedroute.providers.base import AuthError, CompletionRequest, Provider, ProviderError
 from earnedroute.resilience import AllModelsFailed, RateLimiter, ResilientCaller, RetryPolicy
 
-from .conftest import make_matrix, model
+from .conftest import make_roster, route
 
 
 class FailingProvider(Provider):
@@ -20,7 +20,7 @@ class FailingProvider(Provider):
 
 
 def chain():
-    m = make_matrix(model("first", "alpha", 1, 1, review=0.9), model("second", "beta", 2, 2, review=0.9))
+    m = make_roster(route("first", "alpha", 1, 1, 1, ["review"]), route("second", "beta", 1, 2, 2, ["review"]))
     return [m.get("first"), m.get("second")]
 
 
@@ -34,7 +34,7 @@ def test_retry_backoff_without_real_sleep():
     caller = ResilientCaller({"mock": provider}, RetryPolicy(max_attempts=3, base_delay_s=0.5),
                              sleep=sleeps.append)
     outcome = caller.call(chain(), build)
-    assert outcome.spec.name == "first"
+    assert outcome.route.name == "first"
     assert sleeps == [0.5, 1.0]
     assert [a.outcome for a in outcome.attempts] == ["timeout", "timeout", "ok"]
 
@@ -44,7 +44,7 @@ def test_failover_after_rate_limit_exhausts_retries():
     provider = MockProvider({"first": MockScenario(rate_limit_times=10, retry_after=2.0)})
     caller = ResilientCaller({"mock": provider}, RetryPolicy(max_attempts=3), sleep=sleeps.append)
     outcome = caller.call(chain(), build)
-    assert outcome.spec.name == "second"
+    assert outcome.route.name == "second"
     assert sleeps == [2.0, 2.0]  # Retry-After honoured, then failover
     assert [a.outcome for a in outcome.attempts] == ["rate_limited"] * 3 + ["ok"]
 
@@ -53,7 +53,7 @@ def test_long_retry_after_fails_over_immediately():
     sleeps = []
     provider = MockProvider({"first": MockScenario(rate_limit_times=1, retry_after=120.0)})
     caller = ResilientCaller({"mock": provider}, RetryPolicy(max_delay_s=8.0), sleep=sleeps.append)
-    assert caller.call(chain(), build).spec.name == "second"
+    assert caller.call(chain(), build).route.name == "second"
     assert sleeps == []
 
 
@@ -76,11 +76,11 @@ def test_auth_error_is_not_retried():
 
 
 def test_missing_provider_fails_over():
-    m = make_matrix(dict(model("live", "x", 1, 1, review=0.9), provider="openai"),
-                    model("mocky", "y", 1, 1, review=0.9))
+    m = make_roster(route("live", "x", 1, 1, 1, ["review"], provider="openai"),
+                    route("mocky", "y", 1, 1, 1, ["review"]))
     caller = ResilientCaller({"mock": MockProvider()}, sleep=lambda s: None)
     outcome = caller.call([m.get("live"), m.get("mocky")], build)
-    assert outcome.spec.name == "mocky"
+    assert outcome.route.name == "mocky"
     assert outcome.attempts[0].outcome == "unavailable"
 
 

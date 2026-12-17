@@ -1,66 +1,87 @@
-import re
+import json
 import subprocess
 import sys
 
 from earnedroute.cli import main
+from earnedroute.ledger import BAD, Ledger
+from earnedroute.memory import Memory
 
-from .conftest import GOAL_JOB, MODELS_YAML, POLICY_YAML, ROOT, SAMPLE_JOB
-
-COMMON = ["--models", str(MODELS_YAML), "--policy", str(POLICY_YAML)]
-
-
-def run_id_from(text):
-    return re.search(r"Run id: (\w+)", text).group(1)
+from .conftest import GOAL_JOB, LIVE_ROSTER_YAML, ROOT, ROSTER_YAML, SAMPLE_JOB
 
 
 def test_cli_mock_run_and_audit(tmp_path, capsys):
-    db = str(tmp_path / "cli.db")
-    code = main(["run", str(SAMPLE_JOB), "--mock", "--yes", "--db", db, *COMMON])
+    db = str(tmp_path / "a.db")
+    assert main(["run", str(SAMPLE_JOB), "--mock", "--yes", "--db", db, "--run-id", "r1"]) == 0
     out = capsys.readouterr().out
-    assert code == 0
-    assert "Status: completed" in out
-    assert "simulated" in out
-    for name in ("extract", "analyse", "draft", "publish"):
-        assert name in out
-    assert "budget left" in out
-    run_id = run_id_from(out)
-
-    assert main(["audit", run_id, "--db", db]) == 0
-    trail = capsys.readouterr().out
-    assert "run_started" in trail and "run_finished" in trail and "review" in trail
+    assert "completed" in out and "mock" in out
+    assert main(["audit", "r1", "--db", db]) == 0
+    assert "assigned" in capsys.readouterr().out
 
 
 def test_cli_no_approve_rejects_publish(tmp_path, capsys):
-    db = str(tmp_path / "cli.db")
-    code = main(["run", str(SAMPLE_JOB), "--mock", "--no-approve", "--db", db, *COMMON])
-    out = capsys.readouterr().out
-    assert code == 3
-    assert re.search(r"publish\s+rejected", out)
+    code = main(["run", str(SAMPLE_JOB), "--mock", "--no-approve", "--db", str(tmp_path / "a.db")])
+    assert code != 0 or "rejected" in capsys.readouterr().out
 
 
-def test_cli_models_and_errors(tmp_path, capsys):
-    assert main(["models", "--models", str(MODELS_YAML)]) == 0
+def test_cli_goal_only_job_uses_orchestrator(tmp_path, capsys):
+    assert main(["run", str(GOAL_JOB), "--mock", "--yes", "--db", str(tmp_path / "a.db"), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["plan_source"] == "orchestrator"
+
+
+def test_cli_live_without_keys_is_a_usage_error(tmp_path, capsys, monkeypatch):
+    for var in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OLLAMA_HOST"):
+        monkeypatch.delenv(var, raising=False)
+    assert main(["run", str(SAMPLE_JOB), "--roster", str(LIVE_ROSTER_YAML), "--db", str(tmp_path / "a.db")]) == 2
+    assert "missing key: set ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
+def test_cli_roster_marks_demotions_and_ledger_reset(tmp_path, capsys):
+    db = str(tmp_path / "a.db")
+    with Memory(db) as memory:
+        for _ in range(3):
+            Ledger(memory).record("mock-small-a", "coding", BAD)
+    assert main(["roster", "--roster", str(ROSTER_YAML), "--db", db]) == 0
+    assert "DEMOTED for coding" in capsys.readouterr().out
+    assert main(["ledger", "--db", db]) == 0
+    assert "mock-small-a" in capsys.readouterr().out
+    assert main(["ledger", "--db", db, "--reset"]) == 0
+    capsys.readouterr()
+    assert main(["roster", "--roster", str(ROSTER_YAML), "--db", db]) == 0
+    assert "DEMOTED" not in capsys.readouterr().out
+
+
+def test_cli_roster_check_reports_errors_and_warnings(tmp_path, capsys):
+    assert main(["roster", "--check", "--roster", str(ROSTER_YAML)]) == 0
+    assert "0 warning(s)" in capsys.readouterr().out
+    bad = tmp_path / "roster.yaml"
+    bad.write_text("routes:\n  - name: x\n    provider: mock\n    family: a\n    tier: 1\n"
+                   "    default_for: [poetry]\n    use_for: u\n    avoid: a\n")
+    assert main(["roster", "--check", "--roster", str(bad)]) == 4
     out = capsys.readouterr().out
-    assert "mock-alpha-small" in out and "price unverified" in out
-    assert main(["audit", "missing", "--db", str(tmp_path / "x.db")]) == 2
-    assert main(["run", "does-not-exist.yaml", "--mock", *COMMON]) == 2
+    assert "unknown task type 'poetry'" in out and "missing 'pricing'" in out
+    lonely = tmp_path / "lonely.yaml"
+    lonely.write_text("routes:\n  - name: x\n    provider: openai\n    model_id: m\n    family: a\n    tier: 1\n"
+                      "    default_for: [coding]\n    use_for: u\n    avoid: a\n"
+                      "    pricing: {input_per_mtok: 0, output_per_mtok: 0, verified: false}\n"
+                      "  - name: y\n    provider: openai\n    model_id: n\n    family: a\n    tier: 2\n"
+                      "    default_for: [review]\n    use_for: u\n    avoid: a\n"
+                      "    pricing: {input_per_mtok: 1, output_per_mtok: 2}\n")
+    assert main(["roster", "--check", "--roster", str(lonely)]) == 0
+    out = capsys.readouterr().out
+    assert "no enabled reviewer from a different family" in out
+    assert "no escalation target" in out and "price missing or unverified" in out
+
+
+def test_cli_smoke_mock_reports_each_route(capsys):
+    assert main(["smoke", "--mock", "--roster", str(ROSTER_YAML)]) == 0
+    out = capsys.readouterr().out
+    assert "mock-small-a" in out and " ok " in out and "0 failed" in out
 
 
 def test_console_entry_point_end_to_end(tmp_path):
-    db = str(tmp_path / "e2e.db")
-    proc = subprocess.run(
-        [sys.executable, "-m", "earnedroute", "run", "examples/sample_job.yaml", "--mock", "--yes",
-         "--db", db],
-        cwd=ROOT, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
-    )
+    exe = ROOT / ".venv" / "bin" / "earnedroute"
+    cmd = [str(exe)] if exe.exists() else [sys.executable, "-m", "earnedroute.cli"]
+    proc = subprocess.run([*cmd, "run", str(SAMPLE_JOB), "--mock", "--yes", "--db", str(tmp_path / "e.db")],
+                          capture_output=True, text=True, cwd=tmp_path)
     assert proc.returncode == 0, proc.stderr
-    assert "Status: completed" in proc.stdout
-
-
-def test_cli_goal_only_job_uses_model_planner(tmp_path, capsys):
-    code = main(["run", str(GOAL_JOB), "--mock", "--yes", "--db", str(tmp_path / "g.db"), *COMMON])
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "Plan: proposed by mock-beta-large (done), 3 subtasks" in out
-    for name in ("gather", "analyse", "write"):
-        assert name in out

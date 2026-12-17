@@ -63,10 +63,13 @@ class HTTPProvider(Provider):
             raise AuthError(f"{self.name}: missing API key, set {self.api_key_env}")
         return self.api_key
 
-    def _post(self, url: str, *, payload: dict[str, Any], headers: dict[str, str]) -> tuple[Any, float]:
+    def _post(
+        self, url: str, *, payload: dict[str, Any], headers: dict[str, str], timeout: float | None = None
+    ) -> tuple[Any, float]:
         start = time.perf_counter()
         try:
-            response = self._client.post(url, json=payload, headers=headers)
+            kwargs: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
+            response = self._client.post(url, json=payload, headers=headers, **kwargs)
         except httpx.TimeoutException as exc:
             raise ProviderTimeout(f"{self.name}: request timed out") from exc
         except httpx.TransportError as exc:

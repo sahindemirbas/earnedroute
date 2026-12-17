@@ -1,7 +1,6 @@
 # Evaluation task. All names and figures are synthetic.
 id: drf_dispute_email
-capability: drafting
-difficulty: medium
+task_type: drafting
 max_tokens: 300
 input: 'Write a short, polite email to Valfiore Dairy about invoice INV-VF-2041: ricotta VF-RIC-1 was
   invoiced at 2.35 EUR while the agreed price is 2.10 EUR. Ask for a corrected invoice. At most 120 words.'

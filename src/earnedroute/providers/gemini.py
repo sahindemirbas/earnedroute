@@ -28,7 +28,7 @@ class GeminiProvider(HTTPProvider):
     def complete(self, request: CompletionRequest) -> CompletionResponse:
         headers = {"x-goog-api-key": self._require_key(), "content-type": "application/json"}
         url = f"{self.base_url}/v1beta/models/{request.model}:generateContent"
-        data, latency = self._post(url, payload=self.build_payload(request), headers=headers)
+        data, latency = self._post(url, payload=self.build_payload(request), headers=headers, timeout=request.timeout_s)
         return self.parse_response(data, request, latency)
 
     def parse_response(

@@ -1,7 +1,6 @@
 # Evaluation task. All names and figures are synthetic.
 id: rsn_duplicates
-capability: reasoning
-difficulty: high
+task_type: reasoning
 max_tokens: 300
 input: 'Received invoices (supplier, number, date, total EUR):
 

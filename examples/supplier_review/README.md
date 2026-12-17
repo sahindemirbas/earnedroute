@@ -29,7 +29,7 @@ drafts in `outbox/`.
    duplicate invoices and for missing lot or allergen information. No model is involved,
    so these findings are real results on the synthetic data, in mock mode too.
 2. `summarise` and `draft_emails` are model steps. They are routed through the model
-   matrix and reviewed by a model from a different family.
+   roster (roster default for the task type) and reviewed by a model from a different family.
 3. `queue_emails` is the outbound step. Its action type `supplier_email` is marked
    `needs_approval` in `config/policy.yaml`, so a human sees the draft and can approve,
    reject or edit it. Approval only writes a local draft file. Nothing is sent.

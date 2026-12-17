@@ -1,37 +1,42 @@
 # Evaluation report (mock mode, simulated)
 
-These numbers come from the simulator's designed behaviour. In mock mode a model answers correctly with a probability derived from the example capability scores in the model matrix, and costs and latencies are simulated. They demonstrate that the harness runs and reports; they are not evidence about any real model. Live results are pending.
+SIMULATED. The mock provider passes or fails each task from a hash at the same rate for every route, so these numbers do not compare strategies. They show that the harness runs.
 
-Every number below is simulated.
+Repeats: 1.
 
 ## Summary
 
-| Strategy        | Tasks | Passed | Success rate | Total cost USD | Total latency s |
-|-----------------|-------|--------|--------------|----------------|-----------------|
-| most_expensive  |    12 |     11 |          92% |       0.014637 |            7.12 |
-| cheapest        |    12 |      9 |          75% |       0.001226 |            6.64 |
-| routed          |    12 |     10 |          83% |       0.008862 |            6.99 |
+| Strategy   | Runs | Passed | Pass rate | Total cost USD | Total latency s |
+|------------|------|--------|-----------|----------------|-----------------|
+| cheapest   |   17 |     10 |       59% |       0.001561 |           11.83 |
+| strongest  |   17 |     16 |       94% |       0.024825 |            9.68 |
+| by_role    |   17 |     12 |       71% |       0.007044 |           12.04 |
 
 ## Per task
 
-| Task | Capability | Difficulty | most_expensive | cheapest | routed |
-|---|---|---|---|---|---|
-| drf_dispute_email | drafting | medium | mock-alpha-large pass | mock-alpha-small pass | mock-beta-large pass |
-| drf_one_line_summary | drafting | low | mock-alpha-large pass | mock-alpha-small fail | mock-alpha-small fail |
-| drf_shift_note | drafting | high | mock-alpha-large pass | mock-alpha-small fail | mock-beta-large pass |
-| ext_allergens | extraction | medium | mock-alpha-large pass | mock-alpha-small pass | mock-alpha-small pass |
-| ext_dates | extraction | low | mock-alpha-large pass | mock-alpha-small pass | mock-alpha-small pass |
-| ext_delivery_lines | extraction | medium | mock-alpha-large pass | mock-alpha-small pass | mock-alpha-small pass |
-| ext_invoice_header | extraction | low | mock-alpha-large pass | mock-alpha-small pass | mock-alpha-small pass |
-| rev_wrong_total | review | medium | mock-alpha-large pass | mock-alpha-small pass | mock-beta-large pass |
-| rsn_duplicates | reasoning | high | mock-alpha-large pass | mock-alpha-small pass | mock-beta-large pass |
-| rsn_margin | reasoning | high | mock-alpha-large fail | mock-alpha-small pass | mock-beta-large pass |
-| rsn_price_check | reasoning | medium | mock-alpha-large pass | mock-alpha-small fail | mock-beta-large fail |
-| rsn_qty_mismatch | reasoning | medium | mock-alpha-large pass | mock-alpha-small pass | mock-beta-large pass |
+| Task | Task type | cheapest | strongest | by_role |
+|---|---|---|---|---|
+| cod_duplicate_invoices | coding | mock-small-a 1/1 | mock-large-a 1/1 | mock-small-a 0/1 |
+| cod_expiry_days | coding | mock-small-a 1/1 | mock-large-a 1/1 | mock-small-a 1/1 |
+| cod_line_total | coding | mock-small-a 1/1 | mock-large-a 1/1 | mock-small-a 0/1 |
+| cod_parse_sku | coding | mock-small-a 1/1 | mock-large-a 1/1 | mock-small-a 0/1 |
+| cod_vat_split | coding | mock-small-a 0/1 | mock-large-a 1/1 | mock-small-a 0/1 |
+| drf_dispute_email | drafting | mock-small-a 1/1 | mock-large-a 1/1 | mock-small-a 1/1 |
+| drf_one_line_summary | drafting | mock-small-a 0/1 | mock-large-a 1/1 | mock-small-a 1/1 |
+| drf_shift_note | drafting | mock-small-a 0/1 | mock-large-a 1/1 | mock-small-a 1/1 |
+| ext_allergens | extraction | mock-small-a 1/1 | mock-large-a 1/1 | mock-small-a 1/1 |
+| ext_dates | extraction | mock-small-a 0/1 | mock-large-a 1/1 | mock-small-a 1/1 |
+| ext_delivery_lines | extraction | mock-small-a 1/1 | mock-large-a 1/1 | mock-small-a 1/1 |
+| ext_invoice_header | extraction | mock-small-a 1/1 | mock-large-a 1/1 | mock-small-a 1/1 |
+| rev_wrong_total | review | mock-small-a 1/1 | mock-large-a 1/1 | mock-small-b 1/1 |
+| rsn_duplicates | reasoning | mock-small-a 0/1 | mock-large-a 1/1 | mock-large-b 1/1 |
+| rsn_margin | reasoning | mock-small-a 0/1 | mock-large-a 1/1 | mock-large-b 0/1 |
+| rsn_price_check | reasoning | mock-small-a 1/1 | mock-large-a 0/1 | mock-large-b 1/1 |
+| rsn_qty_mismatch | reasoning | mock-small-a 0/1 | mock-large-a 1/1 | mock-large-b 1/1 |
 
 ## Method
 
-- most_expensive and cheapest use one fixed model for every task, chosen by list price (input plus output price per million tokens) among enabled models.
-- routed uses the router: the cheapest model whose capability score clears the task's difficulty threshold, with failover along its chain on provider errors.
-- Each task is scored by programmatic checks (expected JSON fields, expected flagged items, required phrases, word limits). There is no cross-family review step in the eval.
+- cheapest and strongest send every task to one fixed route (lowest input plus output price; highest tier).
+- by_role sends each task to the roster default for its task type, the deterministic choice the orchestrator falls back to.
+- Each run is one model call scored by programmatic checks. Coding tasks run the returned function against test cases in a subprocess; that is not a security sandbox.
 - Regenerate with `python evals/run_eval.py --mock`.

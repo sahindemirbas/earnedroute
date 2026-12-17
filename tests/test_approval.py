@@ -89,24 +89,24 @@ def test_policy_file_and_validation():
 
 
 def _job(action_type):
-    sub = Subtask(id="pub", prompt="original prompt", capability="extraction", difficulty="low",
+    sub = Subtask(id="pub", prompt="original prompt", task_type="extraction",
                   action=action_type)
     return Job("j", "", (sub,))
 
 
-def test_orchestrator_uses_edited_payload(two_family_matrix):
+def test_orchestrator_uses_edited_payload(two_family_roster):
     provider = MockProvider()
     edit = Recorder(ApprovalDecision.edit({"prompt": "EDITED prompt from a human"}))
-    orch = Orchestrator(two_family_matrix, {"mock": provider}, policy=POLICY, approval=edit)
+    orch = Orchestrator(two_family_roster, {"mock": provider}, policy=POLICY, approval=edit)
     result = orch.run(_job("publish"))
     assert result.subtasks[0].approval_status == "edited"
     assert provider.calls[0].prompt.startswith("EDITED prompt from a human")
 
 
-def test_orchestrator_rejected_and_forbidden_make_no_calls(two_family_matrix):
+def test_orchestrator_rejected_and_forbidden_make_no_calls(two_family_roster):
     for kind, status in (("publish", "rejected"), ("wipe", "forbidden")):
         provider = MockProvider()
-        orch = Orchestrator(two_family_matrix, {"mock": provider}, policy=POLICY)
+        orch = Orchestrator(two_family_roster, {"mock": provider}, policy=POLICY)
         result = orch.run(_job(kind))
         assert result.subtasks[0].status == status
         assert provider.calls == []

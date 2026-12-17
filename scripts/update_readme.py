@@ -65,14 +65,24 @@ def demo_run() -> str:
 
 def eval_table() -> str:
     from earnedroute.evaluation import load_tasks, mock_providers, run_evaluation, summary_table
-    from earnedroute.matrix import load_matrix
+    from earnedroute.roster import load_roster
 
     tasks = load_tasks(ROOT / "evals" / "tasks")
-    matrix = load_matrix(ROOT / "config" / "models.yaml")
-    return summary_table(run_evaluation(matrix, tasks, mock_providers(matrix, tasks), simulated=True))
+    roster = load_roster(ROOT / "config" / "roster.yaml")
+    return summary_table(run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True))
 
 
-BLOCKS: dict[str, Callable[[], str]] = {"mock-run": mock_run, "demo-run": demo_run, "eval-table": eval_table}
+def ledger_demo() -> str:
+    demo = _load_script(ROOT / "examples" / "ledger_demo" / "run_demo.py", "readme_ledger_demo")
+    return _capture(lambda: demo.main([]))
+
+
+BLOCKS: dict[str, Callable[[], str]] = {
+    "mock-run": mock_run,
+    "ledger-demo": ledger_demo,
+    "demo-run": demo_run,
+    "eval-table": eval_table,
+}
 
 
 def render(text: str) -> str:

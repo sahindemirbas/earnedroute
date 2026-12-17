@@ -26,11 +26,11 @@ from checks import check_documents  # noqa: E402
 
 from earnedroute.approval import approve_all, deny_all, load_policy, make_stdin_approver  # noqa: E402
 from earnedroute.cli import format_run_summary  # noqa: E402
-from earnedroute.matrix import load_matrix  # noqa: E402
 from earnedroute.memory import Memory  # noqa: E402
 from earnedroute.orchestrator import Orchestrator, ToolCall  # noqa: E402
 from earnedroute.planner import load_job  # noqa: E402
-from earnedroute.providers import MockProvider, build_provider, configured_live_providers  # noqa: E402
+from earnedroute.providers import build_providers  # noqa: E402
+from earnedroute.roster import load_roster  # noqa: E402
 
 
 def make_tools(out_dir: Path, simulated: bool):
@@ -67,20 +67,16 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--yes", action="store_true", help="approve the outbound step")
     group.add_argument("--no-approve", action="store_true", help="deny the outbound step")
     parser.add_argument("--out", default=str(HERE / "output"), help="folder for the outbox and artifacts")
-    parser.add_argument("--models", default=str(ROOT / "config" / "models.yaml"))
+    parser.add_argument("--roster", default=str(ROOT / "config" / "roster.yaml"))
     parser.add_argument("--policy", default=str(ROOT / "config" / "policy.yaml"))
     parser.add_argument("--run-id", help="use this run id instead of a random one")
     args = parser.parse_args(argv)
 
-    matrix = load_matrix(args.models)
-    if args.mock:
-        providers = {"mock": MockProvider()}
-    else:
-        names = configured_live_providers() & {m.provider for m in matrix.models if m.enabled}
-        if not names:
-            print("error: no live provider is configured; use --mock", file=sys.stderr)
-            return 2
-        providers = {name: build_provider(name) for name in sorted(names)}
+    roster = load_roster(args.roster)
+    providers, _skipped = build_providers(roster, mock=args.mock)
+    if not providers:
+        print("error: no live route is configured; use --mock", file=sys.stderr)
+        return 2
     if args.yes:
         approval = approve_all
     elif args.no_approve or not sys.stdin.isatty():
@@ -92,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     job = load_job(HERE / "job.yaml")
     with Memory(str(out_dir / "demo.db")) as memory:
-        orch = Orchestrator(matrix, providers, memory=memory, policy=load_policy(args.policy),
+        orch = Orchestrator(roster, providers, memory=memory, policy=load_policy(args.policy),
                             approval=approval, tools=make_tools(out_dir, simulated=args.mock))
         result = orch.run(job, run_id=args.run_id)
 

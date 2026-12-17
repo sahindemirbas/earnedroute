@@ -4,7 +4,9 @@ Every output is derived from a hash of the model name and the prompt, so the
 same request always gives the same text, token counts and simulated latency.
 Scenarios can make a model raise rate limits, timeouts or server errors a
 fixed number of times, return a marked wrong answer that the mock reviewer
-will reject, or return an invalid plan to a planning request. Outputs are clearly labelled as simulated.
+will reject (a fixed number of times, or whenever the prompt contains a given
+phrase), or return an invalid plan to an assignment request. Outputs are
+clearly labelled as simulated.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ class MockScenario:
     error_times: int = 0
     wrong_answer_times: int = 0
     invalid_plan_times: int = 0
+    wrong_answer_when: str | None = None  # always answer wrong when the prompt contains this phrase
     retry_after: float | None = 1.0
 
 
@@ -57,29 +60,58 @@ def _line_value(prompt: str, label: str) -> str:
     return ""
 
 
+def _roster_from_prompt(prompt: str) -> list[tuple[str, list[str], list[str]]]:
+    """(route, default task types, demoted task types) in the order the prompt lists them."""
+    routes: list[tuple[str, list[str], list[str]]] = []
+    for line in prompt.splitlines():
+        if line.startswith("Route: "):
+            routes.append((line[len("Route: "):].strip(), [], []))
+        elif routes and line.strip().startswith(("default for:", "demoted for:")):
+            label, _, value = line.strip().partition(":")
+            names = [v.strip() for v in value.split(",") if v.strip() and v.strip() != "none"]
+            routes[-1][1 if label == "default for" else 2].extend(names)
+    return routes
+
+
 def mock_plan(prompt: str) -> str:
-    """A fixed three step plan (gather, analyse, write) built from the request."""
-    caps = [c.strip() for c in _line_value(prompt, "Capabilities:").split(",") if c.strip()]
+    """A fixed three step plan (gather, analyse, write) assigned from the roster in the request.
+
+    Each step goes to the first listed route that is a default for its task
+    type and not demoted for it, which is what a careful orchestrator would do.
+    """
     try:
         limit = int(_line_value(prompt, "Maximum subtasks:") or 8)
     except ValueError:
         limit = 8
     goal = _line_value(prompt, "Goal:") or "the stated goal"
+    roster = _roster_from_prompt(prompt)
+    pins = dict(
+        part.strip().split(" = ", 1) for part in _line_value(prompt, "Pinned by the user (use these):").split(",")
+        if " = " in part
+    )
 
-    def pick(preferred: str) -> str:
-        return preferred if preferred in caps or not caps else caps[0]
+    def assign(task_type: str) -> tuple[str, str]:
+        if task_type in pins:
+            return pins[task_type], f"pinned by the user for {task_type}"
+        for name, defaults, demoted in roster:
+            if task_type in defaults and task_type not in demoted:
+                return name, f"roster default for {task_type} (simulated orchestrator)"
+        for name, _defaults, demoted in roster:
+            if task_type not in demoted:
+                return name, f"no default for {task_type}; first route not demoted (simulated orchestrator)"
+        return (roster[0][0] if roster else "none"), "no usable route"
 
     steps = [
-        ("gather", pick("extraction"), "low", [], f"List the facts and figures needed for this goal: {goal}"),
-        ("analyse", pick("reasoning"), "medium", ["gather"], f"Analyse the gathered facts for this goal: {goal}"),
-        ("write", pick("drafting"), "medium", ["analyse"], f"Write the final answer for this goal: {goal}"),
+        ("gather", "extraction", [], f"List the facts and figures needed for this goal: {goal}"),
+        ("analyse", "reasoning", ["gather"], f"Analyse the gathered facts for this goal: {goal}"),
+        ("write", "drafting", ["analyse"], f"Write the final answer for this goal: {goal}"),
     ][: max(1, limit)]
     kept = {s[0] for s in steps}
-    plan = [
-        {"id": sid, "prompt": text, "capability": cap, "difficulty": diff,
-         "depends_on": [d for d in deps if d in kept], "action": "generate"}
-        for sid, cap, diff, deps, text in steps
-    ]
+    plan = []
+    for sid, task_type, deps, brief in steps:
+        route, reason = assign(task_type)
+        plan.append({"id": sid, "task_type": task_type, "route": route, "brief": brief, "reason": reason,
+                     "depends_on": [d for d in deps if d in kept], "action": "generate"})
     return json.dumps({"subtasks": plan})
 
 
@@ -126,8 +158,9 @@ class MockProvider(Provider):
             else:
                 text = "VERDICT: PASS\nNo issues found (simulated review)."
         else:
-            wrong = scenario is not None and self._take(
-                model, "wrong", scenario.wrong_answer_times
+            wrong = scenario is not None and (
+                (scenario.wrong_answer_when is not None and scenario.wrong_answer_when in request.prompt)
+                or self._take(model, "wrong", scenario.wrong_answer_times)
             )
             snippet = " ".join(request.prompt.split())[:60]
             text = f"[simulated output from {model}, ref {h % 100000:05d}] "

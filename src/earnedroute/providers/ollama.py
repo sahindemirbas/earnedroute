@@ -46,8 +46,7 @@ class OllamaProvider(HTTPProvider):
         data, latency = self._post(
             f"{self.base_url}/api/chat",
             payload=self.build_payload(request),
-            headers={"content-type": "application/json"},
-        )
+            headers={"content-type": "application/json"}, timeout=request.timeout_s)
         return self.parse_response(data, request, latency)
 
     def parse_response(

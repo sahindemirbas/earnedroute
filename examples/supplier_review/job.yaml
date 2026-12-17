@@ -20,16 +20,14 @@ subtasks:
     payload:
       price_tolerance_pct: 0
   - id: summarise
-    capability: drafting
-    difficulty: low
+    task_type: drafting
     depends_on: [check_docs]
     prompt: >
       The findings below come from deterministic checks of supplier documents.
       Summarise them for an operations analyst, grouped by supplier, most costly first.
       Do not add findings that are not in the list.
   - id: draft_emails
-    capability: drafting
-    difficulty: medium
+    task_type: drafting
     depends_on: [check_docs, summarise]
     prompt: >
       Draft one short, polite dispute email per supplier that lists only the findings

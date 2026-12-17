@@ -1,4 +1,4 @@
-"""SQLite memory: run records, per-subtask results and an append-only audit log."""
+"""SQLite memory: run records, per-subtask results, an append-only audit log and route outcomes."""
 
 from __future__ import annotations
 
@@ -26,9 +26,9 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS subtask_results (
     run_id TEXT NOT NULL,
     subtask_id TEXT NOT NULL,
-    capability TEXT,
+    task_type TEXT,
     status TEXT NOT NULL,
-    model TEXT,
+    route TEXT,
     reviewer TEXT,
     review_status TEXT,
     approval_status TEXT,
@@ -47,13 +47,23 @@ CREATE TABLE IF NOT EXISTS audit_log (
     data_json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_run ON audit_log (run_id, seq);
+CREATE TABLE IF NOT EXISTS route_outcomes (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    route TEXT NOT NULL,
+    task_type TEXT NOT NULL,
+    grade TEXT NOT NULL,
+    run_id TEXT,
+    subtask_id TEXT,
+    ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_outcomes ON route_outcomes (route, task_type, seq);
 """
 
 SUBTASK_FIELDS = (
     "subtask_id",
-    "capability",
+    "task_type",
     "status",
-    "model",
+    "route",
     "reviewer",
     "review_status",
     "approval_status",
@@ -81,7 +91,15 @@ class Memory:
         self.conn = sqlite3.connect(self.path)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        """Rename columns of databases written by version 0.1 (capability and model)."""
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(subtask_results)")}
+        for old, new in (("capability", "task_type"), ("model", "route")):
+            if old in columns and new not in columns:
+                self.conn.execute(f"ALTER TABLE subtask_results RENAME COLUMN {old} TO {new}")
 
     def close(self) -> None:
         self.conn.close()
@@ -147,13 +165,42 @@ class Memory:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def model_stats(self) -> dict[str, dict[str, int]]:
-        """Per-model outcome counts across all stored runs (input for future matrix updates)."""
+    # route outcomes (used by ledger.Ledger)
+
+    def add_outcome(self, route: str, task_type: str, grade: str, run_id: str = "", subtask_id: str = "") -> None:
+        self.conn.execute(
+            "INSERT INTO route_outcomes (route, task_type, grade, run_id, subtask_id, ts) VALUES (?, ?, ?, ?, ?, ?)",
+            (route, task_type, grade, run_id, subtask_id, self._clock()),
+        )
+        self.conn.commit()
+
+    def recent_outcomes(self, route: str, task_type: str, limit: int) -> list[str]:
+        """Most recent grades for a route and task type, oldest first."""
         rows = self.conn.execute(
-            "SELECT model, review_status, COUNT(*) AS n FROM subtask_results "
-            "WHERE model IS NOT NULL GROUP BY model, review_status"
+            "SELECT grade FROM route_outcomes WHERE route = ? AND task_type = ? ORDER BY seq DESC LIMIT ?",
+            (route, task_type, limit),
         ).fetchall()
-        stats: dict[str, dict[str, int]] = {}
+        return [r["grade"] for r in reversed(rows)]
+
+    def outcome_counts(self) -> list[tuple[str, str, dict[str, int]]]:
+        rows = self.conn.execute(
+            "SELECT route, task_type, grade, COUNT(*) AS n FROM route_outcomes "
+            "GROUP BY route, task_type, grade ORDER BY route, task_type"
+        ).fetchall()
+        out: dict[tuple[str, str], dict[str, int]] = {}
         for row in rows:
-            stats.setdefault(row["model"], {})[row["review_status"] or "none"] = row["n"]
-        return stats
+            out.setdefault((row["route"], row["task_type"]), {})[row["grade"]] = row["n"]
+        return [(route, task_type, counts) for (route, task_type), counts in out.items()]
+
+    def delete_outcomes(self, route: str | None = None, task_type: str | None = None) -> int:
+        clauses, params = [], []
+        if route is not None:
+            clauses.append("route = ?")
+            params.append(route)
+        if task_type is not None:
+            clauses.append("task_type = ?")
+            params.append(task_type)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        cursor = self.conn.execute(f"DELETE FROM route_outcomes{where}", params)
+        self.conn.commit()
+        return cursor.rowcount

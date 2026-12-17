@@ -1,21 +1,29 @@
-"""Evaluation harness: run a fixed task set under several model selection strategies.
+"""Small evaluation harness: the same tasks under three routing strategies.
 
-Strategies:
-- most_expensive: always the enabled model with the highest list price
-- cheapest: always the enabled model with the lowest list price
-- routed: the router's choice for the task's capability and difficulty,
-  failing over along the router's chain on provider errors
+- cheapest:  every task goes to the cheapest enabled route (input plus output price).
+- strongest: every task goes to the strongest enabled route (highest tier, then price).
+- by_role:   every task goes to the roster default for its task type, the same
+             deterministic choice the orchestrator falls back to.
 
-Each task has a programmatic check, so success does not depend on a model
-judging itself. In mock mode a SimulatedEvalProvider decides whether an answer
-is correct from the example capability scores in the matrix. Those numbers
-show that the harness works; they say nothing about real models.
+Each task is a single model call scored by programmatic checks (JSON fields,
+flagged items, phrases, word limits, or running a model-written Python
+function against test cases in a subprocess). There is no review step here.
+
+Mock mode does not model route quality. The simulated provider returns the
+task's reference answer or a wrong answer from a hash, at the same rate for
+every route, so mock numbers say nothing about which strategy is better. They
+only show that the harness runs end to end.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -23,25 +31,27 @@ from typing import Any
 
 import yaml
 
-from .matrix import ModelMatrix, ModelSpec
 from .providers.base import CompletionRequest, CompletionResponse, Provider, ProviderError
 from .providers.mock import MockProvider
-from .router import NoRouteError, Router, threshold_for
+from .roster import Roster, Route
+from .selection import NoRouteError, RouteSelector
 
-STRATEGIES = ("most_expensive", "cheapest", "routed")
-CHECK_TYPES = ("json_fields", "flagged_items", "contains_all", "max_words")
+STRATEGIES = ("cheapest", "strongest", "by_role")
+CHECK_TYPES = ("json_fields", "flagged_items", "contains_all", "max_words", "python_function")
 EVAL_SYSTEM_PROMPT = "Answer exactly in the format the task asks for. Do not add commentary."
+SIMULATED_PASS_RATE = 0.75  # same for every route: the simulation does not model quality
+CODE_TIMEOUT_S = 10.0
 
 MOCK_NOTICE = (
-    "These numbers come from the simulator's designed behaviour. In mock mode a model answers "
-    "correctly with a probability derived from the example capability scores in the model matrix, "
-    "and costs and latencies are simulated. They demonstrate that the harness runs and reports; "
-    "they are not evidence about any real model. Live results are pending."
+    "SIMULATED. The mock provider passes or fails each task from a hash at the same rate for every route, "
+    "so these numbers do not compare strategies. They show that the harness runs."
 )
 LIVE_NOTICE = (
-    "Live run against the enabled models in the matrix. Costs are computed from the matrix prices, "
-    "which the user must verify. A small fixed task set is not a general benchmark."
+    "Live run against the enabled routes in the roster. Costs are computed from the roster prices, which "
+    "the operator must verify. A small fixed task set is not a general benchmark."
 )
+
+_FENCE_RE = re.compile(r"```[A-Za-z0-9_+-]*[ \t]*\n?(.*?)```", re.DOTALL)
 
 
 class EvalTaskError(ValueError):
@@ -51,8 +61,7 @@ class EvalTaskError(ValueError):
 @dataclass(frozen=True)
 class EvalTask:
     id: str
-    capability: str
-    difficulty: str | float
+    task_type: str
     input: str
     checks: tuple[dict[str, Any], ...]
     reference: str
@@ -62,7 +71,7 @@ class EvalTask:
 def _parse_task(data: Any, source: str) -> EvalTask:
     if not isinstance(data, dict):
         raise EvalTaskError(f"{source}: task must be a mapping")
-    for key in ("id", "capability", "input", "reference"):
+    for key in ("id", "task_type", "input", "reference"):
         if not isinstance(data.get(key), str) or not data[key].strip():
             raise EvalTaskError(f"{source}: '{key}' is required")
     checks = data.get("checks")
@@ -71,15 +80,8 @@ def _parse_task(data: Any, source: str) -> EvalTask:
     for check in checks:
         if not isinstance(check, dict) or check.get("type") not in CHECK_TYPES:
             raise EvalTaskError(f"{source}: each check needs a type from {CHECK_TYPES}")
-    difficulty = data.get("difficulty", "medium")
-    try:
-        threshold_for(difficulty)
-    except ValueError as exc:
-        raise EvalTaskError(f"{source}: {exc}") from exc
-    return EvalTask(
-        id=data["id"], capability=data["capability"], difficulty=difficulty, input=data["input"],
-        checks=tuple(checks), reference=data["reference"], max_tokens=int(data.get("max_tokens", 300)),
-    )
+    return EvalTask(id=data["id"], task_type=data["task_type"], input=data["input"], checks=tuple(checks),
+                    reference=data["reference"], max_tokens=int(data.get("max_tokens", 300)))
 
 
 def load_tasks(directory: str | Path) -> list[EvalTask]:
@@ -98,15 +100,25 @@ def load_tasks(directory: str | Path) -> list[EvalTask]:
 # Checks
 
 
-def _json_from(text: str) -> Any:
-    start = min((i for i in (text.find("{"), text.find("[")) if i != -1), default=-1)
-    if start == -1:
-        return None
-    end = max(text.rfind("}"), text.rfind("]"))
-    try:
-        return json.loads(text[start : end + 1])
-    except ValueError:
-        return None
+def strip_fences(text: str) -> str:
+    """Return the content of the first markdown code fence, or the text unchanged."""
+    match = _FENCE_RE.search(text)
+    return match.group(1) if match else text
+
+
+def json_from(text: str) -> Any:
+    """Parse the first JSON object or array in a reply, tolerating code fences and surrounding prose."""
+    for candidate in (strip_fences(text), text):
+        starts = [i for i in (candidate.find("{"), candidate.find("[")) if i != -1]
+        if not starts:
+            continue
+        start = min(starts)
+        end = candidate.rfind("}" if candidate[start] == "{" else "]")
+        try:
+            return json.loads(candidate[start : end + 1])
+        except ValueError:
+            continue
+    return None
 
 
 def _same(actual: Any, expected: Any) -> bool:
@@ -114,6 +126,55 @@ def _same(actual: Any, expected: Any) -> bool:
         return abs(float(actual) - float(expected)) < 1e-6
     except (TypeError, ValueError):
         return str(actual).strip().lower() == str(expected).strip().lower()
+
+
+_RUNNER = """
+import json, sys
+spec = json.load(open(sys.argv[1]))
+namespace = {}
+exec(open(sys.argv[2]).read(), namespace)
+fn = namespace[spec["function"]]
+failures = []
+for args, expected in spec["cases"]:
+    try:
+        got = fn(*args)
+    except Exception as exc:
+        failures.append(f"{args}: raised {exc.__class__.__name__}")
+        continue
+    if got != expected and not (isinstance(got, float) and isinstance(expected, (int, float))
+                                and abs(got - expected) < 1e-9):
+        failures.append(f"{args}: expected {expected!r}, got {got!r}")
+print(json.dumps(failures))
+"""
+
+
+def run_python_function(code: str, function: str, cases: list, timeout_s: float = CODE_TIMEOUT_S) -> tuple[bool, str]:
+    """Run model-written code against test cases in a separate Python process.
+
+    This executes untrusted code with the user's permissions. The subprocess,
+    temp directory and timeout limit accidents, not attacks: it is NOT a
+    security sandbox.
+    """
+    with tempfile.TemporaryDirectory(prefix="earnedroute-eval-") as tmp:
+        Path(tmp, "solution.py").write_text(code, encoding="utf-8")
+        Path(tmp, "spec.json").write_text(json.dumps({"function": function, "cases": cases}), encoding="utf-8")
+        Path(tmp, "runner.py").write_text(_RUNNER, encoding="utf-8")
+        env = {"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1"}
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-I", "runner.py", "spec.json", "solution.py"], cwd=tmp, env=env,
+                capture_output=True, text=True, timeout=timeout_s,
+            )
+        except subprocess.TimeoutExpired:
+            return False, f"timed out after {timeout_s:.0f} s"
+    if proc.returncode != 0:
+        last = (proc.stderr.strip().splitlines() or ["no output"])[-1]
+        return False, f"code did not run: {last[:200]}"
+    try:
+        failures = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return False, "runner produced no result"
+    return (not failures, "ok" if not failures else "; ".join(failures[:3]))
 
 
 def run_check(check: Mapping[str, Any], output: str) -> tuple[bool, str]:
@@ -125,7 +186,9 @@ def run_check(check: Mapping[str, Any], output: str) -> tuple[bool, str]:
     if kind == "max_words":
         words = len(output.split())
         return (words <= int(check["limit"]), f"{words} words")
-    data = _json_from(output)
+    if kind == "python_function":
+        return run_python_function(strip_fences(output), check["function"], check["cases"])
+    data = json_from(output)
     if kind == "json_fields":
         if not isinstance(data, dict):
             return False, "no JSON object"
@@ -146,85 +209,63 @@ def run_check(check: Mapping[str, Any], output: str) -> tuple[bool, str]:
 
 def score_output(task: EvalTask, output: str) -> tuple[bool, list[str]]:
     reasons = []
-    passed = True
     for check in task.checks:
         ok, reason = run_check(check, output)
-        passed = passed and ok
         if not ok:
             reasons.append(f"{check['type']}: {reason}")
-    return passed, reasons
+    return not reasons, reasons
 
 
 # Simulation
 
 
-def _unit(*parts: str) -> float:
-    digest = hashlib.sha256("\x1f".join(parts).encode()).digest()
-    return int.from_bytes(digest[:8], "big") / 2**64
+class SimulatedEvalProvider(MockProvider):
+    """Returns the task reference or a wrong answer, from a hash, at one rate for every route."""
 
-
-def simulated_success_probability(score: float, difficulty: str | float) -> float:
-    """Designed behaviour: higher score margin over the threshold, more likely correct."""
-    margin = score - threshold_for(difficulty)
-    return min(0.95, max(0.05, 0.75 + 1.5 * margin))
-
-
-class SimulatedEvalProvider(Provider):
-    """Mock provider for evals: returns the task's reference answer or a wrong one.
-
-    Whether the answer is correct is decided deterministically from the model's
-    example capability score and the task difficulty. Token counts and latency
-    come from the regular mock provider.
-    """
-
-    name = "mock"
-
-    def __init__(self, matrix: ModelMatrix, tasks: Iterable[EvalTask], seed: str = "earnedroute-eval") -> None:
-        self.by_model_id = {m.model_id: m for m in matrix.models}
-        self.by_prompt = {t.input: t for t in tasks}
+    def __init__(self, tasks: Iterable[EvalTask], seed: str = "earnedroute-eval") -> None:
+        super().__init__()
+        self.by_input = {t.input: t for t in tasks}
         self.seed = seed
-        self.base = MockProvider()
+        self.seen: dict[tuple[str, str], int] = {}
 
     def complete(self, request: CompletionRequest) -> CompletionResponse:
-        base = self.base.complete(request)
-        task = self.by_prompt.get(request.prompt)
-        spec = self.by_model_id.get(request.model)
-        if task is None or spec is None:
+        base = super().complete(request)
+        task = self.by_input.get(request.prompt)
+        if task is None:
             return base
-        p = simulated_success_probability(spec.score(task.capability), task.difficulty)
-        correct = _unit(self.seed, spec.name, task.id) < p
-        text = task.reference if correct else f"[simulated wrong answer from {spec.name}]"
+        key = (request.model, task.id)
+        n = self.seen[key] = self.seen.get(key, 0) + 1
+        digest = hashlib.sha256(f"{self.seed}|{request.model}|{task.id}|{n}".encode()).digest()
+        passed = int.from_bytes(digest[:8], "big") / 2**64 < SIMULATED_PASS_RATE
+        text = task.reference if passed else "[simulated wrong answer]"
         return CompletionResponse(text=text, model=base.model, input_tokens=base.input_tokens,
-                                  output_tokens=base.output_tokens, latency_ms=base.latency_ms,
-                                  simulated=True)
+                                  output_tokens=base.output_tokens, latency_ms=base.latency_ms, simulated=True)
+
+
+def mock_providers(roster: Roster, tasks: Iterable[EvalTask]) -> dict[str, Provider]:
+    return {"mock": SimulatedEvalProvider(tasks)} if any(r.provider == "mock" for r in roster.routes) else {}
 
 
 # Strategies
 
 
-def _price(spec: ModelSpec) -> float:
-    return spec.input_cost_per_mtok + spec.output_cost_per_mtok
+def _price(route: Route) -> float:
+    return route.input_cost_per_mtok + route.output_cost_per_mtok
 
 
-def candidates(matrix: ModelMatrix, available_providers: Iterable[str]) -> list[ModelSpec]:
-    available = set(available_providers)
-    return [m for m in matrix.models if m.enabled and m.provider in available]
-
-
-def select_chain(strategy: str, task: EvalTask, router: Router, pool: list[ModelSpec]) -> list[ModelSpec]:
-    """Models to try for a task, in order. Fixed strategies try exactly one model."""
+def select_route(strategy: str, task: EvalTask, selector: RouteSelector) -> Route | None:
+    pool = [r for r in selector.roster.routes if selector.usable(r)]
     if not pool:
-        return []
-    if strategy == "most_expensive":
-        return [max(pool, key=lambda m: (_price(m), m.name))]
+        return None
     if strategy == "cheapest":
-        return [min(pool, key=lambda m: (_price(m), m.name))]
-    if strategy == "routed":
+        return min(pool, key=lambda r: (_price(r), r.tier, r.name))
+    if strategy == "strongest":
+        return max(pool, key=lambda r: (r.tier, _price(r), r.name))
+    if strategy == "by_role":
         try:
-            return router.route(task.capability, task.difficulty, remaining_budget=float("inf"),
-                                est_input_tokens=len(task.input) // 4 + 1, est_output_tokens=task.max_tokens)
+            return selector.choose(task.task_type)[0]
         except NoRouteError:
-            return []
+            return None
     raise ValueError(f"unknown strategy '{strategy}'")
 
 
@@ -232,25 +273,26 @@ def select_chain(strategy: str, task: EvalTask, router: Router, pool: list[Model
 class TaskResult:
     task_id: str
     strategy: str
-    model: str | None
+    repeat: int
+    route: str | None
     passed: bool
     cost_usd: float
     latency_ms: float
-    attempts: int
     reasons: list[str] = field(default_factory=list)
+    output_file: str | None = None
 
 
 @dataclass
 class StrategySummary:
     strategy: str
-    tasks: int
+    runs: int
     passed: int
     cost_usd: float
     latency_ms: float
 
     @property
     def success_rate(self) -> float:
-        return self.passed / self.tasks if self.tasks else 0.0
+        return self.passed / self.runs if self.runs else 0.0
 
 
 @dataclass
@@ -259,6 +301,12 @@ class EvalReport:
     simulated: bool
     tasks: list[EvalTask]
     results: list[TaskResult]
+    repeats: int = 1
+    stopped: str | None = None  # set when --max-cost stopped the run early
+
+    @property
+    def spent_usd(self) -> float:
+        return sum(r.cost_usd for r in self.results)
 
     def summaries(self) -> list[StrategySummary]:
         out = []
@@ -271,101 +319,98 @@ class EvalReport:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "mode": self.mode,
-            "simulated": self.simulated,
+            "mode": self.mode, "simulated": self.simulated, "repeats": self.repeats, "stopped": self.stopped,
             "notice": MOCK_NOTICE if self.simulated else LIVE_NOTICE,
             "summary": [{**asdict(s), "success_rate": round(s.success_rate, 4)} for s in self.summaries()],
             "results": [asdict(r) for r in self.results],
-            "tasks": [{"id": t.id, "capability": t.capability, "difficulty": t.difficulty} for t in self.tasks],
+            "tasks": [{"id": t.id, "task_type": t.task_type} for t in self.tasks],
         }
 
 
-def run_task(task: EvalTask, strategy: str, chain: list[ModelSpec], providers: Mapping[str, Provider]) -> TaskResult:
-    result = TaskResult(task.id, strategy, None, False, 0.0, 0.0, 0)
-    if not chain:
-        result.reasons.append("no model available for this strategy")
-        return result
-    for spec in chain:
-        result.attempts += 1
-        result.model = spec.name
-        request = CompletionRequest(model=spec.model_id, prompt=task.input, system=EVAL_SYSTEM_PROMPT,
-                                    max_tokens=task.max_tokens)
-        try:
-            response = providers[spec.provider].complete(request)
-        except ProviderError as exc:
-            result.reasons.append(f"{spec.name}: provider error: {exc}")
-            continue  # routed chains fail over; fixed strategies have nothing left to try
-        result.cost_usd += spec.estimate_cost(response.input_tokens, response.output_tokens)
-        result.latency_ms += response.latency_ms
-        result.passed, reasons = score_output(task, response.text)
-        result.reasons.extend(reasons)
-        return result
-    return result
+def planned_calls(tasks: list[EvalTask], strategies: Iterable[str] = STRATEGIES, repeats: int = 1) -> int:
+    return len(tasks) * len(tuple(strategies)) * repeats
 
 
 def run_evaluation(
-    matrix: ModelMatrix,
+    roster: Roster,
     tasks: list[EvalTask],
     providers: Mapping[str, Provider],
     *,
     strategies: Iterable[str] = STRATEGIES,
     simulated: bool,
+    repeats: int = 1,
+    max_cost_usd: float | None = None,
+    output_dir: str | Path | None = None,
 ) -> EvalReport:
-    router = Router(matrix, available_providers=providers.keys())
-    pool = candidates(matrix, providers.keys())
-    results = []
-    for strategy in strategies:
-        for task in tasks:
-            chain = select_chain(strategy, task, router, pool)
-            results.append(run_task(task, strategy, chain, providers))
-    return EvalReport("mock" if simulated else "live", simulated, tasks, results)
-
-
-def mock_providers(matrix: ModelMatrix, tasks: Iterable[EvalTask]) -> dict[str, Provider]:
-    """One simulated provider for every provider name the matrix uses for its mock models."""
-    sim = SimulatedEvalProvider(matrix, tasks)
-    return {m.provider: sim for m in matrix.models if m.provider == "mock"}
+    """Run every task under every strategy `repeats` times; stop early once max_cost_usd is reached."""
+    if repeats < 1:
+        raise ValueError("repeats must be at least 1")
+    selector = RouteSelector(roster, available_providers=providers.keys())
+    report = EvalReport("mock" if simulated else "live", simulated, tasks, [], repeats)
+    for repeat in range(1, repeats + 1):
+        for strategy in strategies:
+            for task in tasks:
+                if max_cost_usd is not None and report.spent_usd >= max_cost_usd:
+                    report.stopped = f"stopped at the cost limit of {max_cost_usd:.4f} USD"
+                    return report
+                route = select_route(strategy, task, selector)
+                result = TaskResult(task.id, strategy, repeat, route.name if route else None, False, 0.0, 0.0)
+                report.results.append(result)
+                if route is None:
+                    result.reasons.append("no route available for this strategy")
+                    continue
+                request = CompletionRequest(model=route.model_id, prompt=task.input, system=EVAL_SYSTEM_PROMPT,
+                                            max_tokens=task.max_tokens, timeout_s=route.timeout_s)
+                try:
+                    response = providers[route.provider].complete(request)
+                except ProviderError as exc:
+                    result.reasons.append(f"provider error: {exc}")
+                    continue
+                result.cost_usd = route.estimate_cost(response.input_tokens, response.output_tokens)
+                result.latency_ms = response.latency_ms
+                if output_dir is not None:
+                    path = Path(output_dir) / report.mode / f"{task.id}__{strategy}__{route.name}__r{repeat}.txt"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(response.text, encoding="utf-8")
+                    result.output_file = str(path.relative_to(output_dir))
+                result.passed, result.reasons = score_output(task, response.text)
+    return report
 
 
 def summary_table(report: EvalReport) -> str:
-    head = f"| {'Strategy':<15} | Tasks | Passed | Success rate | Total cost USD | Total latency s |"
-    lines = [head, "|" + "|".join("-" * (len(c)) for c in head.split("|")[1:-1]) + "|"]
+    head = f"| {'Strategy':<10} | Runs | Passed | Pass rate | Total cost USD | Total latency s |"
+    lines = [head, "|" + "|".join("-" * len(c) for c in head.split("|")[1:-1]) + "|"]
     for s in report.summaries():
-        lines.append(
-            f"| {s.strategy:<15} | {s.tasks:>5} | {s.passed:>6} | {s.success_rate:>12.0%} | "
-            f"{s.cost_usd:>14.6f} | {s.latency_ms / 1000:>15.2f} |"
-        )
+        lines.append(f"| {s.strategy:<10} | {s.runs:>4} | {s.passed:>6} | {s.success_rate:>9.0%} | "
+                     f"{s.cost_usd:>14.6f} | {s.latency_ms / 1000:>15.2f} |")
     return "\n".join(lines)
 
 
 def render_markdown(report: EvalReport) -> str:
     title = "Evaluation report (mock mode, simulated)" if report.simulated else "Evaluation report (live)"
     lines = [f"# {title}", "", MOCK_NOTICE if report.simulated else LIVE_NOTICE, ""]
-    if report.simulated:
-        lines += ["Every number below is simulated.", ""]
-    lines += ["## Summary", "", summary_table(report), "", "## Per task", ""]
+    if report.stopped:
+        lines += [f"Partial report: {report.stopped}.", ""]
+    lines += [f"Repeats: {report.repeats}.", "", "## Summary", "", summary_table(report), "", "## Per task", ""]
     strategies = [s.strategy for s in report.summaries()]
-    lines.append("| Task | Capability | Difficulty | " + " | ".join(strategies) + " |")
-    lines.append("|" + "---|" * (3 + len(strategies)))
-    by_key = {(r.task_id, r.strategy): r for r in report.results}
+    lines.append("| Task | Task type | " + " | ".join(strategies) + " |")
+    lines.append("|" + "---|" * (2 + len(strategies)))
     for task in report.tasks:
         cells = []
         for strategy in strategies:
-            r = by_key[(task.id, strategy)]
-            cells.append(f"{r.model or 'n/a'} {'pass' if r.passed else 'fail'}")
-        lines.append(f"| {task.id} | {task.capability} | {task.difficulty} | " + " | ".join(cells) + " |")
+            rows = [r for r in report.results if r.task_id == task.id and r.strategy == strategy]
+            route = rows[0].route if rows else None
+            cells.append(f"{route or 'n/a'} {sum(r.passed for r in rows)}/{len(rows)}")
+        lines.append(f"| {task.id} | {task.task_type} | " + " | ".join(cells) + " |")
     lines += [
-        "",
-        "## Method",
-        "",
-        "- most_expensive and cheapest use one fixed model for every task, chosen by list price "
-        "(input plus output price per million tokens) among enabled models.",
-        "- routed uses the router: the cheapest model whose capability score clears the task's "
-        "difficulty threshold, with failover along its chain on provider errors.",
-        "- Each task is scored by programmatic checks (expected JSON fields, expected flagged items, "
-        "required phrases, word limits). There is no cross-family review step in the eval.",
-        "- Regenerate with `python evals/run_eval.py --mock`.",
-        "",
+        "", "## Method", "",
+        "- cheapest and strongest send every task to one fixed route (lowest input plus output price; "
+        "highest tier).",
+        "- by_role sends each task to the roster default for its task type, the deterministic choice "
+        "the orchestrator falls back to.",
+        "- Each run is one model call scored by programmatic checks. Coding tasks run the returned "
+        "function against test cases in a subprocess; that is not a security sandbox.",
+        "- Regenerate with `python evals/run_eval.py --mock`.", "",
     ]
     return "\n".join(lines)
 
@@ -378,4 +423,3 @@ def write_report(report: EvalReport, out_dir: str | Path, stem: str = "") -> tup
     md.write_text(render_markdown(report), encoding="utf-8")
     js.write_text(json.dumps(report.to_dict(), indent=2) + "\n", encoding="utf-8")
     return md, js
-

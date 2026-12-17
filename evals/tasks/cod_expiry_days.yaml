@@ -1,0 +1,22 @@
+# Evaluation task. All names and figures are synthetic.
+id: cod_expiry_days
+task_type: coding
+max_tokens: 400
+input: Write a Python function days_until(today, best_before) that takes two ISO dates as strings (YYYY-MM-DD) and
+  returns the number of days from today to best_before, negative when the date has passed. Use only the standard
+  library. Return only the code.
+checks:
+- type: python_function
+  function: days_until
+  cases:
+  - - - '2026-12-17'
+      - '2026-12-20'
+    - 3
+  - - - '2026-12-17'
+      - '2026-12-17'
+    - 0
+  - - - '2026-03-01'
+      - '2026-02-27'
+    - -2
+reference: "```python\nfrom datetime import date\n\ndef days_until(today, best_before):\n    return (date.fromisoformat(best_before)\
+  \ - date.fromisoformat(today)).days\n```\n"

@@ -1,0 +1,26 @@
+# Evaluation task. All names and figures are synthetic.
+id: cod_duplicate_invoices
+task_type: coding
+max_tokens: 400
+input: Write a Python function duplicate_numbers(invoice_numbers) that returns a sorted list of the invoice numbers
+  that occur more than once, comparing them case-insensitively and ignoring surrounding spaces, each returned once
+  in upper case. Return only the code.
+checks:
+- type: python_function
+  function: duplicate_numbers
+  cases:
+  - - - - INV-1
+        - 'inv-1 '
+        - INV-2
+    - - INV-1
+  - - - []
+    - []
+  - - - - A
+        - B
+        - b
+        - a
+        - C
+    - - A
+      - B
+reference: "```python\ndef duplicate_numbers(invoice_numbers):\n    seen, dup = set(), set()\n    for n in invoice_numbers:\n\
+  \        k = n.strip().upper()\n        (dup if k in seen else seen).add(k)\n    return sorted(dup)\n```\n"

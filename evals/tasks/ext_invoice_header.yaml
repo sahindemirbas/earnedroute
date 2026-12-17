@@ -1,7 +1,6 @@
 # Evaluation task. All names and figures are synthetic.
 id: ext_invoice_header
-capability: extraction
-difficulty: low
+task_type: extraction
 max_tokens: 300
 input: 'Return a JSON object with the fields supplier, invoice_number and total_eur taken from this text:
 

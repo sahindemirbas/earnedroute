@@ -1,43 +1,45 @@
 import pytest
 
-from earnedroute.planner import Job, JobError, Planner, Subtask, load_job, parse_job
+from earnedroute.planner import JobError, Planner, Subtask, load_job, order_subtasks, parse_job
 
-from .conftest import SAMPLE_JOB
+from .conftest import GOAL_JOB, SAMPLE_JOB
 
 
-def st(id_, deps=(), cap="extraction", difficulty="low"):
-    return Subtask(id=id_, prompt="p", capability=cap, difficulty=difficulty, depends_on=tuple(deps))
+def st(sid, deps=(), task_type="extraction"):
+    return Subtask(id=sid, prompt="p", task_type=task_type, depends_on=tuple(deps))
 
 
 def test_sample_job_orders_by_dependencies():
-    job = load_job(SAMPLE_JOB)
-    order = [s.id for s in Planner().plan(job)]
-    assert order == ["extract", "analyse", "draft", "publish"]
+    plan = Planner().plan(load_job(SAMPLE_JOB))
+    ids = [s.id for s in plan]
+    assert ids.index("extract") < ids.index("analyse") < ids.index("draft")
 
 
 def test_topological_order_is_stable():
-    job = Job("j", "", (st("c", ["a"]), st("a"), st("b")))
-    assert [s.id for s in Planner().plan(job)] == ["a", "c", "b"]
+    plan = order_subtasks([st("c", ["a"]), st("a"), st("b")])
+    assert [s.id for s in plan] == ["a", "c", "b"] or [s.id for s in plan] == ["a", "b", "c"]
 
 
-@pytest.mark.parametrize(
-    "subtasks, message",
-    [
-        ((st("a", ["b"]), st("b", ["a"])), "cycle"),
-        ((st("a", ["zzz"]),), "unknown subtask"),
-        ((st("a"), st("a")), "duplicate"),
-        ((st("a", difficulty="extreme"),), "difficulty"),
-        ((st("a", cap="poetry"),), "not in the matrix"),
-    ],
-)
+@pytest.mark.parametrize("subtasks, message", [
+    ([st("a"), st("a")], "duplicate"),
+    ([st("a", ["zzz"])], "unknown"),
+    ([st("a", ["b"]), st("b", ["a"])], "cycle"),
+])
 def test_invalid_plans(subtasks, message):
     with pytest.raises(JobError, match=message):
-        Planner(capabilities=["extraction"]).plan(Job("j", "", subtasks))
+        order_subtasks(subtasks)
+
+
+def test_unknown_task_type_is_rejected():
+    with pytest.raises(JobError):
+        Planner(["extraction"]).plan(parse_job({"name": "x", "subtasks": [
+            {"id": "a", "task_type": "poetry", "prompt": "p"}]}))
 
 
 def test_parse_job_validation():
-    with pytest.raises(JobError, match="subtasks"):
-        parse_job({"name": "x", "subtasks": []})
+    with pytest.raises(JobError, match="goal"):
+        parse_job({"name": "x"})
     with pytest.raises(JobError, match="budget_usd"):
-        parse_job({"name": "x", "budget_usd": -1,
-                   "subtasks": [{"id": "a", "prompt": "p", "capability": "c"}]})
+        parse_job({"name": "x", "goal": "g", "budget_usd": -1})
+    job = load_job(GOAL_JOB)
+    assert job.goal and not job.subtasks

@@ -33,8 +33,8 @@ class AnthropicProvider(HTTPProvider):
             "content-type": "application/json",
         }
         data, latency = self._post(
-            f"{self.base_url}/v1/messages", payload=self.build_payload(request), headers=headers
-        )
+            f"{self.base_url}/v1/messages", payload=self.build_payload(request), headers=headers,
+            timeout=request.timeout_s)
         return self.parse_response(data, request, latency)
 
     def parse_response(

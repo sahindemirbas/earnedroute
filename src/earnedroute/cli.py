@@ -1,4 +1,4 @@
-"""Command line interface: run, models, audit."""
+"""Command line interface: run, roster, ledger, smoke, audit."""
 
 from __future__ import annotations
 
@@ -11,14 +11,16 @@ from collections.abc import Sequence
 
 from . import __version__
 from .approval import PolicyError, approve_all, deny_all, load_policy, make_stdin_approver
-from .matrix import MatrixError, ModelMatrix, load_matrix
+from .config import find_config
+from .ledger import Ledger, format_ledger
 from .memory import Memory
 from .orchestrator import Orchestrator, RunResult
 from .planner import JobError, load_job
-from .providers import MockProvider, build_provider, configured_live_providers
+from .providers import build_providers
+from .providers.base import AuthError, CompletionRequest, ProviderError, ProviderTimeout, RateLimitError
+from .roster import Roster, RosterError, check_roster, load_roster
+from .scaffold import init_project
 
-DEFAULT_MODELS = os.path.join("config", "models.yaml")
-DEFAULT_POLICY = os.path.join("config", "policy.yaml")
 EXIT_OK, EXIT_USAGE, EXIT_PARTIAL, EXIT_FAILED = 0, 2, 3, 4
 
 
@@ -35,14 +37,15 @@ def format_run_summary(result: RunResult, mode: str) -> str:
     if result.planning is not None:
         plan = result.planning
         lines.append(
-            f"Plan: proposed by {plan.model or 'n/a'} ({plan.status}), {len(result.subtasks)} subtasks, "
-            f"planning cost {plan.cost_usd:.6f} USD"
+            f"Plan: assigned by orchestrator {plan.route or 'n/a'} ({plan.status}), {len(result.subtasks)} "
+            f"subtasks, planning cost {plan.cost_usd:.6f} USD"
         )
     for note in result.notes:
         if not note.startswith("mock mode"):
             lines.append(f"Note: {note}")
     lines.append("")
-    header = f"{'Subtask':<12} {'Status':<14} {'Model':<22} {'Reviewer':<30} {'Cost USD':>10}"
+    header = (f"{'Subtask':<12} {'Type':<11} {'Status':<14} {'Route':<20} {'Reviewer':<26} {'Grade':<10} "
+              f"{'Cost USD':>10}")
     lines.append(header)
     lines.append("-" * len(header))
     for res in result.subtasks:
@@ -54,16 +57,22 @@ def format_run_summary(result: RunResult, mode: str) -> str:
             reviewer = "n/a"
         else:
             reviewer = res.review_status
+        grade = "/".join(res.grades[r] for r in res.grades) or "n/a"
         lines.append(
-            f"{res.subtask_id:<12} {res.status:<14} {res.model or 'n/a':<22} {reviewer:<30} "
-            f"{res.cost_usd:>10.6f}"
+            f"{res.subtask_id:<12} {res.task_type:<11} {res.status:<14} {res.route or 'n/a':<20} {reviewer:<26} "
+            f"{grade:<10} {res.cost_usd:>10.6f}"
         )
+    lines.append("")
+    lines.append("Assignments:")
+    for res in result.subtasks:
+        if res.assigned_by and res.assigned_by != "tool":
+            esc = f" (escalated from {res.escalated_from})" if res.escalated_from else ""
+            lines.append(f"  {res.subtask_id}: {res.route}{esc}, by {res.assigned_by}: {res.reason}")
     details = [r for r in result.subtasks if r.error or r.review_status in ("no_other_family", "failed")]
-    if details:
-        lines.append("")
-        for res in details:
-            text = res.error or res.review_notes
-            lines.append(f"  {res.subtask_id}: {text}")
+    for res in details:
+        lines.append(f"  {res.subtask_id}: {res.error or res.review_notes}")
+    for item in result.demoted:
+        lines.append(f"  demoted by the ledger rule during this run: {item}")
     lines.append("")
     lines.append(
         f"Spent: {result.spent_usd:.6f} USD of {result.budget_usd:.6f} USD budget, "
@@ -76,20 +85,15 @@ def format_run_summary(result: RunResult, mode: str) -> str:
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    matrix = load_matrix(args.models)
-    policy = load_policy(args.policy)
+    roster = load_roster(find_config("roster", args.roster))
+    policy = load_policy(find_config("policy", args.policy))
     job = load_job(args.job)
-    if args.mock:
-        providers = {"mock": MockProvider()}
-        mode = "mock"
-    else:
-        names = configured_live_providers() & {m.provider for m in matrix.models if m.enabled}
-        if not names:
-            print("error: no live provider is configured (set an API key) or use --mock",
-                  file=sys.stderr)
-            return EXIT_USAGE
-        providers = {name: build_provider(name) for name in sorted(names)}
-        mode = "live"
+    providers, skipped = build_providers(roster, mock=args.mock)
+    mode = "mock" if args.mock else "live"
+    if not providers:
+        hint = "; ".join(f"{k}: {v}" for k, v in skipped.items()) or "no enabled routes"
+        print(f"error: no route can run in {mode} mode ({hint})", file=sys.stderr)
+        return EXIT_USAGE
     if args.yes:
         approval = approve_all
     elif args.no_approve or not sys.stdin.isatty():
@@ -97,7 +101,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     else:
         approval = make_stdin_approver()
     with Memory(args.db) as memory:
-        orch = Orchestrator(matrix, providers, memory=memory, policy=policy, approval=approval)
+        orch = Orchestrator(roster, providers, memory=memory, policy=policy, approval=approval)
         result = orch.run(job, budget_usd=args.budget, max_iterations=args.max_iterations, run_id=args.run_id)
     if args.json:
         print(json.dumps(result.to_dict(), indent=2))
@@ -106,30 +110,127 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return {"completed": EXIT_OK, "partial": EXIT_PARTIAL}.get(result.status, EXIT_FAILED)
 
 
-def format_models(matrix: ModelMatrix) -> str:
-    caps = list(matrix.capabilities)
-    header = f"{'Model':<22} {'Provider':<10} {'Family':<12} {'In/Mtok':>8} {'Out/Mtok':>9}  " + " ".join(
-        f"{c[:10]:>10}" for c in caps
-    ) + "  Notes"
+def format_roster(roster: Roster, demotions: dict[str, set[str]] | None = None) -> str:
+    demotions = demotions or {}
+    header = (f"{'Route':<22} {'Provider':<10} {'Family':<8} {'Tier':>4} {'In/Mtok':>8} {'Out/Mtok':>9}  "
+              f"{'Default for':<46} Notes")
     lines = [header, "-" * len(header)]
-    for m in matrix.models:
+    for r in sorted(roster.by_tier(), key=lambda r: not r.enabled):
         notes = []
-        if not m.enabled:
+        if roster.orchestrator == r.name:
+            notes.append("orchestrator")
+        if not r.enabled:
             notes.append("disabled")
-        if not m.price_verified:
+        if not r.price_verified:
             notes.append("price unverified")
-        scores = " ".join(f"{m.score(c):>10.2f}" for c in caps)
-        lines.append(
-            f"{m.name:<22} {m.provider:<10} {m.family:<12} {m.input_cost_per_mtok:>8.2f} "
-            f"{m.output_cost_per_mtok:>9.2f}  {scores}  {', '.join(notes)}"
-        )
+        if r.escalate_to:
+            notes.append(f"escalates to {r.escalate_to}")
+        if demotions.get(r.name):
+            notes.append("DEMOTED for " + ", ".join(sorted(demotions[r.name])))
+        lines.append(f"{r.name:<22} {r.provider:<10} {r.family:<8} {r.tier:>4} {r.input_cost_per_mtok:>8.2f} "
+                     f"{r.output_cost_per_mtok:>9.2f}  {', '.join(r.default_for) or '-':<46} "
+                     f"{'; '.join(notes)}".rstrip())
     lines.append("")
-    lines.append("Scores are example priors, not measured results. Prices are USD per million tokens.")
+    lines.append("Prices are USD per million tokens. Tier 1 is the cheapest. use_for and avoid texts: --long.")
     return "\n".join(lines)
 
 
-def _cmd_models(args: argparse.Namespace) -> int:
-    print(format_models(load_matrix(args.models)))
+def _cmd_roster(args: argparse.Namespace) -> int:
+    path = find_config("roster", args.roster)
+    if args.check:
+        try:
+            roster = load_roster(path)
+        except RosterError as exc:
+            print(f"{path}: invalid roster")
+            for problem in str(exc).split("; "):
+                print(f"  error: {problem}")
+            return EXIT_FAILED
+        warnings = check_roster(roster)
+        for warning in warnings:
+            print(f"  warning: {warning}")
+        print(f"{path}: {len(roster.routes)} routes, {len(warnings)} warning(s)")
+        return EXIT_OK
+    roster = load_roster(path)
+    with Memory(args.db) as memory:
+        demotions = Ledger(memory).demotions()
+    print(format_roster(roster, demotions))
+    if args.long:
+        for r in roster.by_tier():
+            print(f"\n{r.name} ({r.model_id})\n  use for: {r.use_for}\n  avoid:   {r.avoid}")
+    return EXIT_OK
+
+
+def _cmd_ledger(args: argparse.Namespace) -> int:
+    with Memory(args.db) as memory:
+        ledger = Ledger(memory)
+        if args.reset:
+            removed = ledger.reset(args.route, args.task_type)
+            print(f"Removed {removed} outcome(s) from the ledger.")
+            return EXIT_OK
+        print(format_ledger(ledger))
+    return EXIT_OK
+
+
+SMOKE_PROMPT = "Reply with the single word OK."
+
+
+def explain_error(exc: ProviderError, route) -> str:
+    if isinstance(exc, AuthError):
+        return f"key rejected or not permitted (HTTP {exc.status_code})"
+    if isinstance(exc, ProviderTimeout):
+        return f"timeout after {route.timeout_s:.0f} s"
+    if isinstance(exc, RateLimitError):
+        return "rate limited, try again later"
+    if exc.status_code in (400, 404):
+        return f"model '{route.model_id}' not found or not permitted for this account (HTTP {exc.status_code})"
+    return str(exc)[:160]
+
+
+def run_smoke(roster: Roster, providers: dict, skipped: dict[str, str] | None = None) -> list[tuple[str, str, str]]:
+    """One tiny call per enabled route. Returns (route, result, detail) with result ok, failed or skipped."""
+    skipped = skipped or {}
+    rows = []
+    for r in roster.by_tier():
+        if not r.enabled:
+            continue
+        provider = providers.get(r.provider_key)
+        if provider is None:
+            rows.append((r.name, "skipped", skipped.get(r.name, f"provider '{r.provider}' not configured")))
+            continue
+        try:
+            resp = provider.complete(CompletionRequest(model=r.model_id, prompt=SMOKE_PROMPT, max_tokens=5,
+                                                       timeout_s=r.timeout_s))
+        except ProviderError as exc:
+            rows.append((r.name, "failed", explain_error(exc, r)))
+            continue
+        cost = r.estimate_cost(resp.input_tokens, resp.output_tokens)
+        rows.append((r.name, "ok", f"{resp.input_tokens}+{resp.output_tokens} tokens, {cost:.6f} USD, "
+                                   f"reply: {' '.join(resp.text.split())[:40]}"))
+    return rows
+
+
+def _cmd_smoke(args: argparse.Namespace) -> int:
+    roster = load_roster(find_config("roster", args.roster))
+    providers, skipped = build_providers(roster, mock=args.mock)
+    rows = run_smoke(roster, providers, skipped)
+    for name, result, detail in rows:
+        print(f"{name:<24} {result:<8} {detail}")
+    if not rows:
+        print("No enabled routes in the roster.")
+    counts = {k: sum(r[1] == k for r in rows) for k in ("ok", "failed", "skipped")}
+    print(f"{counts['ok']} ok, {counts['failed']} failed, {counts['skipped']} skipped")
+    return EXIT_OK if counts["failed"] == 0 else EXIT_FAILED
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    report = init_project(args.dir, env=os.environ, force=args.force, mock_only=args.mock_only,
+                          openai_model=args.openai_model, ollama_model=args.ollama_model)
+    print(f"Project folder: {report.directory}")
+    print(f"Wrote: {', '.join(report.written) or 'nothing'}")
+    print(f"Live routes enabled: {', '.join(report.live_enabled) or 'none (mock-only setup)'}")
+    for note in report.notes:
+        print(f"Note: {note}")
+    print(f"Next: cd {report.directory} && earnedroute run job.yaml --mock --yes")
     return EXIT_OK
 
 
@@ -173,16 +274,39 @@ def build_parser() -> argparse.ArgumentParser:
     group = run.add_mutually_exclusive_group()
     group.add_argument("--yes", action="store_true", help="approve every action that needs approval")
     group.add_argument("--no-approve", action="store_true", help="deny every action that needs approval")
-    run.add_argument("--models", default=DEFAULT_MODELS, help="model matrix YAML")
-    run.add_argument("--policy", default=DEFAULT_POLICY, help="action policy YAML")
+    run.add_argument("--roster", help="role roster YAML (default: ./roster.yaml, ./config/, packaged)")
+    run.add_argument("--policy", help="action policy YAML (default: ./policy.yaml, ./config/, packaged)")
     run.add_argument("--db", default=default_db(), help="SQLite file for memory and audit log")
     run.add_argument("--json", action="store_true", help="print the result as JSON")
     run.add_argument("--run-id", help="use this run id instead of a random one")
     run.set_defaults(func=_cmd_run)
 
-    models = sub.add_parser("models", help="show the model matrix")
-    models.add_argument("--models", default=DEFAULT_MODELS)
-    models.set_defaults(func=_cmd_models)
+    roster = sub.add_parser("roster", help="show the role roster, with ledger demotions marked")
+    roster.add_argument("--roster")
+    roster.add_argument("--check", action="store_true", help="validate the roster and explain problems")
+    roster.add_argument("--db", default=default_db())
+    roster.add_argument("--long", action="store_true", help="also print use_for and avoid texts")
+    roster.set_defaults(func=_cmd_roster)
+
+    ledger = sub.add_parser("ledger", help="show outcomes per route and task type")
+    ledger.add_argument("--db", default=default_db())
+    ledger.add_argument("--reset", action="store_true", help="delete recorded outcomes")
+    ledger.add_argument("--route", help="with --reset: only this route")
+    ledger.add_argument("--task-type", help="with --reset: only this task type")
+    ledger.set_defaults(func=_cmd_ledger)
+
+    smoke = sub.add_parser("smoke", help="one tiny call per enabled route to check account access")
+    smoke.add_argument("--roster")
+    smoke.add_argument("--mock", action="store_true", help="use the mock provider")
+    smoke.set_defaults(func=_cmd_smoke)
+
+    init = sub.add_parser("init", help="write a working project folder (roster, policy, sample job)")
+    init.add_argument("--dir", default=".", help="target folder (default: current folder)")
+    init.add_argument("--force", action="store_true", help="overwrite existing files")
+    init.add_argument("--mock-only", action="store_true", help="ignore keys in the environment")
+    init.add_argument("--openai-model", help="add an OpenAI route with this model id (needs OPENAI_API_KEY)")
+    init.add_argument("--ollama-model", help="add an Ollama route with this model id (needs OLLAMA_HOST)")
+    init.set_defaults(func=_cmd_init)
 
     audit = sub.add_parser("audit", help="print the audit trail of a run")
     audit.add_argument("run_id")
@@ -196,6 +320,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (MatrixError, JobError, PolicyError, FileNotFoundError) as exc:
+    except (RosterError, JobError, PolicyError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE

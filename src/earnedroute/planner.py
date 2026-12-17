@@ -1,18 +1,20 @@
-"""Job loading and task decomposition.
+"""Job loading, the subtask model and the orchestrator model's assignment plan.
 
-Two planners share the PlannerProtocol interface:
+A job either declares its subtasks or states only a goal.
 
-- Planner validates the subtasks declared in a job file and orders them so
-  that every subtask runs after its dependencies.
-- ModelPlanner is used when a job states only a goal. It asks a routed model
-  for a JSON plan, validates that plan strictly, retries once with the error
-  message, and raises PlanningError instead of running a broken plan.
+- Declared subtasks are validated and put in dependency order. A subtask may
+  name a route; if it does not, the deterministic fallback in selection.py
+  picks the roster default for its task type.
+- For a goal-only job the orchestrator model (a strong route named in the
+  roster) splits the goal into subtasks and assigns each one a task type, a
+  route, a self-contained brief and a one-line reason. It does not do the
+  work. AssignmentPlanner validates that plan strictly against the roster and
+  the ledger, retries once with the error message, then fails clearly.
 """
 
 from __future__ import annotations
 
 import json
-import math
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -21,17 +23,16 @@ from typing import Any, Protocol
 
 import yaml
 
-from .router import threshold_for
+from .selection import RouteSelector
 
-TOOL_CAPABILITY = "tool"
-PLANNING_CAPABILITY = "planning"
-PLAN_MARKER = "earnedroute-plan-request/v1"
-PLAN_FIELDS = ("id", "prompt", "capability", "difficulty", "depends_on", "action")
-DIFFICULTY_LEVELS = ("low", "medium", "high")
+TOOL_TASK_TYPE = "tool"
+PLAN_MARKER = "earnedroute-assignment-request/v2"
+PLAN_FIELDS = ("id", "task_type", "route", "brief", "reason", "depends_on", "action")
 DOCUMENT_PREVIEW_CHARS = 800
 
 _ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
 _ACTION_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_FENCE_RE = re.compile(r"```(?:json|JSON)?\s*(.*?)```", re.DOTALL)
 
 
 class JobError(ValueError):
@@ -39,11 +40,11 @@ class JobError(ValueError):
 
 
 class PlanValidationError(JobError):
-    """A model-proposed plan failed validation."""
+    """An orchestrator-proposed plan failed validation."""
 
 
 class PlanningError(JobError):
-    """The model planner could not produce a valid plan."""
+    """The orchestrator model could not produce a valid plan."""
 
 
 @dataclass(frozen=True)
@@ -57,14 +58,16 @@ class Document:
 @dataclass(frozen=True)
 class Subtask:
     id: str
-    prompt: str
-    capability: str
-    difficulty: str | float = "medium"
+    prompt: str  # the brief the worker receives
+    task_type: str
     depends_on: tuple[str, ...] = ()
     action: str = "generate"
     payload: dict[str, Any] = field(default_factory=dict)
     max_tokens: int = 400
     tool: str | None = None  # set for deterministic tool steps that call no model
+    route: str | None = None  # assigned or declared route; None means use the fallback
+    reason: str = ""  # one-line reason for the assignment
+    checks: tuple[str, ...] = ()  # deterministic check functions run before the model review
 
 
 @dataclass(frozen=True)
@@ -77,35 +80,45 @@ class Job:
     documents: tuple[Document, ...] = ()
 
 
+def _names(value: Any, what: str, sid: str) -> tuple[str, ...]:
+    value = value or []
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise JobError(f"subtask '{sid}': {what} must be a list of names")
+    return tuple(value)
+
+
 def _parse_subtask(entry: Any, index: int) -> Subtask:
     if not isinstance(entry, dict):
         raise JobError(f"subtasks[{index}] must be a mapping")
     tool = entry.get("tool")
     if tool is not None and (not isinstance(tool, str) or not tool):
         raise JobError(f"subtasks[{index}]: 'tool' must be a name")
-    required = ("id",) if tool else ("id", "prompt", "capability")
+    required = ("id",) if tool else ("id", "prompt", "task_type")
     for key in required:
         if not isinstance(entry.get(key), str) or not entry[key].strip():
             raise JobError(f"subtasks[{index}]: '{key}' is required")
-    depends = entry.get("depends_on") or []
-    if not isinstance(depends, list) or not all(isinstance(d, str) for d in depends):
-        raise JobError(f"subtask '{entry['id']}': depends_on must be a list of ids")
+    sid = entry["id"]
     payload = entry.get("payload") or {}
     if not isinstance(payload, dict):
-        raise JobError(f"subtask '{entry['id']}': payload must be a mapping")
+        raise JobError(f"subtask '{sid}': payload must be a mapping")
     max_tokens = entry.get("max_tokens", 400)
     if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1:
-        raise JobError(f"subtask '{entry['id']}': max_tokens must be a positive integer")
+        raise JobError(f"subtask '{sid}': max_tokens must be a positive integer")
+    route = entry.get("route")
+    if route is not None and (not isinstance(route, str) or not route):
+        raise JobError(f"subtask '{sid}': route must be a route name")
     return Subtask(
-        id=entry["id"],
+        id=sid,
         prompt=str(entry.get("prompt", "")),
-        capability=str(entry.get("capability", TOOL_CAPABILITY if tool else "")),
-        difficulty=entry.get("difficulty", "medium"),
-        depends_on=tuple(depends),
+        task_type=str(entry.get("task_type", TOOL_TASK_TYPE if tool else "")),
+        depends_on=_names(entry.get("depends_on"), "depends_on", sid),
         action=str(entry.get("action", "tool" if tool else "generate")),
         payload=dict(payload),
         max_tokens=max_tokens,
         tool=tool,
+        route=route,
+        reason=str(entry.get("reason", "")),
+        checks=_names(entry.get("checks"), "checks", sid),
     )
 
 
@@ -152,7 +165,7 @@ def parse_job(data: Any, base_dir: str | Path | None = None) -> Job:
     raw = data.get("subtasks")
     if raw is None or raw == []:
         if not goal.strip():
-            raise JobError("job needs either a 'subtasks' list or a 'goal' for the model planner")
+            raise JobError("job needs either a 'subtasks' list or a 'goal' for the orchestrator model")
         raw = []
     elif not isinstance(raw, list):
         raise JobError("'subtasks' must be a list")
@@ -185,22 +198,18 @@ class PlannerProtocol(Protocol):
     def plan(self, job: Job) -> list[Subtask]: ...
 
 
-def order_subtasks(subtasks: Iterable[Subtask], capabilities: Iterable[str] | None = None) -> list[Subtask]:
-    """Validate ids, capabilities, difficulties and dependencies, then order the subtasks."""
+def order_subtasks(subtasks: Iterable[Subtask], task_types: Iterable[str] | None = None) -> list[Subtask]:
+    """Validate ids, task types and dependencies, then order the subtasks."""
     items = list(subtasks)
-    caps = None if capabilities is None else set(capabilities)
+    known = None if task_types is None else set(task_types)
     by_id: dict[str, Subtask] = {}
     for subtask in items:
         if subtask.id in by_id:
             raise JobError(f"duplicate subtask id '{subtask.id}'")
         by_id[subtask.id] = subtask
     for subtask in items:
-        if subtask.tool is None and caps is not None and subtask.capability not in caps:
-            raise JobError(f"subtask '{subtask.id}': capability '{subtask.capability}' is not in the matrix")
-        try:
-            threshold_for(subtask.difficulty)
-        except ValueError as exc:
-            raise JobError(f"subtask '{subtask.id}': {exc}") from exc
+        if subtask.tool is None and known is not None and subtask.task_type not in known:
+            raise JobError(f"subtask '{subtask.id}': task type '{subtask.task_type}' is not in the roster")
         for dep in subtask.depends_on:
             if dep == subtask.id:
                 raise JobError(f"subtask '{subtask.id}' depends on itself")
@@ -224,38 +233,66 @@ def order_subtasks(subtasks: Iterable[Subtask], capabilities: Iterable[str] | No
 class Planner:
     """Validate a declared plan and return subtasks in dependency order."""
 
-    def __init__(self, capabilities: Iterable[str] | None = None) -> None:
-        self.capabilities = None if capabilities is None else set(capabilities)
+    def __init__(self, task_types: Iterable[str] | None = None) -> None:
+        self.task_types = None if task_types is None else set(task_types)
 
     def plan(self, job: Job) -> list[Subtask]:
         if not job.subtasks:
-            raise JobError("job has no declared subtasks; use the model planner")
-        return order_subtasks(job.subtasks, self.capabilities)
+            raise JobError("job has no declared subtasks; use the orchestrator model")
+        return order_subtasks(job.subtasks, self.task_types)
 
 
-# Model planner
+# Orchestrator model assignment
 
 
-def build_planning_prompt(job: Job, capabilities: Iterable[str], max_subtasks: int) -> str:
+def roster_lines(selector: RouteSelector) -> list[str]:
+    """One block per usable route, as the orchestrator model reads it."""
+    lines = []
+    demotions = selector.ledger.demotions() if selector.ledger is not None else {}
+    for route in selector.roster.by_tier():
+        if not selector.usable(route) or route.name == selector.roster.orchestrator:
+            continue
+        demoted = sorted(t for t in demotions.get(route.name, set()) if selector.pins.get(t) != route.name)
+        lines.append(f"Route: {route.name}")
+        lines.append(f"  family: {route.family}; tier: {route.tier}; price in/out per Mtok: "
+                     f"{route.input_cost_per_mtok:.2f}/{route.output_cost_per_mtok:.2f}")
+        lines.append(f"  default for: {', '.join(route.default_for) or 'none'}")
+        lines.append(f"  demoted for: {', '.join(demoted) or 'none'}")
+        lines.append(f"  use for: {route.use_for}")
+        lines.append(f"  avoid: {route.avoid}")
+    return lines
+
+
+def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int) -> str:
+    task_types = list(selector.roster.task_types)
     lines = [
-        f"Planning request ({PLAN_MARKER}).",
-        "Split the goal below into a short sequence of subtasks that other models will carry out.",
+        f"Assignment request ({PLAN_MARKER}).",
+        "You are the orchestrator. Do not do the work yourself. Split the goal into a short sequence of",
+        "subtasks and assign each one to a route from the roster below. Each brief must be self-contained:",
+        "the worker sees only the brief, the input documents (for subtasks without dependencies) and the",
+        "outputs of the subtasks it depends on.",
         "Return only a JSON object of this form, with no text before or after it:",
-        '{"subtasks": [{"id": "step_one", "prompt": "...", "capability": "...", '
-        '"difficulty": "low", "depends_on": [], "action": "generate"}]}',
-        f"Capabilities: {', '.join(capabilities)}",
+        '{"subtasks": [{"id": "step_one", "task_type": "extraction", "route": "route-name", '
+        '"brief": "...", "reason": "one line", "depends_on": [], "action": "generate"}]}',
+        f"Task types: {', '.join(task_types)}",
         f"Maximum subtasks: {max_subtasks}",
-        "Rules: difficulty is low, medium or high; depends_on lists ids of other subtasks; "
-        "action is 'generate' unless the step has an outside effect; use no other fields.",
-        "",
-        f"Goal: {' '.join(job.goal.split())}",
+        "Rules: use only routes listed below; never use a route for a task type it is demoted for; "
+        "depends_on lists ids of other subtasks; action is 'generate' unless the step has an outside "
+        "effect; use no other fields.",
     ]
+    if selector.pins:
+        lines.append("Pinned by the user (use these): "
+                     + ", ".join(f"{t} = {r}" for t, r in sorted(selector.pins.items())))
+    lines += ["", "Roster:", *roster_lines(selector)]
+    if selector.ledger is not None:
+        summary = selector.ledger.summary_lines()
+        lines += ["", "Outcome ledger (verified results so far):", *(summary or ["(empty)"])]
+    lines += ["", f"Goal: {' '.join(job.goal.split())}"]
     if job.documents:
         lines.append("")
         lines.append("Input documents (subtasks without dependencies receive their full text):")
         for doc in job.documents:
-            preview = doc.content[:DOCUMENT_PREVIEW_CHARS]
-            lines.append(f"[{doc.name}]\n{preview}")
+            lines.append(f"[{doc.name}]\n{doc.content[:DOCUMENT_PREVIEW_CHARS]}")
     return "\n".join(lines)
 
 
@@ -268,33 +305,26 @@ def build_plan_retry_prompt(original: str, reply: str, error: str) -> str:
 
 
 def extract_json_object(text: str) -> Any:
-    """Parse the JSON object in a reply, tolerating a surrounding code fence."""
-    stripped = text.strip()
-    if stripped.startswith("```"):
-        stripped = re.sub(r"^```[a-zA-Z]*\s*", "", stripped)
-        stripped = re.sub(r"\s*```$", "", stripped)
-    start, end = stripped.find("{"), stripped.rfind("}")
-    if start == -1 or end <= start:
-        raise PlanValidationError("reply does not contain a JSON object")
-    try:
-        return json.loads(stripped[start : end + 1])
-    except ValueError as exc:
-        raise PlanValidationError(f"plan is not valid JSON: {exc}") from exc
+    """Parse the JSON object in a model reply.
+
+    Tolerates a markdown code fence anywhere in the reply and prose before or
+    after the object. Raises PlanValidationError when no object parses.
+    """
+    candidates = [m.group(1) for m in _FENCE_RE.finditer(text)] + [text]
+    last_error = "reply does not contain a JSON object"
+    for candidate in candidates:
+        start, end = candidate.find("{"), candidate.rfind("}")
+        if start == -1 or end <= start:
+            continue
+        try:
+            return json.loads(candidate[start : end + 1])
+        except ValueError as exc:
+            last_error = f"reply is not valid JSON: {exc}"
+    raise PlanValidationError(last_error)
 
 
-def _difficulty(value: Any, where: str, errors: list[str]) -> str | float:
-    if isinstance(value, str) and value in DIFFICULTY_LEVELS:
-        return value
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-        if 0.0 <= value <= 1.0:
-            return float(value)
-    errors.append(f"{where}: difficulty must be one of {DIFFICULTY_LEVELS} or a number from 0 to 1")
-    return "medium"
-
-
-def parse_plan(text: str, capabilities: Iterable[str], max_subtasks: int) -> list[Subtask]:
-    """Strictly validate a model's JSON plan and return it in dependency order."""
-    caps = list(capabilities)
+def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int) -> list[Subtask]:
+    """Strictly validate the orchestrator's JSON plan and return it in dependency order."""
     data = extract_json_object(text)
     if not isinstance(data, dict) or set(data) != {"subtasks"}:
         raise PlanValidationError("plan must be an object with exactly one field, 'subtasks'")
@@ -317,14 +347,19 @@ def parse_plan(text: str, capabilities: Iterable[str], max_subtasks: int) -> lis
         if not isinstance(sid, str) or not _ID_RE.match(sid):
             errors.append(f"{where}: id must be a short identifier")
             sid = f"invalid_{index}"
-        prompt = entry.get("prompt")
-        if not isinstance(prompt, str) or not prompt.strip():
-            errors.append(f"{where}: prompt must be a non-empty string")
-            prompt = ""
-        cap = entry.get("capability")
-        if cap not in caps:
-            errors.append(f"{where}: capability {cap!r} is not one of {caps}")
-        difficulty = _difficulty(entry.get("difficulty", "medium"), where, errors)
+        brief = entry.get("brief")
+        if not isinstance(brief, str) or not brief.strip():
+            errors.append(f"{where}: brief must be a non-empty string")
+            brief = ""
+        reason = entry.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            errors.append(f"{where}: reason must be a non-empty string")
+            reason = ""
+        task_type, route = entry.get("task_type"), entry.get("route")
+        if not isinstance(task_type, str) or not isinstance(route, str):
+            errors.append(f"{where}: task_type and route must be strings")
+        else:
+            errors += [f"{where}: {e}" for e in selector.assignment_errors(task_type, route)]
         deps = entry.get("depends_on", [])
         if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
             errors.append(f"{where}: depends_on must be a list of ids")
@@ -333,32 +368,29 @@ def parse_plan(text: str, capabilities: Iterable[str], max_subtasks: int) -> lis
         if not isinstance(action, str) or not _ACTION_RE.match(action):
             errors.append(f"{where}: action must be a lower case identifier")
             action = "generate"
-        subtasks.append(
-            Subtask(id=sid, prompt=prompt, capability=str(cap), difficulty=difficulty,
-                    depends_on=tuple(deps), action=action)
-        )
+        subtasks.append(Subtask(id=sid, prompt=brief, task_type=str(task_type), depends_on=tuple(deps),
+                                action=action, route=str(route), reason=" ".join(str(reason).split())))
     if errors:
         raise PlanValidationError("; ".join(errors))
     try:
-        return order_subtasks(subtasks, caps)
+        return order_subtasks(subtasks, selector.roster.task_types)
     except PlanValidationError:
         raise
     except JobError as exc:
         raise PlanValidationError(str(exc)) from exc
 
 
-class ModelPlanner:
-    """Ask a model for a plan through `complete(prompt) -> reply text`.
+class AssignmentPlanner:
+    """Ask the orchestrator model for an assignment plan through `complete(prompt) -> reply text`.
 
-    The caller supplies `complete`, which is where routing, budget accounting
-    and audit logging happen. Planning never routes subtasks to the
-    planning capability itself.
+    The caller supplies `complete`, which is where budget accounting and audit
+    logging happen.
     """
 
     def __init__(
         self,
         complete: Callable[[str], str],
-        capabilities: Iterable[str],
+        selector: RouteSelector,
         *,
         max_subtasks: int = 8,
         max_attempts: int = 2,
@@ -367,24 +399,24 @@ class ModelPlanner:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
         self.complete = complete
-        self.capabilities = [c for c in capabilities if c != PLANNING_CAPABILITY]
+        self.selector = selector
         self.max_subtasks = max_subtasks
         self.max_attempts = max_attempts
         self.on_rejected = on_rejected
 
     def plan(self, job: Job) -> list[Subtask]:
         if not job.goal.strip():
-            raise PlanningError("the model planner needs a goal")
-        original = build_planning_prompt(job, self.capabilities, self.max_subtasks)
+            raise PlanningError("the orchestrator model needs a goal")
+        original = build_assignment_prompt(job, self.selector, self.max_subtasks)
         prompt = original
         last_error = ""
         for attempt in range(1, self.max_attempts + 1):
             reply = self.complete(prompt)
             try:
-                return parse_plan(reply, self.capabilities, self.max_subtasks)
+                return parse_assignment(reply, self.selector, self.max_subtasks)
             except PlanValidationError as exc:
                 last_error = str(exc)
                 if self.on_rejected is not None:
                     self.on_rejected(attempt, last_error, reply)
                 prompt = build_plan_retry_prompt(original, reply, last_error)
-        raise PlanningError(f"model plan rejected after {self.max_attempts} attempts: {last_error}")
+        raise PlanningError(f"orchestrator plan rejected after {self.max_attempts} attempts: {last_error}")

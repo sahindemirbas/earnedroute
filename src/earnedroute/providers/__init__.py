@@ -18,7 +18,7 @@ from .base import (
 from .gemini import GeminiProvider
 from .mock import MockProvider, MockScenario
 from .ollama import OllamaProvider
-from .openai import OpenAIProvider
+from .openai import OpenAICompatibleProvider, OpenAIProvider
 
 PROVIDER_CLASSES: dict[str, type[Provider]] = {
     "mock": MockProvider,
@@ -26,6 +26,7 @@ PROVIDER_CLASSES: dict[str, type[Provider]] = {
     "openai": OpenAIProvider,
     "gemini": GeminiProvider,
     "ollama": OllamaProvider,
+    "openai_compatible": OpenAICompatibleProvider,
 }
 
 # A live provider counts as configured when this environment variable is set.
@@ -40,6 +41,42 @@ LIVE_PROVIDER_ENV = {
 def configured_live_providers(env: Mapping[str, str] | None = None) -> set[str]:
     env = os.environ if env is None else env
     return {name for name, var in LIVE_PROVIDER_ENV.items() if env.get(var)}
+
+
+def build_providers(roster, *, mock: bool = False, env: Mapping[str, str] | None = None
+                    ) -> tuple[dict[str, Provider], dict[str, str]]:
+    """Build one provider per provider key for the enabled routes.
+
+    Returns (providers, skipped) where skipped maps route name to the reason it
+    has no provider: mock routes outside mock mode, live routes in mock mode,
+    or a missing key. Key values are read from the environment, never from files.
+    """
+    env = os.environ if env is None else env
+    providers: dict[str, Provider] = {}
+    skipped: dict[str, str] = {}
+    for route in roster.routes:
+        if not route.enabled:
+            continue
+        if mock or route.provider == "mock":
+            if mock and route.provider == "mock":
+                providers.setdefault("mock", MockProvider())
+            else:
+                skipped[route.name] = ("live route, not called in mock mode" if mock
+                                       else "mock route, used only with --mock")
+            continue
+        var = route.api_key_env or LIVE_PROVIDER_ENV.get(route.provider, "")
+        value = env.get(var) if var else None
+        if var and not value:
+            skipped[route.name] = f"missing key: set {var}"
+            continue
+        if route.provider_key in providers:
+            continue
+        cls = PROVIDER_CLASSES[route.provider]
+        if route.provider == "ollama" and not route.base_url:
+            providers[route.provider_key] = cls(base_url=value)
+        else:
+            providers[route.provider_key] = cls(value, base_url=route.base_url)
+    return providers, skipped
 
 
 def build_provider(name: str) -> Provider:
@@ -60,6 +97,7 @@ __all__ = [
     "MockProvider",
     "MockScenario",
     "OllamaProvider",
+    "OpenAICompatibleProvider",
     "OpenAIProvider",
     "PROVIDER_CLASSES",
     "Provider",
@@ -67,5 +105,6 @@ __all__ = [
     "ProviderTimeout",
     "RateLimitError",
     "build_provider",
+    "build_providers",
     "configured_live_providers",
 ]

@@ -1,0 +1,21 @@
+# Evaluation task. All names and figures are synthetic.
+id: cod_parse_sku
+task_type: coding
+max_tokens: 400
+input: Write a Python function parse_sku(line) that returns the product code at the start of a delivery line such
+  as "FB-1042 oat milk 1L, 24 units". A code is two upper case letters, a hyphen and four digits. Return None when
+  the line does not start with a code. Return only the code.
+checks:
+- type: python_function
+  function: parse_sku
+  cases:
+  - - - FB-1042 oat milk 1L, 24 units
+    - FB-1042
+  - - - '  NM-0877 flour'
+    - NM-0877
+  - - - oat milk FB-1042
+    - null
+  - - - fb-1042 lower
+    - null
+reference: "```python\nimport re\n\ndef parse_sku(line):\n    m = re.match(r\"[A-Z]{2}-\\d{4}\\b\", line.strip())\n\
+  \    return m.group(0) if m else None\n```\n"

@@ -1,6 +1,8 @@
 """Action policy and the human approval gate.
 
 policy.yaml maps action types to one of: auto, needs_approval, forbidden.
+It can also pin a task type to a route (`pins`), which wins over the ledger
+and the roster defaults.
 Approval is an injectable callback that receives a ProposedAction and returns
 an ApprovalDecision (approve, reject, or edit with a replacement payload).
 The default callback denies, so nothing risky runs unattended by accident.
@@ -69,6 +71,7 @@ class GateResult:
 class Policy:
     actions: dict[str, str] = field(default_factory=dict)
     default: str = NEEDS_APPROVAL
+    pins: dict[str, str] = field(default_factory=dict)  # task type to route name
 
     def mode_for(self, action_type: str) -> str:
         return self.actions.get(action_type, self.default)
@@ -86,7 +89,11 @@ class Policy:
         for name, mode in actions.items():
             if mode not in MODES:
                 raise PolicyError(f"action '{name}': mode '{mode}' must be one of {MODES}")
-        return cls(actions={str(k): str(v) for k, v in actions.items()}, default=default)
+        pins = data.get("pins") or {}
+        if not isinstance(pins, dict) or not all(isinstance(v, str) and v for v in pins.values()):
+            raise PolicyError("'pins' must map task types to route names")
+        return cls(actions={str(k): str(v) for k, v in actions.items()}, default=default,
+                   pins={str(k): v for k, v in pins.items()})
 
 
 def load_policy(path: str | Path) -> Policy:

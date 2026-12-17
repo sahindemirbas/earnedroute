@@ -1,6 +1,7 @@
-"""earnedroute: performance-based multi-model orchestration with cross-family review."""
+"""earnedroute: a role roster, an orchestrator model that assigns work by role, and an outcome ledger
+that changes future routing."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from .approval import (  # noqa: E402
     ApprovalDecision,
@@ -12,12 +13,13 @@ from .approval import (  # noqa: E402
     load_policy,
 )
 from .budget import BudgetBreaker, BudgetExceeded, IterationLimitReached  # noqa: E402
-from .matrix import MatrixError, ModelMatrix, ModelSpec, load_matrix, parse_matrix  # noqa: E402
+from .ledger import Ledger  # noqa: E402
 from .memory import AuditEntry, Memory  # noqa: E402
 from .orchestrator import Orchestrator, RunResult, SubtaskResult  # noqa: E402
 from .planner import Job, JobError, Planner, Subtask, load_job, parse_job  # noqa: E402
 from .resilience import RateLimiter, ResilientCaller, RetryPolicy  # noqa: E402
-from .router import NoRouteError, Router  # noqa: E402
+from .roster import Roster, RosterError, Route, load_roster, parse_roster  # noqa: E402
+from .selection import NoRouteError, RouteSelector  # noqa: E402
 
 __all__ = [
     "ApprovalDecision",
@@ -28,10 +30,8 @@ __all__ = [
     "IterationLimitReached",
     "Job",
     "JobError",
-    "MatrixError",
+    "Ledger",
     "Memory",
-    "ModelMatrix",
-    "ModelSpec",
     "NoRouteError",
     "Orchestrator",
     "Planner",
@@ -40,7 +40,10 @@ __all__ = [
     "RateLimiter",
     "ResilientCaller",
     "RetryPolicy",
-    "Router",
+    "Roster",
+    "RosterError",
+    "Route",
+    "RouteSelector",
     "RunResult",
     "Subtask",
     "SubtaskResult",
@@ -48,8 +51,8 @@ __all__ = [
     "approve_all",
     "deny_all",
     "load_job",
-    "load_matrix",
     "load_policy",
+    "load_roster",
     "parse_job",
-    "parse_matrix",
+    "parse_roster",
 ]

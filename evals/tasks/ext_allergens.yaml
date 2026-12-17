@@ -1,9 +1,10 @@
 # Evaluation task. All names and figures are synthetic.
 id: ext_allergens
-capability: extraction
-difficulty: medium
+task_type: extraction
 max_tokens: 300
-input: 'Return JSON {"allergens": [...]} listing the allergens declared in this product sheet, lower case:
+input: 'Return JSON {"allergens": [...]} listing the allergens declared as ingredients in this product sheet, lower case.
+  A "may contain traces" warning is a precautionary label, not an ingredient: do not include it.
+
 
   Brioche bun. Ingredients: wheat flour (gluten), butter (milk), whole egg, sugar, yeast, salt. May contain
   traces of sesame.'

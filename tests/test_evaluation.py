@@ -1,52 +1,46 @@
+import importlib.util
 import json
 
 import pytest
 
 from earnedroute.evaluation import (
-    MOCK_NOTICE,
-    EvalReport,
-    EvalTask,
     EvalTaskError,
     SimulatedEvalProvider,
-    TaskResult,
-    candidates,
+    json_from,
     load_tasks,
     mock_providers,
+    planned_calls,
     render_markdown,
     run_check,
     run_evaluation,
-    run_task,
+    run_python_function,
     score_output,
-    select_chain,
-    simulated_success_probability,
-    write_report,
+    select_route,
 )
-from earnedroute.providers import MockProvider, MockScenario
-from earnedroute.router import Router
+from earnedroute.providers import MockProvider
+from earnedroute.roster import load_roster
+from earnedroute.selection import RouteSelector
 
-from .conftest import MODELS_YAML, ROOT, make_matrix, model
+from .conftest import LIVE_ROSTER_YAML, ROOT, ROSTER_YAML
 
-TASKS_DIR = ROOT / "evals" / "tasks"
-
-
-def make_task(**over):
-    base = dict(id="t", capability="extraction", difficulty="low", input="Extract it.",
-                checks=({"type": "contains_all", "expected": ["ok"]},), reference="ok")
-    base.update(over)
-    return EvalTask(**base)
+TASKS = ROOT / "evals" / "tasks"
 
 
 def test_task_set_loads_and_every_reference_passes_its_checks():
-    tasks = load_tasks(TASKS_DIR)
-    assert len(tasks) == 12
-    assert {t.capability for t in tasks} == {"extraction", "reasoning", "drafting", "review"}
+    tasks = load_tasks(TASKS)
+    assert sum(t.task_type == "coding" for t in tasks) >= 4
     for task in tasks:
         assert score_output(task, task.reference) == (True, []), task.id
         assert not score_output(task, "[simulated wrong answer]")[0], task.id
 
 
+def test_allergen_task_states_how_traces_count():
+    text = (TASKS / "ext_allergens.yaml").read_text()
+    assert "may contain traces" in text and "do not include it" in text
+
+
 def test_invalid_task_files_are_rejected(tmp_path):
-    (tmp_path / "bad.yaml").write_text("id: x\ncapability: extraction\ninput: hi\nreference: hi\nchecks: []\n")
+    (tmp_path / "bad.yaml").write_text("id: x\ntask_type: extraction\ninput: hi\nreference: hi\nchecks: []\n")
     with pytest.raises(EvalTaskError, match="checks"):
         load_tasks(tmp_path)
 
@@ -69,90 +63,94 @@ def test_checks(check, output, passed):
     assert run_check(check, output)[0] is passed
 
 
+def test_json_parsing_tolerates_code_fences_and_prose():
+    assert json_from('```json\n{"a": 1}\n```') == {"a": 1}
+    assert json_from('Here you go:\n```\n{"a": [1, 2]}\n```\nThanks.') == {"a": [1, 2]}
+    assert json_from('Sure. {"a": 2} done') == {"a": 2}
+    assert json_from("no json here") is None
+    assert run_check({"type": "json_fields", "expected": {"total": 3}}, '```json\n{"total": 3}\n```')[0]
+
+
+def test_python_function_check_runs_code_in_a_subprocess():
+    cases = [[[2, 3], 5], [[0, 0], 0]]
+    assert run_python_function("def add(a, b):\n    return a + b\n", "add", cases) == (True, "ok")
+    ok, why = run_python_function("def add(a, b):\n    return a - b\n", "add", cases)
+    assert not ok and "expected 5" in why
+    ok, why = run_python_function("def add(a, b):\n    while True:\n        pass\n", "add", cases, timeout_s=1)
+    assert not ok and "timed out" in why
+    assert not run_python_function("this is not python", "add", cases)[0]
+    fenced = "```python\ndef add(a, b):\n    return a + b\n```"
+    assert run_check({"type": "python_function", "function": "add", "cases": cases}, fenced)[0]
+
+
 def test_strategy_selection():
-    matrix = make_matrix(
-        model("cheap", "alpha", 0.1, 0.4, extraction=0.65, reasoning=0.5),
-        model("mid", "beta", 1.0, 4.0, extraction=0.8, reasoning=0.8),
-        model("dear", "alpha", 5.0, 20.0, extraction=0.95, reasoning=0.95),
-    )
-    pool = candidates(matrix, ["mock"])
-    router = Router(matrix, available_providers=["mock"])
-    easy = make_task(difficulty="low")
-    hard = make_task(capability="reasoning", difficulty="high")
-    assert [m.name for m in select_chain("most_expensive", hard, router, pool)] == ["dear"]
-    assert [m.name for m in select_chain("cheapest", hard, router, pool)] == ["cheap"]
-    assert select_chain("routed", easy, router, pool)[0].name == "cheap"
-    assert select_chain("routed", hard, router, pool)[0].name == "dear"
-    assert select_chain("routed", make_task(capability="drafting"), router, pool) == []
-    assert select_chain("cheapest", easy, router, []) == []
-    with pytest.raises(ValueError):
-        select_chain("random", easy, router, pool)
+    roster = load_roster(ROSTER_YAML)
+    sel = RouteSelector(roster, available_providers={"mock"})
+    task = load_tasks(TASKS)[0]
+    cheapest = select_route("cheapest", task, sel)
+    strongest = select_route("strongest", task, sel)
+    assert cheapest.tier == 1 and strongest.tier == max(r.tier for r in roster.routes if r.enabled)
+    assert select_route("by_role", task, sel) == sel.choose(task.task_type)[0]
 
 
-def test_routed_strategy_fails_over_on_provider_error():
-    matrix = make_matrix(model("first", "alpha", 0.1, 0.1, extraction=0.9),
-                         model("second", "beta", 1.0, 1.0, extraction=0.9))
-    task = make_task(reference="whatever")
-    provider = MockProvider({"first": MockScenario(error_times=1)})
-    result = run_task(task, "routed", list(matrix.models), {"mock": provider})
-    assert result.attempts == 2 and result.model == "second"
-    assert "provider error" in result.reasons[0]
+def test_simulation_is_deterministic_and_route_independent_in_rate():
+    roster = load_roster(ROSTER_YAML)
+    tasks = load_tasks(TASKS)
+    first = run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True)
+    second = run_evaluation(roster, tasks, {"mock": SimulatedEvalProvider(tasks)}, simulated=True)
+    assert [r.passed for r in first.results] == [r.passed for r in second.results]
+    assert first.simulated and "SIMULATED" in render_markdown(first)
 
 
-def test_simulation_is_deterministic_and_follows_score_margin():
-    assert simulated_success_probability(0.95, "low") > simulated_success_probability(0.6, "high")
-    assert 0.05 <= simulated_success_probability(0.0, "high") <= simulated_success_probability(1.0, "low") <= 0.95
-    tasks = load_tasks(TASKS_DIR)
-    from earnedroute.matrix import load_matrix
-
-    matrix = load_matrix(MODELS_YAML)
-    first = run_evaluation(matrix, tasks, mock_providers(matrix, tasks), simulated=True)
-    second = run_evaluation(matrix, tasks, {"mock": SimulatedEvalProvider(matrix, tasks)}, simulated=True)
-    assert [(r.model, r.passed, r.cost_usd) for r in first.results] == [
-        (r.model, r.passed, r.cost_usd) for r in second.results
-    ]
-    assert {s.strategy for s in first.summaries()} == {"most_expensive", "cheapest", "routed"}
-    assert all(r.model.startswith("mock-") for r in first.results)
+def test_repeats_cost_stop_and_raw_outputs(tmp_path):
+    roster = load_roster(ROSTER_YAML)
+    tasks = load_tasks(TASKS)
+    report = run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True, repeats=2,
+                            output_dir=tmp_path)
+    assert len(report.results) == planned_calls(tasks, repeats=2)
+    assert all((tmp_path / r.output_file).exists() for r in report.results)
+    capped = run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True, repeats=3,
+                            max_cost_usd=1e-9)
+    assert capped.stopped and 0 < len(capped.results) < planned_calls(tasks, repeats=3)
+    assert "Partial report" in render_markdown(capped)
 
 
-def test_summary_and_report_generation(tmp_path):
-    tasks = [make_task(id="a"), make_task(id="b")]
-    results = [
-        TaskResult("a", "cheapest", "m1", True, 0.001, 100.0, 1),
-        TaskResult("b", "cheapest", "m1", False, 0.002, 300.0, 1, ["contains_all: missing"]),
-    ]
-    report = EvalReport("mock", True, tasks, results)
-    (summary,) = report.summaries()
-    assert summary.success_rate == 0.5
-    assert summary.cost_usd == pytest.approx(0.003)
-    text = render_markdown(report)
-    assert text.startswith("# Evaluation report (mock mode, simulated)")
-    assert MOCK_NOTICE in text and "Live results are pending" in text
-    assert "| a | extraction | low | m1 pass |" in text
-    md, js = write_report(report, tmp_path)
-    data = json.loads(js.read_text())
-    assert data["simulated"] is True and data["summary"][0]["success_rate"] == 0.5
-    assert md.read_text() == text
+def test_provider_error_is_recorded_not_raised():
+    from earnedroute.providers.base import ProviderError
+
+    class Broken(MockProvider):
+        def complete(self, request):
+            raise ProviderError("down", retryable=False)
+
+    roster = load_roster(ROSTER_YAML)
+    tasks = load_tasks(TASKS)[:1]
+    report = run_evaluation(roster, tasks, {"mock": Broken()}, simulated=True)
+    assert all(not r.passed and "provider error" in r.reasons[0] for r in report.results)
 
 
-def test_run_eval_script_mock(tmp_path, capsys):
-    import importlib.util
-
+def _run_eval_module():
     spec = importlib.util.spec_from_file_location("run_eval", ROOT / "evals" / "run_eval.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert module.main(["--mock", "--out-dir", str(tmp_path)]) == 0
+    return module
+
+
+def test_run_eval_script_mock(tmp_path, capsys):
+    assert _run_eval_module().main(["--mock", "--out-dir", str(tmp_path), "--repeats", "2"]) == 0
     out = capsys.readouterr().out
-    assert "SIMULATED:" in out and "routed" in out
-    assert (tmp_path / "report.md").exists() and (tmp_path / "results.json").exists()
+    assert "model calls planned" in out and (tmp_path / "report.md").exists()
+    data = json.loads((tmp_path / "results.json").read_text())
+    assert data["simulated"] and data["repeats"] == 2
 
 
-def test_committed_mock_report_is_current(tmp_path):
-    from earnedroute.matrix import load_matrix
+def test_run_eval_live_without_keys_fails_cleanly(tmp_path, monkeypatch, capsys):
+    for var in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    assert _run_eval_module().main(["--roster", str(LIVE_ROSTER_YAML), "--out-dir", str(tmp_path)]) == 2
 
-    tasks = load_tasks(TASKS_DIR)
-    matrix = load_matrix(MODELS_YAML)
-    report = run_evaluation(matrix, tasks, mock_providers(matrix, tasks), simulated=True)
-    assert (ROOT / "evals" / "report.md").read_text() == render_markdown(report), (
-        "regenerate with: python evals/run_eval.py --mock"
-    )
+
+def test_committed_mock_report_is_current():
+    roster = load_roster(ROSTER_YAML)
+    tasks = load_tasks(TASKS)
+    report = run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True)
+    assert (ROOT / "evals" / "report.md").read_text() == render_markdown(report)

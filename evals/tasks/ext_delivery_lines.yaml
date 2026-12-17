@@ -1,7 +1,6 @@
 # Evaluation task. All names and figures are synthetic.
 id: ext_delivery_lines
-capability: extraction
-difficulty: medium
+task_type: extraction
 max_tokens: 300
 input: 'Return JSON {"lines": [{"sku": ..., "qty": ...}]} for every product line in this delivery note:
 

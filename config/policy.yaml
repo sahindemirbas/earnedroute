@@ -3,6 +3,12 @@
 #   needs_approval  asks the approval callback (CLI: stdin prompt, --yes, --no-approve)
 #   forbidden       never runs
 # Action types not listed here use the default.
+#
+# pins (optional) force a route for a task type. A pin wins over the outcome
+# ledger and the roster defaults, so a pinned route is used even when demoted.
+# Example:
+#   pins:
+#     coding: mock-large-a
 default: needs_approval
 actions:
   generate: auto

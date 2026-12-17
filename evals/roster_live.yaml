@@ -1,0 +1,59 @@
+# Live roster used for the live evaluation run.
+#
+# Model ids were confirmed by a real call through the adapters on 2026-12-17.
+# Prices are USD per million tokens, standard tier, read from the vendor
+# pricing pages on 2026-12-17. Check them again before you rely on the cost
+# column.
+#
+# The use_for and avoid texts are the operator's starting assumptions, not
+# measurements. The outcome ledger is what corrects them over time.
+
+orchestrator: claude-opus-5-5
+
+routes:
+  - name: gemini-3.5-flash-lite
+    provider: gemini
+    family: gemini
+    model_id: gemini-3.5-flash-lite
+    tier: 1
+    pricing: {input_per_mtok: 0.30, output_per_mtok: 2.50, verified: true,
+              source: "https://ai.google.dev/gemini-api/docs/pricing"}
+    default_for: [extraction, classification, review]
+    escalate_to: claude-sonnet-5-5
+    use_for: Extraction and classification from structured documents; a second-family reviewer for Claude output.
+    avoid: Long reasoning chains and code that must run first time.
+
+  - name: claude-haiku-5-5
+    provider: anthropic
+    family: claude
+    model_id: claude-haiku-5-5
+    tier: 1
+    pricing: {input_per_mtok: 0.10, output_per_mtok: 0.50, verified: true,
+              source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+    default_for: [extraction, classification, drafting, coding]
+    escalate_to: claude-sonnet-5-5
+    use_for: Short drafts, extraction, classification and small, well specified functions.
+    avoid: Multi-step reasoning over several documents and subtle numeric checks.
+
+  - name: claude-sonnet-5-5
+    provider: anthropic
+    family: claude
+    model_id: claude-sonnet-5-5
+    tier: 2
+    pricing: {input_per_mtok: 2.00, output_per_mtok: 10.00, verified: true,
+              source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+    default_for: [reasoning, drafting, coding, review]
+    escalate_to: claude-opus-5-5
+    use_for: Reasoning over several documents, code, drafts a customer will read.
+    avoid: Bulk extraction that a tier 1 route handles.
+
+  - name: claude-opus-5-5
+    provider: anthropic
+    family: claude
+    model_id: claude-opus-5-5
+    tier: 3
+    pricing: {input_per_mtok: 4.00, output_per_mtok: 20.00, verified: true,
+              source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+    default_for: [reasoning, coding]
+    use_for: Orchestration (splitting a goal and assigning routes) and the hardest reasoning or coding steps.
+    avoid: Routine work; it is the most expensive route here.

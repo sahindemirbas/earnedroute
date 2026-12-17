@@ -16,6 +16,7 @@ class CompletionRequest:
     system: str | None = None
     max_tokens: int = 512
     temperature: float | None = None
+    timeout_s: float | None = None  # per-route request timeout; None uses the client default
 
 
 @dataclass(frozen=True)

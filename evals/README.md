@@ -1,29 +1,43 @@
 # Evaluation harness
 
-`run_eval.py` runs the twelve fixed tasks in `tasks/` under three strategies and
-reports success rate, total cost and total latency per strategy:
+`run_eval.py` runs the fixed tasks in `tasks/` under three routing strategies:
 
-- `most_expensive`: always the enabled model with the highest list price
-- `cheapest`: always the enabled model with the lowest list price
-- `routed`: the earnedroute router's choice for each task
+- `cheapest`: every task goes to the enabled route with the lowest input plus output price
+- `strongest`: every task goes to the enabled route with the highest tier
+- `by_role`: every task goes to the roster default for its task type (the deterministic choice
+  the orchestrator falls back to)
 
-Each task file states a capability, a difficulty, the input, a reference answer
-and programmatic checks (expected JSON fields, expected flagged items, required
-phrases, word limits). Tests make sure every reference answer passes its own checks.
+Each task is one model call scored by programmatic checks: expected JSON fields, expected flagged
+items, required phrases, word limits, or, for the five coding tasks, running the returned Python
+function against test cases. JSON is parsed from the first object in the reply, also when it is
+wrapped in a markdown code fence. Tests make sure every reference answer passes its own checks.
 
 ```
-python evals/run_eval.py --mock   # writes evals/report.md and evals/results.json
-python evals/run_eval.py          # live: writes evals/report_live.md and evals/results_live.json
+python evals/run_eval.py --mock                     # writes evals/report.md and evals/results.json
+python evals/run_eval.py --roster evals/roster_live.yaml --repeats 3 --max-cost 2.00
+                                                    # live: report_live.md and results_live.json
 ```
+
+`--repeats N` runs every task under every strategy N times (default 1; use 3 for a live run,
+since single runs of a model are noisy). `--max-cost USD` stops the run when the spend reaches the
+limit and still writes a report marked partial. Raw model outputs are saved under `evals/output/`,
+which is gitignored. The number of planned calls is printed before the run starts: tasks times
+strategies times repeats (17 x 3 x 3 = 153 for the live command above).
+
+## Coding tasks execute model-written code
+
+The `python_function` check writes the model's code to a temporary directory and runs it in a
+separate Python process with a timeout. **This executes model-written code with your user's
+permissions. It is not a security sandbox.** Run live evaluations in a container or a throwaway
+account if that matters to you.
 
 ## Read this before quoting any number
 
-In mock mode a simulated provider answers correctly with a probability derived
-from the example capability scores in `config/models.yaml`, and costs and latencies
-are simulated. The committed `report.md` therefore shows the simulator's designed
-behaviour. It demonstrates that the harness runs and reports. It is not evidence
-about any real model, and it does not show that routing saves money in practice.
+In mock mode the simulated provider returns the reference answer or a wrong answer from a hash,
+at the same rate for every route. The committed `report.md` therefore shows only that the harness
+runs and reports; it says nothing about any real model or about which strategy is better.
 
-Live results are pending. A live run uses whatever models are enabled in the
-matrix and whose provider is configured through environment variables; prices come
-from the matrix and must be verified by the user first.
+Live results are pending, run by the owner. A live run uses the enabled routes whose key is set;
+costs come from the roster prices, which must be checked first. Seventeen tasks are not a
+benchmark, and the results would only describe these tasks, these prompts and these model
+versions on that day.

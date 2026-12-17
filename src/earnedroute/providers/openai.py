@@ -33,8 +33,8 @@ class OpenAIProvider(HTTPProvider):
             "content-type": "application/json",
         }
         data, latency = self._post(
-            f"{self.base_url}/v1/chat/completions", payload=self.build_payload(request), headers=headers
-        )
+            f"{self.base_url}/v1/chat/completions", payload=self.build_payload(request), headers=headers,
+            timeout=request.timeout_s)
         return self.parse_response(data, request, latency)
 
     def parse_response(
@@ -53,3 +53,23 @@ class OpenAIProvider(HTTPProvider):
             )
         except (KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:
             raise shape_error(self.name, exc) from exc
+
+
+class OpenAICompatibleProvider(OpenAIProvider):
+    """Any endpoint that speaks the OpenAI Chat Completions shape: hosted gateways, local servers.
+
+    The route sets base_url and, if the endpoint needs one, api_key_env. Tested
+    only against hand-written request and response shapes.
+    """
+
+    name = "openai_compatible"
+    default_base_url = ""
+    api_key_env = ""
+
+    def _require_key(self) -> str:
+        return self.api_key or "not-needed"  # many local servers accept any token
+
+    def build_payload(self, request: CompletionRequest) -> dict[str, Any]:
+        body = super().build_payload(request)
+        body["max_tokens"] = body.pop("max_completion_tokens")  # the older field is the widely supported one
+        return body

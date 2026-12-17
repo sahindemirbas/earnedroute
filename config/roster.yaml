@@ -1,0 +1,91 @@
+# Role roster: the routes the orchestrator can assign work to.
+#
+# Each route is one model as the operator uses it. tier orders routes from
+# cheap (1) to strong. use_for and avoid are plain-language notes that the
+# orchestrator model reads; default_for drives the deterministic fallback.
+# There are no numeric capability scores: the outcome ledger corrects these
+# starting assumptions from verified results (see `earnedroute ledger`).
+#
+# The mock routes below have fake names and run on the deterministic mock
+# provider. The live placeholders are disabled; evals/roster_live.yaml is a
+# filled-in live roster. Prices are USD per million tokens.
+
+orchestrator: mock-large-a
+
+routes:
+  - name: mock-small-a
+    provider: mock
+    family: alpha
+    tier: 1
+    pricing: {input_per_mtok: 0.20, output_per_mtok: 0.80}
+    default_for: [extraction, classification, drafting, coding]
+    escalate_to: mock-large-a
+    use_for: Short extraction and classification from clean documents, first drafts of routine text.
+    avoid: Long multi-step reasoning and anything where a subtle error is expensive.
+
+  - name: mock-small-b
+    provider: mock
+    family: beta
+    tier: 1
+    pricing: {input_per_mtok: 0.25, output_per_mtok: 1.00}
+    default_for: [extraction, classification, review]
+    escalate_to: mock-large-b
+    use_for: Checking another family's output against the brief, simple extraction.
+    avoid: Writing code and long drafts.
+
+  - name: mock-large-b
+    provider: mock
+    family: beta
+    tier: 2
+    pricing: {input_per_mtok: 2.50, output_per_mtok: 10.00}
+    default_for: [reasoning, coding, review]
+    use_for: Multi-step reasoning, code, careful review of the cheaper routes.
+    avoid: Bulk extraction where a tier 1 route is good enough.
+
+  - name: mock-large-a
+    provider: mock
+    family: alpha
+    tier: 2
+    pricing: {input_per_mtok: 3.00, output_per_mtok: 12.00}
+    default_for: [reasoning, drafting, coding, review]
+    use_for: Orchestration, reasoning, drafting that a customer will read, code.
+    avoid: Simple lookups; it costs more than ten times a tier 1 route.
+
+  # Live placeholders. Set model_id and pricing from the vendor pages, then enable.
+  - name: anthropic-placeholder
+    provider: anthropic
+    family: claude
+    model_id: SET-ME
+    tier: 2
+    enabled: false
+    pricing: {input_per_mtok: 0.0, output_per_mtok: 0.0, verified: false}
+    use_for: Fill in from your own experience with the model.
+    avoid: Fill in from your own experience with the model.
+  - name: openai-placeholder
+    provider: openai
+    family: gpt
+    model_id: SET-ME
+    tier: 2
+    enabled: false
+    pricing: {input_per_mtok: 0.0, output_per_mtok: 0.0, verified: false}
+    use_for: Fill in from your own experience with the model.
+    avoid: Fill in from your own experience with the model.
+  - name: gemini-placeholder
+    provider: gemini
+    family: gemini
+    model_id: SET-ME
+    tier: 1
+    enabled: false
+    pricing: {input_per_mtok: 0.0, output_per_mtok: 0.0, verified: false}
+    use_for: Fill in from your own experience with the model.
+    avoid: Fill in from your own experience with the model.
+  - name: ollama-placeholder
+    provider: ollama
+    family: local
+    model_id: SET-ME
+    tier: 1
+    enabled: false
+    timeout_s: 120
+    pricing: {input_per_mtok: 0.0, output_per_mtok: 0.0, verified: false}
+    use_for: Fill in from your own experience with the model.
+    avoid: Fill in from your own experience with the model.

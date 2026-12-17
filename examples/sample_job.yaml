@@ -5,24 +5,20 @@ budget_usd: 0.05
 max_iterations: 40
 subtasks:
   - id: extract
-    capability: extraction
-    difficulty: low
+    task_type: extraction
     prompt: >
       Extract the product names, unit counts and dates from this note:
       "Week 12: 340 units of product A, 120 units of product B, promo ended on Friday."
   - id: analyse
-    capability: reasoning
-    difficulty: medium
+    task_type: reasoning
     depends_on: [extract]
     prompt: Compare the two products and name one plausible reason for the difference.
   - id: draft
-    capability: drafting
-    difficulty: medium
+    task_type: drafting
     depends_on: [analyse]
     prompt: Write a five sentence weekly briefing for a store manager.
   - id: publish
-    capability: drafting
-    difficulty: low
+    task_type: drafting
     depends_on: [draft]
     action: publish_report
     payload:

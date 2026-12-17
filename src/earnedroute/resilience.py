@@ -6,7 +6,6 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from .matrix import ModelSpec
 from .providers.base import (
     AuthError,
     CompletionRequest,
@@ -16,6 +15,7 @@ from .providers.base import (
     ProviderTimeout,
     RateLimitError,
 )
+from .roster import Route
 
 
 @dataclass(frozen=True)
@@ -81,7 +81,7 @@ class Attempt:
 
 @dataclass
 class CallOutcome:
-    spec: ModelSpec
+    route: Route
     response: CompletionResponse
     attempts: list[Attempt] = field(default_factory=list)
 
@@ -127,31 +127,31 @@ class ResilientCaller:
 
     def call(
         self,
-        chain: Sequence[ModelSpec],
-        build_request: Callable[[ModelSpec], CompletionRequest],
-        before_attempt: Callable[[ModelSpec], None] | None = None,
+        chain: Sequence[Route],
+        build_request: Callable[[Route], CompletionRequest],
+        before_attempt: Callable[[Route], None] | None = None,
     ) -> CallOutcome:
         """Return the first successful response. Exceptions raised by
         `before_attempt` (budget, iteration cap) propagate unchanged."""
         attempts: list[Attempt] = []
-        for spec in chain:
-            provider = self.providers.get(spec.provider)
+        for route in chain:
+            provider = self.providers.get(route.provider_key)
             if provider is None:
                 self._record(
                     attempts,
-                    Attempt(spec.name, 0, "unavailable", f"no provider '{spec.provider}' configured"),
+                    Attempt(route.name, 0, "unavailable", f"no provider '{route.provider}' configured"),
                 )
                 continue
             attempt = 0
             while True:
                 attempt += 1
                 if before_attempt is not None:
-                    before_attempt(spec)
-                limiter = self.rate_limiters.get(spec.provider)
+                    before_attempt(route)
+                limiter = self.rate_limiters.get(route.provider_key) or self.rate_limiters.get(route.provider)
                 if limiter is not None:
                     limiter.acquire()
                 try:
-                    response = provider.complete(build_request(spec))
+                    response = provider.complete(build_request(route))
                 except ProviderError as exc:
                     delay = None
                     if exc.retryable:
@@ -159,7 +159,7 @@ class ResilientCaller:
                     self._record(
                         attempts,
                         Attempt(
-                            spec.name,
+                            route.name,
                             attempt,
                             classify(exc),
                             str(exc),
@@ -171,7 +171,7 @@ class ResilientCaller:
                         break
                     self.sleep(delay)
                     continue
-                self._record(attempts, Attempt(spec.name, attempt, "ok"))
-                return CallOutcome(spec, response, attempts)
-        names = ", ".join(spec.name for spec in chain) or "none"
+                self._record(attempts, Attempt(route.name, attempt, "ok"))
+                return CallOutcome(route, response, attempts)
+        names = ", ".join(route.name for route in chain) or "none"
         raise AllModelsFailed(f"all candidate models failed ({names})", attempts)
