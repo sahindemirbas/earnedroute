@@ -1,0 +1,33 @@
+{
+  "invoice_number": "INV-NM-0877",
+  "supplier": "Northmill Bakery Supplies",
+  "date": "2026-03-03",
+  "delivery_note": "DN-NM-0877",
+  "currency": "EUR",
+  "synthetic": true,
+  "lines": [
+    {
+      "sku": "NM-FLR-25",
+      "quantity": 12,
+      "unit_price": 18.5,
+      "lot": "",
+      "allergens": [
+        "gluten"
+      ]
+    },
+    {
+      "sku": "NM-SUG-10",
+      "quantity": 5,
+      "unit_price": 11.2,
+      "lot": "S88",
+      "allergens": []
+    },
+    {
+      "sku": "NM-YST-1",
+      "quantity": 4,
+      "unit_price": 6.9,
+      "lot": "Y12",
+      "allergens": []
+    }
+  ]
+}

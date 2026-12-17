@@ -1,0 +1,7 @@
+sku,description,unit,agreed_price_eur,supplier,allergen_info_required
+VF-MOZ-1,Mozzarella 1 kg,kg,8.40,Valfiore Dairy,yes
+VF-RIC-1,Ricotta 500 g,pc,2.10,Valfiore Dairy,yes
+VF-BUT-1,Butter 1 kg,kg,9.80,Valfiore Dairy,yes
+NM-FLR-25,Flour type 00 25 kg,bag,18.50,Northmill Bakery Supplies,yes
+NM-SUG-10,Caster sugar 10 kg,bag,11.20,Northmill Bakery Supplies,no
+NM-YST-1,Dry yeast 1 kg,pc,6.90,Northmill Bakery Supplies,no

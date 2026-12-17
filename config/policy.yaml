@@ -8,5 +8,7 @@ actions:
   generate: auto
   summarise: auto
   publish_report: needs_approval
+  supplier_email: needs_approval
+  tool: auto
   send_email: forbidden
   delete_data: forbidden

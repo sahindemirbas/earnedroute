@@ -1,0 +1,9 @@
+DELIVERY NOTE DN-VF-2041
+Supplier: Valfiore Dairy (fictional)
+Date: 2026-03-02
+Received by: store team
+
+SKU         QTY
+VF-MOZ-1    20
+VF-RIC-1    30
+VF-BUT-1    8

@@ -1,0 +1,9 @@
+DELIVERY NOTE DN-NM-0877
+Supplier: Northmill Bakery Supplies (fictional)
+Date: 2026-03-03
+Received by: store team
+
+SKU         QTY
+NM-FLR-25   12
+NM-SUG-10   5
+NM-YST-1    4

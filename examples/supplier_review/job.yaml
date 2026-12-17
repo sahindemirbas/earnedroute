@@ -1,0 +1,43 @@
+# Supplier document review for a Food & Beverage business.
+# All documents are synthetic. Run it with: python examples/supplier_review/run_demo.py --mock
+name: supplier-document-review
+goal: Check incoming supplier documents against the agreed price list and prepare dispute emails.
+budget_usd: 0.05
+max_iterations: 30
+documents:
+  - {name: price_list.csv, path: data/price_list.csv}
+  - {name: invoices/INV-VF-2041.json, path: data/invoices/INV-VF-2041.json}
+  - {name: invoices/INV-NM-0877.json, path: data/invoices/INV-NM-0877.json}
+  - {name: invoices/INV-NM-0877-resent.json, path: data/invoices/INV-NM-0877-resent.json}
+  - {name: invoices/INV-VF-2043.json, path: data/invoices/INV-VF-2043.json}
+  - {name: delivery_notes/DN-VF-2041.txt, path: data/delivery_notes/DN-VF-2041.txt}
+  - {name: delivery_notes/DN-NM-0877.txt, path: data/delivery_notes/DN-NM-0877.txt}
+  - {name: delivery_notes/DN-VF-2043.txt, path: data/delivery_notes/DN-VF-2043.txt}
+subtasks:
+  # Deterministic checks in plain Python. No model is involved in finding anomalies.
+  - id: check_docs
+    tool: supplier_checks
+    payload:
+      price_tolerance_pct: 0
+  - id: summarise
+    capability: drafting
+    difficulty: low
+    depends_on: [check_docs]
+    prompt: >
+      The findings below come from deterministic checks of supplier documents.
+      Summarise them for an operations analyst, grouped by supplier, most costly first.
+      Do not add findings that are not in the list.
+  - id: draft_emails
+    capability: drafting
+    difficulty: medium
+    depends_on: [check_docs, summarise]
+    prompt: >
+      Draft one short, polite dispute email per supplier that lists only the findings
+      concerning that supplier and asks for a corrected invoice or the missing information.
+  # Outbound step: needs human approval. It only writes the drafts to a local outbox file.
+  - id: queue_emails
+    tool: outbox_writer
+    action: supplier_email
+    depends_on: [draft_emails]
+    payload:
+      outbox: outbox

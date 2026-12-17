@@ -1,0 +1,17 @@
+{
+  "invoice_number": "INV-VF-2043",
+  "supplier": "Valfiore Dairy",
+  "date": "2026-03-05",
+  "delivery_note": "DN-VF-2043",
+  "currency": "EUR",
+  "synthetic": true,
+  "lines": [
+    {
+      "sku": "VF-MOZ-1",
+      "quantity": 15,
+      "unit_price": 8.4,
+      "lot": "L0305A",
+      "allergens": []
+    }
+  ]
+}

@@ -9,3 +9,5 @@ dist/
 *.db
 *.sqlite
 *.sqlite3
+examples/supplier_review/output/
+evals/output/
