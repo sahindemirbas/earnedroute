@@ -39,7 +39,8 @@ Audit trail: earnedroute audit a1b2c3d4e5f6
 <!-- output:mock-run:end -->
 
 Status: work in progress. The mock path is tested end to end. The live provider adapters are
-tested only against recorded request and response shapes, not against the real APIs.
+tested only against request and response shapes written from the public documentation, not
+against the real APIs.
 
 ## What it does
 
