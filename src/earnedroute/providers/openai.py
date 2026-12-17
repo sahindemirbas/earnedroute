@@ -1,0 +1,55 @@
+"""OpenAI Chat Completions API over raw HTTP."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ._http import HTTPProvider, shape_error
+from .base import CompletionRequest, CompletionResponse
+
+
+class OpenAIProvider(HTTPProvider):
+    name = "openai"
+    default_base_url = "https://api.openai.com"
+    api_key_env = "OPENAI_API_KEY"
+
+    def build_payload(self, request: CompletionRequest) -> dict[str, Any]:
+        messages = []
+        if request.system:
+            messages.append({"role": "system", "content": request.system})
+        messages.append({"role": "user", "content": request.prompt})
+        body: dict[str, Any] = {
+            "model": request.model,
+            "messages": messages,
+            "max_completion_tokens": request.max_tokens,
+        }
+        if request.temperature is not None:
+            body["temperature"] = request.temperature
+        return body
+
+    def complete(self, request: CompletionRequest) -> CompletionResponse:
+        headers = {
+            "authorization": f"Bearer {self._require_key()}",
+            "content-type": "application/json",
+        }
+        data, latency = self._post(
+            f"{self.base_url}/v1/chat/completions", payload=self.build_payload(request), headers=headers
+        )
+        return self.parse_response(data, request, latency)
+
+    def parse_response(
+        self, data: Any, request: CompletionRequest, latency_ms: float = 0.0
+    ) -> CompletionResponse:
+        try:
+            message = data["choices"][0]["message"]
+            usage = data.get("usage") or {}
+            return CompletionResponse(
+                text=message.get("content") or "",
+                model=data.get("model", request.model),
+                input_tokens=int(usage.get("prompt_tokens", 0)),
+                output_tokens=int(usage.get("completion_tokens", 0)),
+                latency_ms=latency_ms,
+                raw=data,
+            )
+        except (KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:
+            raise shape_error(self.name, exc) from exc

@@ -1,0 +1,30 @@
+# Tiny sample job for the mock provider. Subtasks run in dependency order.
+name: sample-weekly-briefing
+goal: Turn a short sales note into a reviewed weekly briefing.
+budget_usd: 0.05
+max_iterations: 40
+subtasks:
+  - id: extract
+    capability: extraction
+    difficulty: low
+    prompt: >
+      Extract the product names, unit counts and dates from this note:
+      "Week 12: 340 units of product A, 120 units of product B, promo ended on Friday."
+  - id: analyse
+    capability: reasoning
+    difficulty: medium
+    depends_on: [extract]
+    prompt: Compare the two products and name one plausible reason for the difference.
+  - id: draft
+    capability: drafting
+    difficulty: medium
+    depends_on: [analyse]
+    prompt: Write a five sentence weekly briefing for a store manager.
+  - id: publish
+    capability: drafting
+    difficulty: low
+    depends_on: [draft]
+    action: publish_report
+    payload:
+      target: outbox/weekly_briefing.md
+    prompt: Format the briefing as a short Markdown report ready to publish.
