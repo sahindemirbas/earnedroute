@@ -1,0 +1,16 @@
+# Evaluation task. All names and figures are synthetic.
+id: drf_one_line_summary
+capability: drafting
+difficulty: low
+max_tokens: 300
+input: 'Summarise in one sentence of at most 30 words: invoice INV-VF-2041 from Valfiore Dairy is 7.50
+  EUR above the agreed price list because of the ricotta line.'
+checks:
+- type: contains_all
+  expected:
+  - Valfiore
+  - '7.50'
+- type: max_words
+  limit: 30
+reference: Valfiore Dairy invoice INV-VF-2041 is 7.50 EUR above the agreed price list because of the ricotta
+  line.

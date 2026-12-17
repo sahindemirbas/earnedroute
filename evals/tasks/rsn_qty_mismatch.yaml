@@ -1,0 +1,16 @@
+# Evaluation task. All names and figures are synthetic.
+id: rsn_qty_mismatch
+capability: reasoning
+difficulty: medium
+max_tokens: 300
+input: 'Invoice quantities: NM-FLR-25 12, NM-SUG-10 5, NM-YST-1 4.
+
+  Delivery note quantities: NM-FLR-25 12, NM-SUG-10 3, NM-YST-1 4.
+
+  Return JSON {"flagged": [...]} with the SKUs whose invoiced and delivered quantities differ.'
+checks:
+- type: flagged_items
+  key: flagged
+  expected:
+  - NM-SUG-10
+reference: '{"flagged": ["NM-SUG-10"]}'

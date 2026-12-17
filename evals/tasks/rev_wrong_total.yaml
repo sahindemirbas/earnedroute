@@ -1,0 +1,17 @@
+# Evaluation task. All names and figures are synthetic.
+id: rev_wrong_total
+capability: review
+difficulty: medium
+max_tokens: 300
+input: 'Check this summary against the data. Lines: 12 x 6.00 EUR and 5 x 6.00 EUR. Summary: "Total 120.00
+  EUR."
+
+  Reply with VERDICT: PASS or VERDICT: FAIL on the first line and the correct total if it is wrong.'
+checks:
+- type: contains_all
+  expected:
+  - 'VERDICT: FAIL'
+  - '102'
+reference: 'VERDICT: FAIL
+
+  The total is 102.00 EUR (12 x 6.00 plus 5 x 6.00), not 120.00 EUR.'

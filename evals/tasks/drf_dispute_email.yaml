@@ -1,0 +1,26 @@
+# Evaluation task. All names and figures are synthetic.
+id: drf_dispute_email
+capability: drafting
+difficulty: medium
+max_tokens: 300
+input: 'Write a short, polite email to Valfiore Dairy about invoice INV-VF-2041: ricotta VF-RIC-1 was
+  invoiced at 2.35 EUR while the agreed price is 2.10 EUR. Ask for a corrected invoice. At most 120 words.'
+checks:
+- type: contains_all
+  expected:
+  - INV-VF-2041
+  - VF-RIC-1
+  - '2.10'
+  - corrected invoice
+- type: max_words
+  limit: 120
+reference: 'Dear Valfiore Dairy team,
+
+
+  On invoice INV-VF-2041 the ricotta (VF-RIC-1) is charged at 2.35 EUR per unit, while our agreed price
+  is 2.10 EUR. Could you please send a corrected invoice?
+
+
+  Thank you and kind regards,
+
+  Operations'

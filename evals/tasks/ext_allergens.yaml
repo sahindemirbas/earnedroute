@@ -1,0 +1,17 @@
+# Evaluation task. All names and figures are synthetic.
+id: ext_allergens
+capability: extraction
+difficulty: medium
+max_tokens: 300
+input: 'Return JSON {"allergens": [...]} listing the allergens declared in this product sheet, lower case:
+
+  Brioche bun. Ingredients: wheat flour (gluten), butter (milk), whole egg, sugar, yeast, salt. May contain
+  traces of sesame.'
+checks:
+- type: flagged_items
+  key: allergens
+  expected:
+  - gluten
+  - milk
+  - egg
+reference: '{"allergens": ["gluten", "milk", "egg"]}'

@@ -1,0 +1,20 @@
+# Evaluation task. All names and figures are synthetic.
+id: drf_shift_note
+capability: drafting
+difficulty: high
+max_tokens: 300
+input: 'Write a handover note for the next kitchen shift, at most 80 words, that mentions all of these:
+  the butter delivery was 2 kg short, lot L0305A mozzarella has no allergen sheet and must not be used
+  until it arrives, and the supplier has been contacted.'
+checks:
+- type: contains_all
+  expected:
+  - butter
+  - L0305A
+  - allergen
+  - supplier
+- type: max_words
+  limit: 80
+reference: 'Handover: the butter delivery was 2 kg short. Mozzarella lot L0305A has no allergen sheet,
+  so keep it aside and do not use it until the sheet arrives. The supplier has been contacted about both
+  points.'

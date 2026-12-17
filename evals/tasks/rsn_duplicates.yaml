@@ -1,0 +1,24 @@
+# Evaluation task. All names and figures are synthetic.
+id: rsn_duplicates
+capability: reasoning
+difficulty: high
+max_tokens: 300
+input: 'Received invoices (supplier, number, date, total EUR):
+
+  Valfiore Dairy, INV-2041, 2026-03-02, 263.40
+
+  Northmill Bakery Supplies, INV-0877, 2026-03-03, 305.60
+
+  Valfiore Dairy, INV-2043, 2026-03-05, 126.00
+
+  Northmill Bakery Supplies, INV-0877, 2026-03-03, 305.60
+
+  Northmill Bakery Supplies, INV-0878, 2026-03-03, 305.60
+
+  Return JSON {"flagged": [...]} with the invoice numbers received more than once from the same supplier.'
+checks:
+- type: flagged_items
+  key: flagged
+  expected:
+  - INV-0877
+reference: '{"flagged": ["INV-0877"]}'

@@ -1,0 +1,26 @@
+# Evaluation task. All names and figures are synthetic.
+id: ext_delivery_lines
+capability: extraction
+difficulty: medium
+max_tokens: 300
+input: 'Return JSON {"lines": [{"sku": ..., "qty": ...}]} for every product line in this delivery note:
+
+  DELIVERY NOTE DN-NM-0912
+
+  NM-FLR-25   10
+
+  NM-SUG-10   4
+
+  Pallet returned: 1
+
+  NM-YST-1    6'
+checks:
+- type: flagged_items
+  key: lines
+  field: sku
+  expected:
+  - NM-FLR-25
+  - NM-SUG-10
+  - NM-YST-1
+reference: '{"lines": [{"sku": "NM-FLR-25", "qty": 10}, {"sku": "NM-SUG-10", "qty": 4}, {"sku": "NM-YST-1",
+  "qty": 6}]}'

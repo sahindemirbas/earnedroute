@@ -1,0 +1,15 @@
+# Evaluation task. All names and figures are synthetic.
+id: ext_invoice_header
+capability: extraction
+difficulty: low
+max_tokens: 300
+input: 'Return a JSON object with the fields supplier, invoice_number and total_eur taken from this text:
+
+  Invoice INV-3301 from Valfiore Dairy, total due 412.80 EUR, issued 2026-04-02.'
+checks:
+- type: json_fields
+  expected:
+    supplier: Valfiore Dairy
+    invoice_number: INV-3301
+    total_eur: 412.8
+reference: '{"supplier": "Valfiore Dairy", "invoice_number": "INV-3301", "total_eur": 412.80}'

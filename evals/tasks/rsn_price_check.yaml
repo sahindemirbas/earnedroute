@@ -1,0 +1,17 @@
+# Evaluation task. All names and figures are synthetic.
+id: rsn_price_check
+capability: reasoning
+difficulty: medium
+max_tokens: 300
+input: 'Agreed prices (EUR): VF-MOZ-1 8.40, VF-RIC-1 2.10, VF-BUT-1 9.80.
+
+  Invoice lines: VF-MOZ-1 at 8.40, VF-RIC-1 at 2.35, VF-BUT-1 at 9.95.
+
+  Return JSON {"flagged": [...]} with the SKUs invoiced above the agreed price.'
+checks:
+- type: flagged_items
+  key: flagged
+  expected:
+  - VF-RIC-1
+  - VF-BUT-1
+reference: '{"flagged": ["VF-RIC-1", "VF-BUT-1"]}'
