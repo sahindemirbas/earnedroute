@@ -17,7 +17,7 @@ def test_sample_job_orders_by_dependencies():
 
 def test_topological_order_is_stable():
     plan = order_subtasks([st("c", ["a"]), st("a"), st("b")])
-    assert [s.id for s in plan] == ["a", "c", "b"] or [s.id for s in plan] == ["a", "b", "c"]
+    assert [s.id for s in plan] == ["a", "c", "b"]
 
 
 @pytest.mark.parametrize("subtasks, message", [

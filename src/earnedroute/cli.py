@@ -9,6 +9,7 @@ import os
 import sqlite3
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from . import __version__
 from .approval import PolicyError, approve_all, deny_all, load_policy, make_stdin_approver
@@ -149,7 +150,10 @@ def _cmd_roster(args: argparse.Namespace) -> int:
         warnings = check_roster(roster)
         for warning in warnings:
             print(f"  warning: {warning}")
-        print(f"{path}: {len(roster.routes)} routes, {len(warnings)} warning(s)")
+        enabled = sum(1 for r in roster.routes if r.enabled)
+        disabled = len(roster.routes) - enabled
+        print(f"{path}: {len(roster.routes)} routes ({enabled} enabled, {disabled} disabled), "
+              f"{len(warnings)} warning(s)")
         return EXIT_OK
     roster = load_roster(path)
     with Memory(args.db) as memory:
@@ -231,7 +235,9 @@ def _cmd_init(args: argparse.Namespace) -> int:
     print(f"Live routes enabled: {', '.join(report.live_enabled) or 'none (mock-only setup)'}")
     for note in report.notes:
         print(f"Note: {note}")
-    print(f"Next: cd {report.directory} && earnedroute run job.yaml --mock --yes")
+    here = report.directory.resolve() == Path.cwd().resolve()
+    prefix = "" if here else f"cd {report.directory} && "
+    print(f"Next: {prefix}earnedroute run job.yaml --mock --yes")
     return EXIT_OK
 
 

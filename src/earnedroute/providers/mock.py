@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from ..planner import PLAN_MARKER
+from ..review import REVIEW_OPENING_LINE
 from .base import (
     CompletionRequest,
     CompletionResponse,
@@ -50,7 +51,7 @@ def _digest(*parts: str) -> int:
 
 
 def _is_review_prompt(prompt: str) -> bool:
-    return "VERDICT: PASS" in prompt and "VERDICT: FAIL" in prompt
+    return prompt.startswith(REVIEW_OPENING_LINE)
 
 
 def _line_value(prompt: str, label: str) -> str:

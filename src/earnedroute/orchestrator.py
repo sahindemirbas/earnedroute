@@ -25,7 +25,16 @@ from .approval import AUTO, ApprovalCallback, ApprovalGate, Policy, ProposedActi
 from .budget import BudgetBreaker, BudgetExceeded, IterationLimitReached
 from .ledger import BAD, GOOD, OK, Ledger
 from .memory import Memory
-from .planner import AssignmentPlanner, Document, Job, JobError, Planner, PlanningError, Subtask
+from .planner import (
+    DOCUMENT_CONTEXT_CHARS,
+    AssignmentPlanner,
+    Document,
+    Job,
+    JobError,
+    Planner,
+    PlanningError,
+    Subtask,
+)
 from .providers.base import CompletionRequest, Provider
 from .providers.mock import MockProvider
 from .resilience import AllModelsFailed, CallOutcome, RateLimiter, ResilientCaller, RetryPolicy
@@ -38,7 +47,6 @@ DEFAULT_MAX_ITERATIONS = 50
 REVIEW_MAX_TOKENS = 200
 PLAN_MAX_TOKENS = 1200
 PLAN_SUBTASK_ID = "_plan"
-DOCUMENT_CONTEXT_CHARS = 6000
 FALLBACK_TASK_TYPE = "reasoning"
 FALLBACK_SUBTASK_ID = "goal"
 DEFAULT_SYSTEM_PROMPT = "You are one step in a multi-step job. Answer the task directly and concisely."
@@ -190,6 +198,12 @@ class Orchestrator:
                     plan_source=plan_source, plan=[s.id for s in plan] or None,
                     documents=[d.name for d in job.documents] or None)
         stop_reason: str | None = None
+        for doc in job.documents:
+            if len(doc.content) > DOCUMENT_CONTEXT_CHARS:
+                notes.append(f"document {doc.name} truncated to {DOCUMENT_CONTEXT_CHARS} of "
+                             f"{len(doc.content)} characters for the workers")
+                self._audit(run_id, "document_truncated", document=doc.name, chars=len(doc.content),
+                            kept=DOCUMENT_CONTEXT_CHARS)
         try:
             if not declared:
                 planning = SubtaskResult(PLAN_SUBTASK_ID, "orchestration")

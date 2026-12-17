@@ -29,6 +29,7 @@ TOOL_TASK_TYPE = "tool"
 PLAN_MARKER = "earnedroute-assignment-request/v2"
 PLAN_FIELDS = ("id", "task_type", "route", "brief", "reason", "depends_on", "action")
 DOCUMENT_PREVIEW_CHARS = 800
+DOCUMENT_CONTEXT_CHARS = 6000  # characters of each document a root subtask receives
 
 _ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
 _ACTION_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -299,7 +300,8 @@ def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int
     lines += ["", f"Goal: {' '.join(job.goal.split())}"]
     if job.documents:
         lines.append("")
-        lines.append("Input documents (subtasks without dependencies receive their full text):")
+        lines.append(f"Input documents (subtasks without dependencies receive the first {DOCUMENT_CONTEXT_CHARS} "
+                     "characters of each):")
         for doc in job.documents:
             lines.append(f"[{doc.name}]\n{doc.content[:DOCUMENT_PREVIEW_CHARS]}")
     return "\n".join(lines)

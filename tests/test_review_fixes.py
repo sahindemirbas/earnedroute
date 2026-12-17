@@ -1,26 +1,35 @@
 """Regression tests for defects found in an independent review."""
 
 import json
+import os
+import time
+import zipfile
+from pathlib import Path
 
 import pytest
+import yaml
 
+from earnedroute import config
 from earnedroute.approval import Policy, deny_all
 from earnedroute.budget import BudgetBreaker
 from earnedroute.cli import main
-from earnedroute.evaluation import json_from
+from earnedroute.evaluation import json_from, run_python_function
 from earnedroute.memory import Memory
 from earnedroute.orchestrator import Orchestrator
 from earnedroute.planner import (
+    DOCUMENT_CONTEXT_CHARS,
     PLAN_MARKER,
     AssignmentPlanner,
     Job,
     PlanValidationError,
+    build_assignment_prompt,
     extract_json_object,
     parse_assignment,
     parse_job,
 )
 from earnedroute.providers import MockProvider, MockScenario, build_providers
-from earnedroute.providers.base import CompletionResponse
+from earnedroute.providers.base import CompletionRequest, CompletionResponse
+from earnedroute.review import build_review_prompt
 from earnedroute.selection import RouteSelector, estimate_tokens
 
 from .conftest import SAMPLE_JOB, make_roster, route, simple_job
@@ -226,3 +235,115 @@ def test_assignment_planner_tolerates_braces(two_family_roster):
     reply = "Here {is} the plan:\n" + plan_json(("a", "extraction", "a-small", "generate")) + "\n{end}"
     planner = AssignmentPlanner(lambda p: reply, RouteSelector(two_family_roster), max_attempts=1)
     assert [s.id for s in planner.plan(GOAL)] == ["a"]
+
+
+# 7. Code evaluation runner
+
+def test_runner_kills_process_group_on_timeout(tmp_path):
+    pid_file = tmp_path / "child.pid"
+    code = (
+        "import subprocess, sys\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(p.pid))\n"
+        "while True:\n    pass\n"
+    )
+    ok, reason = run_python_function(code, "f", [], timeout_s=2)
+    assert not ok and "timed out" in reason
+    pid = int(pid_file.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and _alive(pid):
+        time.sleep(0.1)
+    assert not _alive(pid)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:  # a zombie no longer runs
+        return Path(f"/proc/{pid}/stat").read_text().split(") ")[1][0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def test_runner_result_is_not_mixed_with_solution_output():
+    code = "import sys\nsys.stdout.write('x' * 200000)\ndef f(a):\n    return a + 1\n"
+    assert run_python_function(code, "f", [[[1], 2]]) == (True, "ok")
+
+
+# 8. Document truncation is stated and recorded
+
+def test_document_truncation_is_stated_and_recorded(two_family_roster):
+    doc = {"name": "big.txt", "content": "x" * (DOCUMENT_CONTEXT_CHARS + 50)}
+    job = parse_job({"name": "d", "goal": "Use the document.", "documents": [doc],
+                     "subtasks": [{"id": "s", "task_type": "extraction", "prompt": "Task number 1."}]})
+    prompt = build_assignment_prompt(job, RouteSelector(two_family_roster), 8)
+    assert str(DOCUMENT_CONTEXT_CHARS) in prompt and "full text" not in prompt
+    memory = Memory()
+    result = Orchestrator(two_family_roster, {"mock": MockProvider()}, memory=memory).run(job)
+    assert any("big.txt" in n and "truncated" in n for n in result.notes)
+    assert [e.data["document"] for e in memory.get_audit(result.run_id) if e.event == "document_truncated"] == \
+        ["big.txt"]
+
+
+# 9. Packaged defaults from a zip install
+
+def test_packaged_default_works_from_a_zip(tmp_path, monkeypatch):
+    archive = tmp_path / "pkg.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("earnedroute/defaults/policy.yaml", "default: auto\n")
+    monkeypatch.setattr(config.resources, "files", lambda pkg: zipfile.Path(archive, "earnedroute/"))
+    assert config.packaged_default("policy").read_text(encoding="utf-8") == "default: auto\n"
+    assert config.packaged_text("policy") == "default: auto\n"
+
+
+# 10. Mock review detection
+
+def test_mock_does_not_treat_a_task_mentioning_verdicts_as_review():
+    task = "Explain when a reviewer writes VERDICT: PASS and when VERDICT: FAIL."
+    reply = MockProvider().complete(CompletionRequest(model="m", prompt=task)).text
+    assert not reply.startswith("VERDICT")
+    review = MockProvider().complete(CompletionRequest(model="m", prompt=build_review_prompt("t", "o"))).text
+    assert review.startswith("VERDICT")
+
+
+# 11. Escalation after a same-tier failover
+
+def test_escalation_uses_the_route_that_produced_the_failed_output():
+    roster = make_roster(
+        route("first", "alpha", 1, 0.1, 0.1, ["extraction"], escalate_to="big-first"),
+        route("second", "alpha", 1, 0.2, 0.2, ["extraction"], escalate_to="big-second"),
+        route("big-first", "alpha", 2, 1, 1, []),
+        route("big-second", "alpha", 2, 1, 1, []),
+        route("rev", "beta", 1, 0.1, 0.1, ["review"]),
+    )
+    provider = MockProvider({"first": MockScenario(error_times=100),
+                             "second": MockScenario(wrong_answer_when="Task number")})
+    memory = Memory()
+    result = Orchestrator(roster, {"mock": provider}, memory=memory, sleep=lambda s: None).run(simple_job(1))
+    res = result.subtasks[0]
+    assert res.escalated_from == "second" and res.route == "big-second"
+    assert res.grades.get("second") == "bad" and "first" not in res.grades
+    esc = [e for e in memory.get_audit(result.run_id) if e.event == "escalated"]
+    assert esc and esc[0].data["from_route"] == "second"
+
+
+# 13. CLI wording
+
+def test_init_in_current_folder_has_no_cd_dot(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OLLAMA_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    assert main(["init"]) == 0
+    out = capsys.readouterr().out
+    assert "cd ." not in out and "Next: earnedroute run job.yaml --mock --yes" in out
+
+
+def test_roster_check_reports_enabled_and_disabled_counts(tmp_path, capsys):
+    path = tmp_path / "roster.yaml"
+    path.write_text(yaml.safe_dump({"routes": [
+        route("a", "alpha", 1, 1, 1, ["extraction"]), route("b", "beta", 1, 1, 1, ["review"]),
+        route("c", "beta", 2, 1, 1, [], enabled=False)]}), encoding="utf-8")
+    assert main(["roster", "--check", "--roster", str(path)]) == 0
+    assert "3 routes (2 enabled, 1 disabled)" in capsys.readouterr().out

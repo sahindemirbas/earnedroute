@@ -9,15 +9,21 @@ can run the sample job without any key.
 from __future__ import annotations
 
 from importlib import resources
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 KINDS = ("roster", "policy", "sample_job")
 
 
-def packaged_default(kind: str) -> Path:
+def packaged_default(kind: str) -> Traversable:
+    """The packaged default file as an importlib.resources Traversable (works from a zip too)."""
     if kind not in KINDS:
         raise ValueError(f"unknown config kind '{kind}'")
-    return Path(str(resources.files("earnedroute") / "defaults" / f"{kind}.yaml"))
+    return resources.files("earnedroute").joinpath("defaults", f"{kind}.yaml")
+
+
+def packaged_text(kind: str) -> str:
+    return packaged_default(kind).read_text(encoding="utf-8")
 
 
 def find_config(kind: str, explicit: str | Path | None = None, cwd: str | Path | None = None) -> Path:
@@ -27,4 +33,6 @@ def find_config(kind: str, explicit: str | Path | None = None, cwd: str | Path |
     for candidate in (here / f"{kind}.yaml", here / "config" / f"{kind}.yaml"):
         if candidate.is_file():
             return candidate
-    return packaged_default(kind)
+    default = packaged_default(kind)
+    # Loaders take a file path; a normal install yields one. Use packaged_text() for zip installs.
+    return default if isinstance(default, Path) else Path(str(default))

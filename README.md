@@ -32,7 +32,7 @@ run id will differ):
 Run a1b2c3d4e5f6  job: goal-only-briefing  mode: mock
 Note: mock mode, outputs, costs and latencies are simulated, not real model results.
 Status: completed
-Plan: assigned by orchestrator mock-large-a (done), 3 subtasks, planning cost 0.003213 USD
+Plan: assigned by orchestrator mock-large-a (done), 3 subtasks, planning cost 0.003753 USD
 
 Subtask      Type        Status         Route                Reviewer                   Grade        Cost USD
 -------------------------------------------------------------------------------------------------------------
@@ -45,7 +45,7 @@ Assignments:
   analyse: mock-large-b, by orchestrator: roster default for reasoning (simulated orchestrator)
   write: mock-small-a, by orchestrator: roster default for drafting (simulated orchestrator)
 
-Spent: 0.007000 USD of 0.050000 USD budget, budget left: 0.043000 USD
+Spent: 0.007540 USD of 0.050000 USD budget, budget left: 0.042460 USD
 Model calls: 7 (cap 30)
 Run id: a1b2c3d4e5f6
 Audit trail: earnedroute audit a1b2c3d4e5f6
@@ -382,6 +382,8 @@ These come from running a multi-model agent setup daily for several months.
 - The orchestrator's assignments are only as good as the roster texts it reads.
 - The budget cap is checked before each call from an estimate (prompt bytes / 3 input tokens plus
   the full `max_tokens` output), so the last call can overshoot the cap by at most one call's cost.
+- Workers receive only the first 6000 characters of each input document. A longer document is
+  truncated, and the run says so in a note and a `document_truncated` audit event.
 - The coding evaluation executes model-written code in a subprocess with a timeout. That is not a
   security sandbox.
 - The live evaluation has not been run yet, and 17 fixed tasks are not a benchmark.

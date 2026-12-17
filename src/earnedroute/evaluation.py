@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -119,6 +120,8 @@ def _same(actual: Any, expected: Any) -> bool:
         return str(actual).strip().lower() == str(expected).strip().lower()
 
 
+OUTPUT_LIMIT_BYTES = 64 * 1024
+
 _RUNNER = """
 import json, sys
 spec = json.load(open(sys.argv[1]))
@@ -135,7 +138,8 @@ for args, expected in spec["cases"]:
     if got != expected and not (isinstance(got, float) and isinstance(expected, (int, float))
                                 and abs(got - expected) < 1e-9):
         failures.append(f"{args}: expected {expected!r}, got {got!r}")
-print(json.dumps(failures))
+with open(sys.argv[3], "w") as out:
+    json.dump(failures, out)
 """
 
 
@@ -151,22 +155,42 @@ def run_python_function(code: str, function: str, cases: list, timeout_s: float 
         Path(tmp, "spec.json").write_text(json.dumps({"function": function, "cases": cases}), encoding="utf-8")
         Path(tmp, "runner.py").write_text(_RUNNER, encoding="utf-8")
         env = {"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1"}
-        try:
-            proc = subprocess.run(
-                [sys.executable, "-I", "runner.py", "spec.json", "solution.py"], cwd=tmp, env=env,
-                capture_output=True, text=True, timeout=timeout_s,
+        result_path = Path(tmp, "result.json")
+        with open(Path(tmp, "stdout.txt"), "wb") as out, open(Path(tmp, "stderr.txt"), "wb") as err:
+            proc = subprocess.Popen(
+                [sys.executable, "-I", "runner.py", "spec.json", "solution.py", str(result_path)], cwd=tmp,
+                env=env, stdout=out, stderr=err, start_new_session=True,
             )
-        except subprocess.TimeoutExpired:
-            return False, f"timed out after {timeout_s:.0f} s"
-    if proc.returncode != 0:
-        last = (proc.stderr.strip().splitlines() or ["no output"])[-1]
-        return False, f"code did not run: {last[:200]}"
-    try:
-        failures = json.loads(proc.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        return False, "runner produced no result"
+            try:
+                returncode = proc.wait(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                _kill_group(proc)
+                return False, f"timed out after {timeout_s:.0f} s"
+            finally:
+                _kill_group(proc)  # also ends children the solution left running
+        stderr = _read_head(Path(tmp, "stderr.txt"))
+        if returncode != 0:
+            last = (stderr.strip().splitlines() or ["no output"])[-1]
+            return False, f"code did not run: {last[:200]}"
+        try:
+            failures = json.loads(_read_head(result_path))
+        except (OSError, ValueError):
+            return False, "runner produced no result"
     return (not failures, "ok" if not failures else "; ".join(failures[:3]))
 
+
+def _read_head(path: Path) -> str:
+    """Read at most OUTPUT_LIMIT_BYTES of a file written by the child process."""
+    with open(path, "rb") as handle:
+        return handle.read(OUTPUT_LIMIT_BYTES).decode("utf-8", errors="replace")
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    proc.wait()
 
 def run_check(check: Mapping[str, Any], output: str) -> tuple[bool, str]:
     """Return (passed, reason) for one check against a model output."""
