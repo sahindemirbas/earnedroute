@@ -98,7 +98,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         approval = make_stdin_approver()
     with Memory(args.db) as memory:
         orch = Orchestrator(matrix, providers, memory=memory, policy=policy, approval=approval)
-        result = orch.run(job, budget_usd=args.budget, max_iterations=args.max_iterations)
+        result = orch.run(job, budget_usd=args.budget, max_iterations=args.max_iterations, run_id=args.run_id)
     if args.json:
         print(json.dumps(result.to_dict(), indent=2))
     else:
@@ -177,6 +177,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--policy", default=DEFAULT_POLICY, help="action policy YAML")
     run.add_argument("--db", default=default_db(), help="SQLite file for memory and audit log")
     run.add_argument("--json", action="store_true", help="print the result as JSON")
+    run.add_argument("--run-id", help="use this run id instead of a random one")
     run.set_defaults(func=_cmd_run)
 
     models = sub.add_parser("models", help="show the model matrix")

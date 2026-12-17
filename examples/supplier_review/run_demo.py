@@ -69,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=str(HERE / "output"), help="folder for the outbox and artifacts")
     parser.add_argument("--models", default=str(ROOT / "config" / "models.yaml"))
     parser.add_argument("--policy", default=str(ROOT / "config" / "policy.yaml"))
+    parser.add_argument("--run-id", help="use this run id instead of a random one")
     args = parser.parse_args(argv)
 
     matrix = load_matrix(args.models)
@@ -93,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     with Memory(str(out_dir / "demo.db")) as memory:
         orch = Orchestrator(matrix, providers, memory=memory, policy=load_policy(args.policy),
                             approval=approval, tools=make_tools(out_dir, simulated=args.mock))
-        result = orch.run(job)
+        result = orch.run(job, run_id=args.run_id)
 
     check = result.get("check_docs")
     findings = json.loads(check.output)["findings"] if check.status == "done" else []
