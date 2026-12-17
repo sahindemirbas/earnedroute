@@ -46,12 +46,12 @@ def _load_script(path: Path, name: str):
     return module
 
 
-def mock_run() -> str:
+def goal_run() -> str:
     from earnedroute.cli import main
 
     with tempfile.TemporaryDirectory() as tmp:
         return _capture(lambda: main([
-            "run", "examples/sample_job.yaml", "--mock", "--yes", "--run-id", RUN_ID, "--db", f"{tmp}/r.db",
+            "run", "examples/goal_only_job.yaml", "--mock", "--yes", "--run-id", RUN_ID, "--db", f"{tmp}/r.db",
         ]))
 
 
@@ -78,7 +78,7 @@ def ledger_demo() -> str:
 
 
 BLOCKS: dict[str, Callable[[], str]] = {
-    "mock-run": mock_run,
+    "goal-run": goal_run,
     "ledger-demo": ledger_demo,
     "demo-run": demo_run,
     "eval-table": eval_table,
