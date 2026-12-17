@@ -90,7 +90,10 @@ class RouteSelector:
             return [f"route {route_name!r} is disabled"]
         if not self.usable(route):
             return [f"route {route_name!r} uses provider '{route.provider}', which is not configured"]
-        if self.demoted(route, task_type) and self.pins.get(task_type) != route_name:
+        pin = self.pins.get(task_type)
+        if pin is not None and pin != route_name and self.roster.has(pin) and self.usable(self.roster.get(pin)):
+            return [f"task_type {task_type!r} is pinned to route {pin!r} in policy.yaml"]
+        if self.demoted(route, task_type) and pin != route_name:
             return [f"route {route_name!r} is demoted for {task_type} by the outcome ledger"]
         return []
 
@@ -120,5 +123,5 @@ class RouteSelector:
 
 
 def estimate_tokens(text: str) -> int:
-    """Rough token estimate (about four characters per token)."""
-    return max(1, len(text) // 4 + 1)
+    """Conservative token estimate: one token per three UTF-8 bytes, rounded up."""
+    return len(text.encode("utf-8")) // 3 + 1

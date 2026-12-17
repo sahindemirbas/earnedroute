@@ -17,7 +17,7 @@ from .base import (
 )
 from .gemini import GeminiProvider
 from .mock import MockProvider, MockScenario
-from .ollama import OllamaProvider
+from .ollama import OllamaProvider, normalise_host
 from .openai import OpenAICompatibleProvider, OpenAIProvider
 
 PROVIDER_CLASSES: dict[str, type[Provider]] = {
@@ -64,6 +64,15 @@ def build_providers(roster, *, mock: bool = False, env: Mapping[str, str] | None
                 skipped[route.name] = ("live route, not called in mock mode" if mock
                                        else "mock route, used only with --mock")
             continue
+        if route.provider == "ollama":
+            # Ollama needs no key: the route's base_url or OLLAMA_HOST configures it.
+            host = route.base_url or env.get(LIVE_PROVIDER_ENV["ollama"])
+            if not host:
+                skipped[route.name] = f"missing host: set {LIVE_PROVIDER_ENV['ollama']} or the route's base_url"
+                continue
+            if route.provider_key not in providers:
+                providers[route.provider_key] = OllamaProvider(base_url=normalise_host(host))
+            continue
         var = route.api_key_env or LIVE_PROVIDER_ENV.get(route.provider, "")
         value = env.get(var) if var else None
         if var and not value:
@@ -72,10 +81,7 @@ def build_providers(roster, *, mock: bool = False, env: Mapping[str, str] | None
         if route.provider_key in providers:
             continue
         cls = PROVIDER_CLASSES[route.provider]
-        if route.provider == "ollama" and not route.base_url:
-            providers[route.provider_key] = cls(base_url=value)
-        else:
-            providers[route.provider_key] = cls(value, base_url=route.base_url)
+        providers[route.provider_key] = cls(value, base_url=route.base_url)
     return providers, skipped
 
 

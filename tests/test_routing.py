@@ -178,13 +178,15 @@ def test_orchestrator_invalid_plan_retry_and_stop(two_family_roster):
     assert ok.run(GOAL).status == "completed"
     bad = Orchestrator(two_family_roster, {"mock": MockProvider({"a-large": MockScenario(invalid_plan_times=5)})})
     result = bad.run(GOAL)
-    assert result.status == "failed" and result.stop_reason == "planning_failed"
+    assert result.status == "completed" and result.plan_source == "fallback"
+    assert result.planning.status == "failed" and "fell back" in result.notes[-1]
 
 
-def test_no_orchestrator_route_fails_clearly():
-    roster = make_roster(route("x", "a", 1, 1, 1, ["extraction"]))
+def test_no_orchestrator_route_falls_back_to_roster_default():
+    roster = make_roster(route("x", "a", 1, 1, 1, ["extraction", "reasoning"]))
     result = Orchestrator(roster, {"mock": MockProvider()}).run(GOAL)
-    assert result.stop_reason == "planning_failed" and "orchestrator" in result.notes[-1]
+    assert result.plan_source == "fallback" and "orchestrator" in result.notes[-1]
+    assert [(s.subtask_id, s.route) for s in result.subtasks] == [("goal", "x")]
 
 
 # Review, grading, escalation

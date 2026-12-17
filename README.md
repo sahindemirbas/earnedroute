@@ -32,7 +32,7 @@ run id will differ):
 Run a1b2c3d4e5f6  job: goal-only-briefing  mode: mock
 Note: mock mode, outputs, costs and latencies are simulated, not real model results.
 Status: completed
-Plan: assigned by orchestrator mock-large-a (done), 3 subtasks, planning cost 0.002724 USD
+Plan: assigned by orchestrator mock-large-a (done), 3 subtasks, planning cost 0.003213 USD
 
 Subtask      Type        Status         Route                Reviewer                   Grade        Cost USD
 -------------------------------------------------------------------------------------------------------------
@@ -45,7 +45,7 @@ Assignments:
   analyse: mock-large-b, by orchestrator: roster default for reasoning (simulated orchestrator)
   write: mock-small-a, by orchestrator: roster default for drafting (simulated orchestrator)
 
-Spent: 0.006511 USD of 0.050000 USD budget, budget left: 0.043489 USD
+Spent: 0.007000 USD of 0.050000 USD budget, budget left: 0.043000 USD
 Model calls: 7 (cap 30)
 Run id: a1b2c3d4e5f6
 Audit trail: earnedroute audit a1b2c3d4e5f6
@@ -109,10 +109,14 @@ route named on a subtask, or the deterministic fallback: a pin in `policy.yaml`,
 does not do the work itself.
 
 A plan is rejected if it names an unknown, disabled or unconfigured route, a route demoted for
-that task type (unless pinned), an unknown task type, missing or cyclic dependencies, or more
-subtasks than the cap (8 by default). The orchestrator gets the errors and one retry; a second
-invalid plan stops the run with the reasons. Each accepted assignment and its reason goes to the
-audit trail.
+that task type (unless pinned), a route other than the pin for a pinned task type, an action that
+is neither `generate` nor declared in `policy.yaml`, an unknown task type, missing or cyclic
+dependencies, or more subtasks than the cap (8 by default). Actions from a plan still go through
+the approval gate. The orchestrator gets the errors and one retry. If the second plan is also
+invalid, or no orchestrator route is available, the goal runs as one subtask on the deterministic
+fallback route for task type `reasoning` (or the job's `task_type`), with a run note and a
+`plan_fallback` audit event. The run fails only when no route can take that task type. Each
+accepted assignment and its reason goes to the audit trail.
 
 ## Roster format
 
@@ -227,7 +231,9 @@ reviewed by its own family.
 
 - **Budget.** One breaker per run covers every call: planning, work, review, fixes and
   escalations. Set it in the job file or with `--budget`. Before each call the estimated cost is
-  checked against what is left.
+  checked against what is left. If a call costs more than its estimate and spend passes the
+  budget, no further calls are made and the run records the overrun in a note and a
+  `budget_overrun` audit event.
 - **Iteration cap.** `max_iterations` in the job, or `--max-iterations`, caps model calls. Hitting
   the budget or the cap stops the run with status `partial` and the finished subtasks, not a crash.
 - **Retry.** Rate limits, timeouts and server errors are retried up to 3 attempts with exponential
@@ -374,6 +380,8 @@ These come from running a multi-model agent setup daily for several months.
 - Ledger grades come from automated checks and a reviewer model, which can be wrong in both
   directions. Demotion is a coarse rule over a short window.
 - The orchestrator's assignments are only as good as the roster texts it reads.
+- The budget cap is checked before each call from an estimate (prompt bytes / 3 input tokens plus
+  the full `max_tokens` output), so the last call can overshoot the cap by at most one call's cost.
 - The coding evaluation executes model-written code in a subprocess with a timeout. That is not a
   security sandbox.
 - The live evaluation has not been run yet, and 17 fixed tasks are not a benchmark.

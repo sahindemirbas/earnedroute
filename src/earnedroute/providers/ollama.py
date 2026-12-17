@@ -13,7 +13,7 @@ from .base import CompletionRequest, CompletionResponse
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
 
 
-def _normalise_host(value: str) -> str:
+def normalise_host(value: str) -> str:
     return value if "://" in value else f"http://{value}"
 
 
@@ -29,8 +29,8 @@ class OllamaProvider(HTTPProvider):
         timeout: float = 120.0,
     ) -> None:
         if base_url is None:
-            base_url = _normalise_host(os.environ.get("OLLAMA_HOST", DEFAULT_OLLAMA_URL))
-        super().__init__(api_key=None, base_url=base_url, client=client, timeout=timeout)
+            base_url = os.environ.get("OLLAMA_HOST") or DEFAULT_OLLAMA_URL
+        super().__init__(api_key=None, base_url=normalise_host(base_url), client=client, timeout=timeout)
 
     def build_payload(self, request: CompletionRequest) -> dict[str, Any]:
         messages = []

@@ -39,6 +39,8 @@ REVIEW_MAX_TOKENS = 200
 PLAN_MAX_TOKENS = 1200
 PLAN_SUBTASK_ID = "_plan"
 DOCUMENT_CONTEXT_CHARS = 6000
+FALLBACK_TASK_TYPE = "reasoning"
+FALLBACK_SUBTASK_ID = "goal"
 DEFAULT_SYSTEM_PROMPT = "You are one step in a multi-step job. Answer the task directly and concisely."
 
 # Statuses whose output dependents may use.
@@ -191,10 +193,14 @@ class Orchestrator:
         try:
             if not declared:
                 planning = SubtaskResult(PLAN_SUBTASK_ID, "orchestration")
-                plan = self._orchestrator_plan(run_id, job, breaker, planning)
+                try:
+                    plan = self._orchestrator_plan(run_id, job, breaker, planning)
+                except PlanningError as exc:
+                    plan = self._fallback_plan(run_id, job, planning, exc, notes)
+                    plan_source = "fallback"
                 results = {s.id: SubtaskResult(s.id, s.task_type) for s in plan}
             for subtask in plan:
-                self._run_subtask(run_id, job, subtask, results, breaker, demoted)
+                self._run_subtask(run_id, job, subtask, results, breaker, demoted, notes)
                 self._finish_subtask(run_id, results[subtask.id])
         except BudgetExceeded as exc:
             stop_reason = "budget_exhausted"
@@ -206,6 +212,15 @@ class Orchestrator:
             stop_reason = "planning_failed"
             notes.append(str(exc))
             self._audit(run_id, "planning_failed", PLAN_SUBTASK_ID, reason=str(exc))
+
+        if breaker.overrun_usd > 0:
+            # The cap is checked before each call from an estimate; the last call can overshoot it.
+            if stop_reason is None and any(r.status == "not_run" for r in results.values()):
+                stop_reason = "budget_exhausted"
+            notes.append(f"spent {breaker.spent_usd:.6f} USD, {breaker.overrun_usd:.6f} USD over the budget of "
+                         f"{budget:.6f} USD: a call cost more than its pre-call estimate; no further calls were made")
+            self._audit(run_id, "budget_overrun", overrun_usd=breaker.overrun_usd, spent_usd=breaker.spent_usd,
+                        budget_usd=budget)
 
         if planning is not None:
             if planning.status == "running":
@@ -297,7 +312,7 @@ class Orchestrator:
             self._audit(run_id, "plan_rejected", PLAN_SUBTASK_ID, attempt=attempt, error=error, reply=reply[:500])
 
         planner = AssignmentPlanner(complete, self.selector, max_subtasks=self.max_plan_subtasks,
-                                    on_rejected=rejected)
+                                    on_rejected=rejected, allowed_actions=self.gate.policy.actions)
         plan = planner.plan(job)
         res.status = "done"
         res.output = json.dumps([s.id for s in plan])
@@ -306,6 +321,25 @@ class Orchestrator:
              "action": s.action} for s in plan
         ])
         return plan
+
+    def _fallback_plan(self, run_id: str, job: Job, planning: SubtaskResult, exc: PlanningError,
+                       notes: list[str]) -> list[Subtask]:
+        """Run the goal as one subtask on the deterministic roster choice when planning fails.
+
+        Raises PlanningError again only when no route at all can take the fallback task type.
+        """
+        task_type = job.task_type or FALLBACK_TASK_TYPE
+        try:
+            route, _ = self.selector.choose(task_type)
+        except NoRouteError as no_route:
+            raise PlanningError(f"{exc}; no fallback route either: {no_route}") from exc
+        planning.status = "failed"
+        planning.error = str(exc)
+        notes.append(f"the orchestrator plan fell back to one '{task_type}' subtask on {route.name}: {exc}")
+        self._audit(run_id, "plan_fallback", PLAN_SUBTASK_ID, reason=str(exc), task_type=task_type,
+                    route=route.name)
+        return [Subtask(id=FALLBACK_SUBTASK_ID, prompt=job.goal, task_type=task_type,
+                        reason="orchestrator plan unavailable; deterministic roster choice")]
 
     def _assign(self, run_id: str, subtask: Subtask, res: SubtaskResult, from_orchestrator: bool) -> Route:
         """Pick the producing route and log the reason for the assignment."""
@@ -332,7 +366,7 @@ class Orchestrator:
 
     def _run_subtask(
         self, run_id: str, job: Job, subtask: Subtask, results: dict[str, SubtaskResult],
-        breaker: BudgetBreaker, demoted: list[str],
+        breaker: BudgetBreaker, demoted: list[str], notes: list[str] | None = None,
     ) -> None:
         res = results[subtask.id]
         unmet = [d for d in subtask.depends_on if results[d].status not in USABLE_STATUSES]
@@ -373,16 +407,18 @@ class Orchestrator:
         verdict = self._attempt(run_id, subtask, route, task_prompt, res, breaker, demoted=demoted)
         if verdict != BAD:
             return
-        self._grade(run_id, self.roster.get(res.route or route.name), subtask, res, BAD, demoted)
+        # After a same-tier failover the failed output came from res.route, not the assigned route.
+        failed = self.roster.get(res.route or route.name)
+        self._grade(run_id, failed, subtask, res, BAD, demoted)
         if not self.escalation_enabled:
             return
-        target = self.selector.escalation(route, subtask.task_type, exclude=[res.route or route.name])
+        target = self.selector.escalation(failed, subtask.task_type, exclude=[failed.name, route.name])
         if target is None:
-            self._audit(run_id, "escalation_unavailable", subtask.id, route=route.name)
+            self._audit(run_id, "escalation_unavailable", subtask.id, route=failed.name)
             return
-        res.escalated_from = route.name
-        self._audit(run_id, "escalated", subtask.id, from_route=route.name, to_route=target.name,
-                    reason=f"{route.name} failed verification for {subtask.task_type}")
+        res.escalated_from = failed.name
+        self._audit(run_id, "escalated", subtask.id, from_route=failed.name, to_route=target.name,
+                    reason=f"{failed.name} failed verification for {subtask.task_type}")
         self._attempt(run_id, subtask, target, task_prompt, res, breaker, demoted=demoted, final=True)
 
     def _attempt(

@@ -31,6 +31,7 @@ from typing import Any
 
 import yaml
 
+from .planner import find_json
 from .providers.base import CompletionRequest, CompletionResponse, Provider, ProviderError
 from .providers.mock import MockProvider
 from .roster import Roster, Route
@@ -107,18 +108,8 @@ def strip_fences(text: str) -> str:
 
 
 def json_from(text: str) -> Any:
-    """Parse the first JSON object or array in a reply, tolerating code fences and surrounding prose."""
-    for candidate in (strip_fences(text), text):
-        starts = [i for i in (candidate.find("{"), candidate.find("[")) if i != -1]
-        if not starts:
-            continue
-        start = min(starts)
-        end = candidate.rfind("}" if candidate[start] == "{" else "]")
-        try:
-            return json.loads(candidate[start : end + 1])
-        except ValueError:
-            continue
-    return None
+    """Parse the first JSON object or array in a reply, tolerating code fences and prose with braces."""
+    return find_json(text, openers="{[", kinds=(dict, list))
 
 
 def _same(actual: Any, expected: Any) -> bool:

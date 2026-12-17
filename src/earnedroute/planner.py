@@ -78,6 +78,7 @@ class Job:
     budget_usd: float | None = None
     max_iterations: int | None = None
     documents: tuple[Document, ...] = ()
+    task_type: str | None = None  # goal-only jobs: task type for the fallback single subtask
 
 
 def _names(value: Any, what: str, sid: str) -> tuple[str, ...]:
@@ -175,6 +176,9 @@ def parse_job(data: Any, base_dir: str | Path | None = None) -> Job:
     max_iter = data.get("max_iterations")
     if max_iter is not None and (isinstance(max_iter, bool) or not isinstance(max_iter, int) or max_iter < 1):
         raise JobError("max_iterations must be a positive integer")
+    task_type = data.get("task_type")
+    if task_type is not None and (not isinstance(task_type, str) or not task_type):
+        raise JobError("task_type must be a task type name")
     return Job(
         name=name,
         goal=goal,
@@ -182,6 +186,7 @@ def parse_job(data: Any, base_dir: str | Path | None = None) -> Job:
         budget_usd=None if budget is None else float(budget),
         max_iterations=max_iter,
         documents=_parse_documents(data.get("documents"), None if base_dir is None else Path(base_dir)),
+        task_type=task_type,
     )
 
 
@@ -263,8 +268,10 @@ def roster_lines(selector: RouteSelector) -> list[str]:
     return lines
 
 
-def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int) -> str:
+def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int,
+                            allowed_actions: Iterable[str] = ("generate",)) -> str:
     task_types = list(selector.roster.task_types)
+    actions = sorted(set(allowed_actions) | {"generate"})
     lines = [
         f"Assignment request ({PLAN_MARKER}).",
         "You are the orchestrator. Do not do the work yourself. Split the goal into a short sequence of",
@@ -275,10 +282,12 @@ def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int
         '{"subtasks": [{"id": "step_one", "task_type": "extraction", "route": "route-name", '
         '"brief": "...", "reason": "one line", "depends_on": [], "action": "generate"}]}',
         f"Task types: {', '.join(task_types)}",
+        f"Allowed actions: {', '.join(actions)}",
         f"Maximum subtasks: {max_subtasks}",
         "Rules: use only routes listed below; never use a route for a task type it is demoted for; "
+        "a pinned task type must use its pinned route; "
         "depends_on lists ids of other subtasks; action is 'generate' unless the step has an outside "
-        "effect; use no other fields.",
+        "effect, and must be one of the allowed actions; use no other fields.",
     ]
     if selector.pins:
         lines.append("Pinned by the user (use these): "
@@ -304,27 +313,54 @@ def build_plan_retry_prompt(original: str, reply: str, error: str) -> str:
     )
 
 
+def _decode_first(text: str, openers: str, kinds: tuple[type, ...]) -> Any:
+    """First JSON value starting at one of `openers` that decodes to one of `kinds`, else None."""
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(text):
+        if char not in openers:
+            continue
+        try:
+            value, _ = decoder.raw_decode(text, index)
+        except ValueError:
+            continue
+        if isinstance(value, kinds):
+            return value
+    return None
+
+
+def find_json(text: str, openers: str = "{", kinds: tuple[type, ...] = (dict,)) -> Any:
+    """Find a JSON value in a model reply: a fenced block first, then the whole text.
+
+    Prose around the value may contain braces; each candidate start position is
+    tried in order with a real JSON decoder. Returns None when nothing decodes.
+    """
+    for candidate in [m.group(1) for m in _FENCE_RE.finditer(text)] + [text]:
+        value = _decode_first(candidate, openers, kinds)
+        if value is not None:
+            return value
+    return None
+
+
 def extract_json_object(text: str) -> Any:
     """Parse the JSON object in a model reply.
 
-    Tolerates a markdown code fence anywhere in the reply and prose before or
-    after the object. Raises PlanValidationError when no object parses.
+    Prefers a markdown code fence, tolerates prose (with or without braces)
+    before or after the object. Raises PlanValidationError when no object parses.
     """
-    candidates = [m.group(1) for m in _FENCE_RE.finditer(text)] + [text]
-    last_error = "reply does not contain a JSON object"
-    for candidate in candidates:
-        start, end = candidate.find("{"), candidate.rfind("}")
-        if start == -1 or end <= start:
-            continue
-        try:
-            return json.loads(candidate[start : end + 1])
-        except ValueError as exc:
-            last_error = f"reply is not valid JSON: {exc}"
-    raise PlanValidationError(last_error)
+    value = find_json(text)
+    if value is None:
+        raise PlanValidationError("reply does not contain a valid JSON object")
+    return value
 
 
-def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int) -> list[Subtask]:
-    """Strictly validate the orchestrator's JSON plan and return it in dependency order."""
+def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int,
+                     allowed_actions: Iterable[str] = ("generate",)) -> list[Subtask]:
+    """Strictly validate the orchestrator's JSON plan and return it in dependency order.
+
+    Actions are limited to `allowed_actions` (generate plus the actions declared
+    in policy.yaml), so the model cannot invent an action the policy does not know.
+    """
+    allowed = set(allowed_actions) | {"generate"}
     data = extract_json_object(text)
     if not isinstance(data, dict) or set(data) != {"subtasks"}:
         raise PlanValidationError("plan must be an object with exactly one field, 'subtasks'")
@@ -368,6 +404,9 @@ def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int) -> l
         if not isinstance(action, str) or not _ACTION_RE.match(action):
             errors.append(f"{where}: action must be a lower case identifier")
             action = "generate"
+        elif action not in allowed:
+            errors.append(f"{where}: action {action!r} is not one of {sorted(allowed)}")
+            action = "generate"
         subtasks.append(Subtask(id=sid, prompt=brief, task_type=str(task_type), depends_on=tuple(deps),
                                 action=action, route=str(route), reason=" ".join(str(reason).split())))
     if errors:
@@ -395,6 +434,7 @@ class AssignmentPlanner:
         max_subtasks: int = 8,
         max_attempts: int = 2,
         on_rejected: Callable[[int, str, str], None] | None = None,
+        allowed_actions: Iterable[str] = ("generate",),
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
@@ -403,17 +443,18 @@ class AssignmentPlanner:
         self.max_subtasks = max_subtasks
         self.max_attempts = max_attempts
         self.on_rejected = on_rejected
+        self.allowed_actions = tuple(sorted(set(allowed_actions) | {"generate"}))
 
     def plan(self, job: Job) -> list[Subtask]:
         if not job.goal.strip():
             raise PlanningError("the orchestrator model needs a goal")
-        original = build_assignment_prompt(job, self.selector, self.max_subtasks)
+        original = build_assignment_prompt(job, self.selector, self.max_subtasks, self.allowed_actions)
         prompt = original
         last_error = ""
         for attempt in range(1, self.max_attempts + 1):
             reply = self.complete(prompt)
             try:
-                return parse_assignment(reply, self.selector, self.max_subtasks)
+                return parse_assignment(reply, self.selector, self.max_subtasks, self.allowed_actions)
             except PlanValidationError as exc:
                 last_error = str(exc)
                 if self.on_rejected is not None:

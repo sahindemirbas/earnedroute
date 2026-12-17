@@ -58,7 +58,9 @@ Each route in `roster.yaml` is one provider plus one model in one role:
 `openai_compatible` covers hosted gateways and local servers that speak the OpenAI Chat
 Completions format. It is tested only against hand-written request and response shapes.
 
-Set `orchestrator:` to the route that should plan goal-only jobs; pick a strong one. Then:
+Set `orchestrator:` to the route that should plan goal-only jobs; pick a strong one. Without a
+usable orchestrator route, a goal-only job runs as one `reasoning` subtask on the roster default
+(set `task_type:` in the job to choose another). Then:
 
 ```
 earnedroute roster --check
@@ -114,7 +116,8 @@ reason (key rejected or not permitted, model not found or not permitted for this
 timeout, rate limited) or `skipped` (for example `missing key: set GEMINI_API_KEY`). The diagnosis
 logic is tested with mocks only; the exact error codes some vendors return may differ.
 
-Then run with a small budget. The budget is a hard stop shared by every call in the run:
+Then run with a small budget. The budget is shared by every call in the run and checked before
+each call from an estimate, so the last call can overshoot it by at most one call's cost:
 
 ```
 earnedroute run job.yaml --budget 0.20

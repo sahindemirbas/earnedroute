@@ -6,6 +6,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import sqlite3
 import sys
 from collections.abc import Sequence
 
@@ -320,6 +321,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (RosterError, JobError, PolicyError, FileNotFoundError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except (RosterError, JobError, PolicyError, OSError) as exc:
+        print(f"error: {' '.join(str(exc).split())}", file=sys.stderr)
+        return EXIT_USAGE
+    except sqlite3.Error as exc:
+        db = getattr(args, "db", None)
+        print(f"error: database {db or ''} could not be used: {exc}", file=sys.stderr)
         return EXIT_USAGE

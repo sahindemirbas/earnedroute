@@ -31,6 +31,11 @@ class BudgetBreaker:
         self.tripped: str | None = None
 
     @property
+    def overrun_usd(self) -> float:
+        """How far actual spend went past the limit (0 when within it)."""
+        return max(0.0, self.spent_usd - self.limit_usd)
+
+    @property
     def remaining_usd(self) -> float:
         return max(0.0, self.limit_usd - self.spent_usd)
 
@@ -56,5 +61,8 @@ class BudgetBreaker:
         if cost_usd < 0:
             raise ValueError("cost must be non-negative")
         self.spent_usd += cost_usd
-        if self.spent_usd >= self.limit_usd and not self.tripped:
+        if self.spent_usd > self.limit_usd:
+            self.tripped = (f"budget overrun: spent {self.spent_usd:.6f} USD of {self.limit_usd:.6f} USD, "
+                            f"{self.overrun_usd:.6f} USD over the budget")
+        elif self.spent_usd >= self.limit_usd and not self.tripped:
             self.tripped = f"budget exhausted: spent {self.spent_usd:.6f} of {self.limit_usd:.6f} USD"

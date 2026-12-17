@@ -98,7 +98,11 @@ class Policy:
 
 def load_policy(path: str | Path) -> Policy:
     with open(path, encoding="utf-8") as handle:
-        return Policy.from_dict(yaml.safe_load(handle))
+        try:
+            data = yaml.safe_load(handle)
+        except yaml.YAMLError as exc:
+            raise PolicyError(f"{path}: invalid YAML: {' '.join(str(exc).split())}") from exc
+    return Policy.from_dict(data)
 
 
 def deny_all(action: ProposedAction) -> ApprovalDecision:
