@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -12,7 +13,16 @@ from .approval import AUTO, ApprovalCallback, ApprovalGate, Policy, ProposedActi
 from .budget import BudgetBreaker, BudgetExceeded, IterationLimitReached
 from .matrix import ModelMatrix, ModelSpec
 from .memory import Memory
-from .planner import Job, Planner, Subtask
+from .planner import (
+    PLANNING_CAPABILITY,
+    Document,
+    Job,
+    JobError,
+    ModelPlanner,
+    Planner,
+    PlanningError,
+    Subtask,
+)
 from .providers.base import CompletionRequest, Provider
 from .providers.mock import MockProvider
 from .resilience import AllModelsFailed, CallOutcome, RateLimiter, ResilientCaller, RetryPolicy
@@ -22,12 +32,29 @@ from .router import OVER_BUDGET, NoRouteError, Router, estimate_tokens
 DEFAULT_BUDGET_USD = 1.0
 DEFAULT_MAX_ITERATIONS = 50
 REVIEW_MAX_TOKENS = 200
+PLAN_MAX_TOKENS = 800
+PLAN_SUBTASK_ID = "_plan"
+DOCUMENT_CONTEXT_CHARS = 6000
 DEFAULT_SYSTEM_PROMPT = (
     "You are one step in a multi-step job. Answer the task directly and concisely."
 )
 
 # Statuses whose output dependents may use.
 USABLE_STATUSES = frozenset({"done", "unreviewed"})
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """What a deterministic tool step receives."""
+
+    run_id: str
+    subtask: Subtask
+    payload: dict[str, Any]
+    inputs: dict[str, str]
+    documents: tuple[Document, ...]
+
+
+ToolFn = Callable[[ToolCall], Any]
 
 
 @dataclass
@@ -63,10 +90,18 @@ class RunResult:
     max_iterations: int | None
     simulated: bool
     notes: list[str] = field(default_factory=list)
+    plan_source: str = "declared"  # declared or model
+    planning: SubtaskResult | None = None
 
     @property
     def remaining_usd(self) -> float:
         return max(0.0, self.budget_usd - self.spent_usd)
+
+    def get(self, subtask_id: str) -> SubtaskResult:
+        for res in self.subtasks:
+            if res.subtask_id == subtask_id:
+                return res
+        raise KeyError(subtask_id)
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -90,12 +125,15 @@ class Orchestrator:
         max_revisions: int = 1,
         review_enabled: bool = True,
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+        tools: Mapping[str, ToolFn] | None = None,
+        planning_difficulty: str | float = "medium",
+        max_plan_subtasks: int = 8,
     ) -> None:
         self.matrix = matrix
         self.providers = dict(providers)
         self.memory = memory or Memory()
-        # Without a policy file only the plain 'generate' action runs unattended.
-        self.gate = ApprovalGate(policy or Policy(actions={"generate": AUTO}), approval)
+        # Without a policy file only plain generation and tool steps run unattended.
+        self.gate = ApprovalGate(policy or Policy(actions={"generate": AUTO, "tool": AUTO}), approval)
         self.router = router or Router(matrix, available_providers=self.providers.keys())
         self.retry = retry or RetryPolicy()
         self.sleep = sleep
@@ -103,6 +141,9 @@ class Orchestrator:
         self.max_revisions = max_revisions
         self.review_enabled = review_enabled
         self.system_prompt = system_prompt
+        self.tools = dict(tools or {})
+        self.planning_difficulty = planning_difficulty
+        self.max_plan_subtasks = max_plan_subtasks
 
     @property
     def simulated(self) -> bool:
@@ -116,21 +157,30 @@ class Orchestrator:
         max_iterations: int | None = None,
         run_id: str | None = None,
     ) -> RunResult:
-        plan = Planner(self.matrix.capabilities).plan(job)
+        declared = bool(job.subtasks)
+        plan = Planner(self.matrix.capabilities).plan(job) if declared else []
+        self._check_tools(plan)
         budget = next(v for v in (budget_usd, job.budget_usd, DEFAULT_BUDGET_USD) if v is not None)
         cap = next(v for v in (max_iterations, job.max_iterations, DEFAULT_MAX_ITERATIONS) if v is not None)
         breaker = BudgetBreaker(budget, cap)
         run_id = run_id or uuid.uuid4().hex[:12]
         mode = "mock" if self.simulated else "live"
         results = {s.id: SubtaskResult(s.id, s.capability, s.difficulty) for s in plan}
+        planning: SubtaskResult | None = None
+        notes: list[str] = []
 
         self.memory.start_run(run_id, job.name, budget, mode)
         self._audit(run_id, "run_started", job=job.name, mode=mode, budget_usd=budget,
-                    max_iterations=cap, plan=[s.id for s in plan])
+                    max_iterations=cap, plan_source="declared" if declared else "model",
+                    plan=[s.id for s in plan] or None, documents=[d.name for d in job.documents] or None)
         stop_reason: str | None = None
         try:
+            if not declared:
+                planning = SubtaskResult(PLAN_SUBTASK_ID, PLANNING_CAPABILITY, self.planning_difficulty)
+                plan = self._model_plan(run_id, job, breaker, planning)
+                results = {s.id: SubtaskResult(s.id, s.capability, s.difficulty) for s in plan}
             for subtask in plan:
-                self._run_subtask(run_id, subtask, results, breaker)
+                self._run_subtask(run_id, job, subtask, results, breaker)
                 self._finish_subtask(run_id, results[subtask.id])
         except BudgetExceeded as exc:
             stop_reason = "budget_exhausted"
@@ -138,7 +188,16 @@ class Orchestrator:
         except IterationLimitReached as exc:
             stop_reason = "iteration_cap"
             self._audit(run_id, "iteration_cap_reached", reason=str(exc), iterations=breaker.iterations)
+        except PlanningError as exc:
+            stop_reason = "planning_failed"
+            notes.append(str(exc))
+            self._audit(run_id, "planning_failed", PLAN_SUBTASK_ID, reason=str(exc))
 
+        if planning is not None:
+            if planning.status == "running":
+                planning.status = "failed" if stop_reason == "planning_failed" else "interrupted"
+                planning.error = planning.error or stop_reason
+            self.memory.record_subtask(run_id, planning.to_dict())
         if stop_reason:
             for res in results.values():
                 if res.status == "running":
@@ -149,27 +208,28 @@ class Orchestrator:
                     self.memory.record_subtask(run_id, res.to_dict())
 
         usable = [r for r in results.values() if r.status in USABLE_STATUSES]
-        if len(usable) == len(results):
+        if results and len(usable) == len(results):
             status = "completed"
         elif usable:
             status = "partial"
         else:
             status = "failed"
-        notes = []
         if self.simulated:
-            notes.append("mock mode: outputs, costs and latencies are simulated")
+            notes.insert(0, "mock mode: outputs, costs and latencies are simulated")
         result = RunResult(
             run_id=run_id,
             job_name=job.name,
             status=status,
             stop_reason=stop_reason,
-            subtasks=[results[s.id] for s in plan],
+            subtasks=list(results.values()),
             budget_usd=budget,
             spent_usd=breaker.spent_usd,
             iterations=breaker.iterations,
             max_iterations=cap,
             simulated=self.simulated,
             notes=notes,
+            plan_source="declared" if declared else "model",
+            planning=planning,
         )
         self.memory.finish_run(run_id, status, breaker.spent_usd, breaker.iterations, stop_reason)
         self._audit(run_id, "run_finished", status=status, stop_reason=stop_reason,
@@ -177,6 +237,11 @@ class Orchestrator:
         return result
 
     # internals
+
+    def _check_tools(self, plan: list[Subtask]) -> None:
+        for subtask in plan:
+            if subtask.tool is not None and subtask.tool not in self.tools:
+                raise JobError(f"subtask '{subtask.id}' uses unknown tool '{subtask.tool}'")
 
     def _audit(self, run_id: str, event: str, subtask_id: str | None = None, **data: Any) -> None:
         self.memory.audit(run_id, event, subtask_id, **data)
@@ -188,14 +253,57 @@ class Orchestrator:
                     cost_usd=res.cost_usd, error=res.error)
 
     @staticmethod
-    def _context(subtask: Subtask, results: Mapping[str, SubtaskResult]) -> str:
-        parts = [f"[{dep}]\n{results[dep].output}" for dep in subtask.depends_on]
-        if not parts:
-            return ""
-        return "\n\nContext from earlier steps:\n" + "\n\n".join(parts)
+    def _context(subtask: Subtask, results: Mapping[str, SubtaskResult], documents: tuple[Document, ...]) -> str:
+        parts = []
+        if documents and not subtask.depends_on:
+            docs = "\n\n".join(f"[{d.name}]\n{d.content[:DOCUMENT_CONTEXT_CHARS]}" for d in documents)
+            parts.append("Input documents:\n" + docs)
+        if subtask.depends_on:
+            parts.append(
+                "Context from earlier steps:\n"
+                + "\n\n".join(f"[{dep}]\n{results[dep].output}" for dep in subtask.depends_on)
+            )
+        return "".join("\n\n" + p for p in parts)
+
+    def _model_plan(self, run_id: str, job: Job, breaker: BudgetBreaker, res: SubtaskResult) -> list[Subtask]:
+        res.status = "running"
+
+        def complete(prompt: str) -> str:
+            est_in = estimate_tokens(prompt + self.system_prompt)
+            try:
+                chain = self.router.route(
+                    PLANNING_CAPABILITY, self.planning_difficulty, remaining_budget=breaker.remaining_usd,
+                    est_input_tokens=est_in, est_output_tokens=PLAN_MAX_TOKENS,
+                )
+            except NoRouteError as exc:
+                if exc.reason == OVER_BUDGET:
+                    raise BudgetExceeded(str(exc)) from exc
+                raise PlanningError(f"no model can plan: {exc}") from exc
+            self._audit(run_id, "routed", PLAN_SUBTASK_ID, purpose="plan",
+                        chain=[m.name for m in chain], chosen=chain[0].name)
+            try:
+                outcome = self._call(run_id, PLAN_SUBTASK_ID, "plan", chain, prompt, PLAN_MAX_TOKENS, breaker, res)
+            except AllModelsFailed as exc:
+                raise PlanningError(f"planning call failed: {exc}") from exc
+            res.model = outcome.spec.name
+            return outcome.response.text
+
+        def rejected(attempt: int, error: str, reply: str) -> None:
+            self._audit(run_id, "plan_rejected", PLAN_SUBTASK_ID, attempt=attempt, error=error, reply=reply[:500])
+
+        planner = ModelPlanner(complete, self.matrix.capabilities, max_subtasks=self.max_plan_subtasks,
+                               on_rejected=rejected)
+        plan = planner.plan(job)
+        res.status = "done"
+        res.output = json.dumps([s.id for s in plan])
+        self._audit(run_id, "plan_accepted", PLAN_SUBTASK_ID, model=res.model, subtasks=[
+            {"id": s.id, "capability": s.capability, "difficulty": s.difficulty,
+             "depends_on": list(s.depends_on), "action": s.action} for s in plan
+        ])
+        return plan
 
     def _run_subtask(
-        self, run_id: str, subtask: Subtask, results: dict[str, SubtaskResult], breaker: BudgetBreaker
+        self, run_id: str, job: Job, subtask: Subtask, results: dict[str, SubtaskResult], breaker: BudgetBreaker
     ) -> None:
         res = results[subtask.id]
         unmet = [d for d in subtask.depends_on if results[d].status not in USABLE_STATUSES]
@@ -204,9 +312,11 @@ class Orchestrator:
             res.error = f"dependencies not satisfied: {', '.join(unmet)}"
             return
 
+        inputs = {dep: results[dep].output for dep in subtask.depends_on}
         action = ProposedAction(
             subtask.action, subtask.id, {"prompt": subtask.prompt, **subtask.payload},
-            description=f"{subtask.capability} subtask '{subtask.id}'",
+            description=f"{subtask.tool or subtask.capability} step '{subtask.id}'",
+            inputs=inputs,
         )
         gate = self.gate.review(action)
         res.approval_status = gate.status
@@ -218,7 +328,12 @@ class Orchestrator:
             return
 
         res.status = "running"
-        task_prompt = str(gate.payload.get("prompt", subtask.prompt)) + self._context(subtask, results)
+        if subtask.tool is not None:
+            self._run_tool(run_id, job, subtask, gate.payload, inputs, res)
+            return
+        task_prompt = str(gate.payload.get("prompt", subtask.prompt)) + self._context(
+            subtask, results, job.documents
+        )
         est_in = estimate_tokens(task_prompt + self.system_prompt)
         tried: list[str] = []
         prompt = task_prompt
@@ -269,6 +384,28 @@ class Orchestrator:
             prompt = build_revision_prompt(task_prompt, res.review_notes)
             self._audit(run_id, "revision", subtask.id, rejected_model=outcome.spec.name,
                         notes=res.review_notes)
+
+    def _run_tool(
+        self, run_id: str, job: Job, subtask: Subtask, payload: dict[str, Any],
+        inputs: dict[str, str], res: SubtaskResult,
+    ) -> None:
+        name = subtask.tool or ""
+        res.model = f"tool:{name}"
+        res.review_status = "not_applicable"
+        call = ToolCall(run_id, subtask, dict(payload), dict(inputs), job.documents)
+        try:
+            output = self.tools[name](call)
+        except Exception as exc:  # a failing tool fails its step, not the run
+            res.status = "failed"
+            res.error = f"tool '{name}' failed: {exc.__class__.__name__}: {exc}"
+            self._audit(run_id, "tool_failed", subtask.id, tool=name, error=res.error)
+            return
+        if not isinstance(output, str):
+            output = json.dumps(output, indent=2, sort_keys=True, default=str)
+        res.output = output
+        res.status = "done"
+        self._audit(run_id, "tool_call", subtask.id, tool=name, output_chars=len(output),
+                    output_preview=output[:300])
 
     def _review(
         self, run_id: str, subtask: Subtask, producer: ModelSpec, task_prompt: str,

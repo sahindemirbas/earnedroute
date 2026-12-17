@@ -32,6 +32,7 @@ class ProposedAction:
     subtask_id: str
     payload: dict[str, Any] = field(default_factory=dict)
     description: str = ""
+    inputs: dict[str, str] = field(default_factory=dict)  # outputs of earlier steps, for context
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,8 @@ def make_stdin_approver(
 
     def approver(action: ProposedAction) -> ApprovalDecision:
         output_fn(f"Approval needed: action '{action.action_type}' in subtask '{action.subtask_id}'")
+        for name, text in action.inputs.items():
+            output_fn(f"Input from '{name}':\n{text}")
         output_fn("Proposed payload: " + json.dumps(action.payload, indent=2, sort_keys=True))
         while True:
             try:
@@ -121,7 +124,7 @@ def make_stdin_approver(
                 return ApprovalDecision.reject("rejected on stdin")
             if choice in ("e", "edit"):
                 try:
-                    raw = input_fn("New payload as a JSON object, or plain text for a new prompt: ")
+                    raw = input_fn("Fields to change as a JSON object, or plain text for a new prompt: ")
                 except EOFError:
                     return ApprovalDecision.reject("no answer on stdin")
                 raw = raw.strip()
@@ -130,8 +133,8 @@ def make_stdin_approver(
                 except ValueError:
                     new_payload = None
                 if not isinstance(new_payload, dict):
-                    new_payload = {**action.payload, "prompt": raw}
-                return ApprovalDecision.edit(new_payload, "edited on stdin")
+                    new_payload = {"prompt": raw}
+                return ApprovalDecision.edit({**action.payload, **new_payload}, "edited on stdin")
             output_fn("Please answer a, r or e.")
 
     return approver

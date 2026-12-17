@@ -1,0 +1,11 @@
+# A job with a goal and no declared subtasks. The model planner proposes the
+# subtasks; with --mock the plan comes from the deterministic mock planner.
+name: goal-only-briefing
+goal: Prepare a short weekly stock briefing for a store manager from the note below.
+budget_usd: 0.05
+max_iterations: 30
+documents:
+  - name: stock_note.txt
+    content: |
+      Week 14. Product A: 210 units sold, 40 in stock. Product B: 95 units sold,
+      160 in stock. Supplier delivery for product A is due on Thursday.

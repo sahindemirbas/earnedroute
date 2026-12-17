@@ -3,18 +3,20 @@
 Every output is derived from a hash of the model name and the prompt, so the
 same request always gives the same text, token counts and simulated latency.
 Scenarios can make a model raise rate limits, timeouts or server errors a
-fixed number of times, or return a marked wrong answer that the mock reviewer
-will reject. Outputs are clearly labelled as simulated.
+fixed number of times, return a marked wrong answer that the mock reviewer
+will reject, or return an invalid plan to a planning request. Outputs are clearly labelled as simulated.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from ..planner import PLAN_MARKER
 from .base import (
     CompletionRequest,
     CompletionResponse,
@@ -35,6 +37,7 @@ class MockScenario:
     timeout_times: int = 0
     error_times: int = 0
     wrong_answer_times: int = 0
+    invalid_plan_times: int = 0
     retry_after: float | None = 1.0
 
 
@@ -45,6 +48,39 @@ def _digest(*parts: str) -> int:
 
 def _is_review_prompt(prompt: str) -> bool:
     return "VERDICT: PASS" in prompt and "VERDICT: FAIL" in prompt
+
+
+def _line_value(prompt: str, label: str) -> str:
+    for line in prompt.splitlines():
+        if line.startswith(label):
+            return line[len(label) :].strip()
+    return ""
+
+
+def mock_plan(prompt: str) -> str:
+    """A fixed three step plan (gather, analyse, write) built from the request."""
+    caps = [c.strip() for c in _line_value(prompt, "Capabilities:").split(",") if c.strip()]
+    try:
+        limit = int(_line_value(prompt, "Maximum subtasks:") or 8)
+    except ValueError:
+        limit = 8
+    goal = _line_value(prompt, "Goal:") or "the stated goal"
+
+    def pick(preferred: str) -> str:
+        return preferred if preferred in caps or not caps else caps[0]
+
+    steps = [
+        ("gather", pick("extraction"), "low", [], f"List the facts and figures needed for this goal: {goal}"),
+        ("analyse", pick("reasoning"), "medium", ["gather"], f"Analyse the gathered facts for this goal: {goal}"),
+        ("write", pick("drafting"), "medium", ["analyse"], f"Write the final answer for this goal: {goal}"),
+    ][: max(1, limit)]
+    kept = {s[0] for s in steps}
+    plan = [
+        {"id": sid, "prompt": text, "capability": cap, "difficulty": diff,
+         "depends_on": [d for d in deps if d in kept], "action": "generate"}
+        for sid, cap, diff, deps, text in steps
+    ]
+    return json.dumps({"subtasks": plan})
 
 
 class MockProvider(Provider):
@@ -79,7 +115,12 @@ class MockProvider(Provider):
                 )
 
         h = _digest(model, request.system or "", request.prompt)
-        if _is_review_prompt(request.prompt):
+        if PLAN_MARKER in request.prompt:
+            if scenario is not None and self._take(model, "invalid_plan", scenario.invalid_plan_times):
+                text = "Here is the plan you asked for: {subtasks: [gather, analyse"
+            else:
+                text = mock_plan(request.prompt)
+        elif _is_review_prompt(request.prompt):
             if WRONG_ANSWER_MARKER in request.prompt:
                 text = "VERDICT: FAIL\nThe output contains a marked wrong answer (simulated review)."
             else:

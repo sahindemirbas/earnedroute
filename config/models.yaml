@@ -7,9 +7,10 @@
 # Routing: a subtask with capability C and difficulty D goes to the cheapest
 # enabled model on an available provider whose score for C is at least the
 # threshold for D (low 0.6, medium 0.75, high 0.85). The reviewer must come
-# from a different family than the producer.
+# from a different family than the producer. Jobs without declared subtasks
+# are planned by the cheapest model that clears 'planning' at medium difficulty.
 
-capabilities: [extraction, reasoning, drafting, review]
+capabilities: [extraction, reasoning, drafting, review, planning]
 
 models:
   # Mock models: fake names, fake families, fake prices. Used by --mock and the
@@ -18,22 +19,22 @@ models:
     provider: mock
     family: mock-alpha
     pricing: {input_per_mtok: 0.20, output_per_mtok: 0.80}
-    scores: {extraction: 0.80, reasoning: 0.50, drafting: 0.65, review: 0.60}
+    scores: {extraction: 0.80, reasoning: 0.50, drafting: 0.65, review: 0.60, planning: 0.50}
   - name: mock-alpha-large
     provider: mock
     family: mock-alpha
     pricing: {input_per_mtok: 3.00, output_per_mtok: 12.00}
-    scores: {extraction: 0.90, reasoning: 0.90, drafting: 0.90, review: 0.90}
+    scores: {extraction: 0.90, reasoning: 0.90, drafting: 0.90, review: 0.90, planning: 0.90}
   - name: mock-beta-small
     provider: mock
     family: mock-beta
     pricing: {input_per_mtok: 0.25, output_per_mtok: 1.00}
-    scores: {extraction: 0.75, reasoning: 0.55, drafting: 0.70, review: 0.70}
+    scores: {extraction: 0.75, reasoning: 0.55, drafting: 0.70, review: 0.70, planning: 0.55}
   - name: mock-beta-large
     provider: mock
     family: mock-beta
     pricing: {input_per_mtok: 2.50, output_per_mtok: 10.00}
-    scores: {extraction: 0.90, reasoning: 0.88, drafting: 0.85, review: 0.90}
+    scores: {extraction: 0.90, reasoning: 0.88, drafting: 0.85, review: 0.90, planning: 0.85}
 
   # Live models. Model ids and prices MUST be verified by the user before use.
   # The Anthropic values below were read from the vendor pricing page on
@@ -46,14 +47,14 @@ models:
     model_id: claude-haiku-4-5
     pricing: {input_per_mtok: 1.00, output_per_mtok: 5.00, verified: false,
               source: "https://platform.claude.com/docs/en/about-claude/pricing"}
-    scores: {extraction: 0.80, reasoning: 0.70, drafting: 0.75, review: 0.75}
+    scores: {extraction: 0.80, reasoning: 0.70, drafting: 0.75, review: 0.75, planning: 0.70}
   - name: claude-sonnet-4-6
     provider: anthropic
     family: claude
     model_id: claude-sonnet-4-6
     pricing: {input_per_mtok: 3.00, output_per_mtok: 15.00, verified: false,
               source: "https://platform.claude.com/docs/en/about-claude/pricing"}
-    scores: {extraction: 0.90, reasoning: 0.88, drafting: 0.90, review: 0.88}
+    scores: {extraction: 0.90, reasoning: 0.88, drafting: 0.90, review: 0.88, planning: 0.88}
   # OpenAI pricing: https://developers.openai.com/api/docs/pricing
   # The pricing table could not be read reliably on 2026-12-17, so no model id
   # or price is filled in. Set both, then enable the entry.
@@ -64,7 +65,7 @@ models:
     enabled: false
     pricing: {input_per_mtok: 0.0, output_per_mtok: 0.0, verified: false,
               source: "https://developers.openai.com/api/docs/pricing"}
-    scores: {extraction: 0.80, reasoning: 0.80, drafting: 0.80, review: 0.80}
+    scores: {extraction: 0.80, reasoning: 0.80, drafting: 0.80, review: 0.80, planning: 0.80}
   # Gemini pricing: https://ai.google.dev/gemini-api/docs/pricing
   # Model id and price were not confirmed, so this entry is disabled until set.
   - name: gemini-placeholder
@@ -74,7 +75,7 @@ models:
     enabled: false
     pricing: {input_per_mtok: 0.0, output_per_mtok: 0.0, verified: false,
               source: "https://ai.google.dev/gemini-api/docs/pricing"}
-    scores: {extraction: 0.80, reasoning: 0.80, drafting: 0.80, review: 0.80}
+    scores: {extraction: 0.80, reasoning: 0.80, drafting: 0.80, review: 0.80, planning: 0.80}
   # Ollama runs locally: no token price, but set model_id to a model you pulled.
   - name: ollama-local
     provider: ollama
@@ -82,4 +83,4 @@ models:
     model_id: SET-ME
     enabled: false
     pricing: {input_per_mtok: 0.0, output_per_mtok: 0.0}
-    scores: {extraction: 0.60, reasoning: 0.50, drafting: 0.60, review: 0.50}
+    scores: {extraction: 0.60, reasoning: 0.50, drafting: 0.60, review: 0.50, planning: 0.40}

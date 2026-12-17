@@ -12,7 +12,7 @@ MODELS_YAML = ROOT / "config" / "models.yaml"
 POLICY_YAML = ROOT / "config" / "policy.yaml"
 SAMPLE_JOB = ROOT / "examples" / "sample_job.yaml"
 
-CAPS = ["extraction", "reasoning", "drafting", "review"]
+CAPS = ["extraction", "reasoning", "drafting", "review", "planning"]
 
 
 def model(name, family, price_in, price_out, **scores):
@@ -35,9 +35,11 @@ def make_matrix(*models) -> ModelMatrix:
 def two_family_matrix() -> ModelMatrix:
     return make_matrix(
         model("a-small", "alpha", 0.2, 0.8, extraction=0.8, drafting=0.7, review=0.7, reasoning=0.5),
-        model("a-large", "alpha", 3.0, 12.0, extraction=0.9, drafting=0.9, review=0.9, reasoning=0.9),
+        model("a-large", "alpha", 3.0, 12.0, extraction=0.9, drafting=0.9, review=0.9, reasoning=0.9,
+              planning=0.9),
         model("b-small", "beta", 0.25, 1.0, extraction=0.75, drafting=0.7, review=0.7, reasoning=0.55),
-        model("b-large", "beta", 2.5, 10.0, extraction=0.9, drafting=0.85, review=0.9, reasoning=0.88),
+        model("b-large", "beta", 2.5, 10.0, extraction=0.9, drafting=0.85, review=0.9, reasoning=0.88,
+              planning=0.85),
     )
 
 
@@ -50,3 +52,6 @@ def simple_job(n: int = 3, chain: bool = False, **kwargs) -> Job:
                     difficulty="low", depends_on=deps, max_tokens=100)
         )
     return Job(name="test-job", goal="", subtasks=tuple(subtasks), **kwargs)
+
+
+GOAL_JOB = ROOT / "examples" / "goal_only_job.yaml"

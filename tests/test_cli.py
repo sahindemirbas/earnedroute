@@ -4,7 +4,7 @@ import sys
 
 from earnedroute.cli import main
 
-from .conftest import MODELS_YAML, POLICY_YAML, ROOT, SAMPLE_JOB
+from .conftest import GOAL_JOB, MODELS_YAML, POLICY_YAML, ROOT, SAMPLE_JOB
 
 COMMON = ["--models", str(MODELS_YAML), "--policy", str(POLICY_YAML)]
 
@@ -55,3 +55,12 @@ def test_console_entry_point_end_to_end(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     assert "Status: completed" in proc.stdout
+
+
+def test_cli_goal_only_job_uses_model_planner(tmp_path, capsys):
+    code = main(["run", str(GOAL_JOB), "--mock", "--yes", "--db", str(tmp_path / "g.db"), *COMMON])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "Plan: proposed by mock-beta-large (done), 3 subtasks" in out
+    for name in ("gather", "analyse", "write"):
+        assert name in out

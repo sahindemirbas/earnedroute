@@ -32,8 +32,17 @@ def format_run_summary(result: RunResult, mode: str) -> str:
         lines.append("Note: mock mode, outputs, costs and latencies are simulated, not real model results.")
     status = result.status if not result.stop_reason else f"{result.status} (stopped: {result.stop_reason})"
     lines.append(f"Status: {status}")
+    if result.planning is not None:
+        plan = result.planning
+        lines.append(
+            f"Plan: proposed by {plan.model or 'n/a'} ({plan.status}), {len(result.subtasks)} subtasks, "
+            f"planning cost {plan.cost_usd:.6f} USD"
+        )
+    for note in result.notes:
+        if not note.startswith("mock mode"):
+            lines.append(f"Note: {note}")
     lines.append("")
-    header = f"{'Subtask':<12} {'Status':<14} {'Model':<18} {'Reviewer':<30} {'Cost USD':>10}"
+    header = f"{'Subtask':<12} {'Status':<14} {'Model':<22} {'Reviewer':<30} {'Cost USD':>10}"
     lines.append(header)
     lines.append("-" * len(header))
     for res in result.subtasks:
@@ -41,12 +50,12 @@ def format_run_summary(result: RunResult, mode: str) -> str:
             reviewer = f"{res.reviewer} ({res.review_status})"
         elif res.review_status == "no_other_family":
             reviewer = "none: no other family"
-        elif res.review_status in ("not_reviewed", "disabled"):
+        elif res.review_status in ("not_reviewed", "disabled", "not_applicable"):
             reviewer = "n/a"
         else:
             reviewer = res.review_status
         lines.append(
-            f"{res.subtask_id:<12} {res.status:<14} {res.model or 'n/a':<18} {reviewer:<30} "
+            f"{res.subtask_id:<12} {res.status:<14} {res.model or 'n/a':<22} {reviewer:<30} "
             f"{res.cost_usd:>10.6f}"
         )
     details = [r for r in result.subtasks if r.error or r.review_status in ("no_other_family", "failed")]

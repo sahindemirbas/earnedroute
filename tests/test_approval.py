@@ -110,3 +110,10 @@ def test_orchestrator_rejected_and_forbidden_make_no_calls(two_family_matrix):
         result = orch.run(_job(kind))
         assert result.subtasks[0].status == status
         assert provider.calls == []
+
+
+def test_stdin_approver_json_edit_merges_fields():
+    answers = iter(["e", '{"target": "b.md"}'])
+    approver = make_stdin_approver(input_fn=lambda prompt: next(answers), output_fn=lambda s: None)
+    decision = approver(action("publish"))
+    assert decision.payload == {"prompt": "original", "target": "b.md"}
