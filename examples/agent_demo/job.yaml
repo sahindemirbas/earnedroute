@@ -1,0 +1,9 @@
+# Goal-only workspace job: the orchestrator reads the folder listing and writes the briefs.
+name: pantry-invoice-fix
+goal: >
+  The test suite of the pantry package fails. Find the bug in the package code, fix it
+  without changing the tests, and make python3 -m pytest -q pass.
+task_type: coding
+workspace: workspace
+budget_usd: 0.20
+max_iterations: 60

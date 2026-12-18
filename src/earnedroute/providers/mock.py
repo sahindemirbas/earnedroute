@@ -107,8 +107,8 @@ def auto_verdict(conversation: list[Message]) -> str:
         match = _EXIT_RE.search(output)
         code = int(match.group(1)) if match else None
         lines = [ln.strip() for ln in output.splitlines()[2:] if ln.strip()]
-        summary = lines[-1] if lines else "no output"
-        failures = [ln for ln in lines if ln.startswith(("FAIL:", "ERROR:", "AssertionError"))][:3]
+        summary = re.sub(r" in [\d.]+s\b", "", lines[-1].strip("= ")) if lines else "no output"
+        failures = [ln for ln in lines if ln.startswith(("FAIL", "ERROR", "AssertionError"))][:2]
         passed = code == 0
         evidence = f"ran {command}: exit code {code}, {summary}"
         findings = [] if passed else [f"{command} still fails: " + "; ".join(failures or [summary])]
