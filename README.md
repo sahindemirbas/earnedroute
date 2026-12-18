@@ -345,10 +345,13 @@ a `--max-cost` hard stop that still writes a partial report. Details are in
 [evals/README.md](evals/README.md).
 
 The smoke suite does not separate the models (in the live run below the cheapest route passed every
-task), so it supports no claim about which strategy is better. Live results for the hard suite are
-pending. The hard tasks were written by the repository owner with model assistance; any result will
-describe those tasks, prompts and model versions on that day, and `by role` tests the operator's
-roster defaults, which are assumptions. A reply cut off at its output limit is
+task), so it supports no claim about which strategy is better. The hard suite did not separate them
+either: in a single trial on 2026-12-18 the cheapest route alone passed 23 of 24 hard tasks (24
+calls, one repeat, the other strategies not run). So the eval here is a pipeline check, and this
+repository makes no claim that routing by role gives better results than one model. The hard tasks
+were written by the repository owner with model assistance; any result describes those tasks,
+prompts and model versions on that day, and `by role` tests the operator's roster defaults, which
+are assumptions. A reply cut off at its output limit is
 counted as truncated, not as a wrong answer.
 
 The table below is from mock mode. **It is simulated**: the mock passes or fails each task at the

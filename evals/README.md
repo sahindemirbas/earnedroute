@@ -86,8 +86,9 @@ The hard suite was written by the repository owner with model assistance. It is 
 result describes these tasks, these prompts and these model versions on the day of the run. With
 three runs per task and strategy, differences between cells are indicative only; the report prints
 the counts next to every rate. The `by_role` strategy uses the operator's roster defaults, which are
-assumptions, so the comparison tests those assumptions rather than proving them. Live results for
-the hard suite are pending.
+assumptions, so the comparison tests those assumptions rather than proving them. A single trial on
+2026-12-18 ran only the cheapest route once over the hard suite (24 calls): it passed 23 of 24, so
+the hard suite does not separate the models either. No full live run of the hard suite was made.
 
 In mock mode the simulated provider returns the reference answer or a wrong answer from a hash of
 the task alone, so every route and every repeat gets the same outcome and the strategies differ only
