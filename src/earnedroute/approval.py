@@ -215,6 +215,29 @@ class RoutingPolicy:
 
 
 @dataclass(frozen=True)
+class ReviewPolicy:
+    """Rules for the reviewer agent's verdict (docs/receipts-and-resume.md).
+
+    require_receipt: an agent-mode pass counts only with a valid passing check receipt on the reviewed
+    tree; a pass without one is asked once more, then recorded as unreviewed. Off when built in code or
+    when a policy file has no review section; the shipped policy.yaml turns it on.
+    """
+
+    require_receipt: bool = False
+
+    @classmethod
+    def from_dict(cls, data: Any) -> ReviewPolicy:
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise PolicyError("'review' must be a mapping")
+        require = data.get("require_receipt", False)
+        if not isinstance(require, bool):
+            raise PolicyError("'review.require_receipt' must be true or false")
+        return cls(require_receipt=require)
+
+
+@dataclass(frozen=True)
 class Policy:
     actions: dict[str, str] = field(default_factory=dict)
     default: str = NEEDS_APPROVAL
@@ -233,6 +256,7 @@ class Policy:
     precheck: bool = False
     # Lessons from review rejections, used only after operator approval (lessons.py). Off by default.
     lessons: LessonsPolicy = field(default_factory=LessonsPolicy)
+    review: ReviewPolicy = field(default_factory=ReviewPolicy)
 
     def mode_for(self, action_type: str) -> str:
         return self.actions.get(action_type, self.default)
@@ -275,7 +299,8 @@ class Policy:
                    commands=CommandPolicy.from_dict(data.get("commands")),
                    agent=AgentPolicy.from_dict(data.get("agent")),
                    routing=RoutingPolicy.from_dict(data.get("routing")), roles=roles,
-                   parallel=ParallelPolicy.from_dict(data.get("parallel")), precheck=precheck, lessons=lessons)
+                   parallel=ParallelPolicy.from_dict(data.get("parallel")), precheck=precheck, lessons=lessons,
+                   review=ReviewPolicy.from_dict(data.get("review")))
 
 
 def load_policy(path: str | Path) -> Policy:

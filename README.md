@@ -257,8 +257,11 @@ runs of this project.
   happened in any strategy.
 - Effort mapping is unit-tested against each provider's documented parameter. Only what the live
   run actually sent has been seen working against a live API.
-- A reviewer that runs no command and answers pass is accepted. Such a run shows as accepted
-  without a passing receipt in the benchmark report, but it is not rejected.
+- In agent mode a reviewer pass counts only with a passing check receipt on the reviewed files
+  (`review.require_receipt`, on in the shipped policy). A reviewer that passes twice without one
+  leaves the subtask unreviewed, which is safer but costs a second review call. Setting the option
+  off restores the old rule, where such a pass is accepted on the reviewer's word. The live
+  benchmark above ran before this rule existed. Single-call mode reviews are not affected.
 - The proxy does not support every Chat Completions feature: streaming is simulated, budgets live
   in memory, and it is text only. The full list is in [docs/proxy.md](docs/proxy.md).
 - After a SIGKILL, the temporary copy of the workspace is left behind in the system temporary

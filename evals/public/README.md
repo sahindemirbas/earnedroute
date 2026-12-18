@@ -48,8 +48,11 @@ worker. It is told to run the done criteria itself in the working copy. Every co
 stored as a check receipt with its exit code and the tree it ran on. The verdict is still the
 reviewer model's JSON reply: the orchestrator reads a pass with a criterion marked not met as a
 fail, and does not let a verdict grade the route when the reviewer tried commands and none ran
-(blocked or not executed). A reviewer that runs no command at all and replies pass is accepted.
-The report therefore counts, per strategy, the accepted runs whose last passing check receipt was
+(blocked or not executed). With `review.require_receipt` on, which is the shipped policy and what
+the harness uses, a pass counts only if the reviewer ran the done criterion command
+(`python3 -m pytest ...`) and it passed on the files it reviewed. A reviewer that passes without
+that is asked once more to run it; if it still has not, the run is unreviewed (review status
+`no_receipt`) and the worker's route is not graded. The report also counts, per strategy, the accepted runs whose last passing check receipt was
 taken on exactly the final files. An accepted run without one rests on the reviewer's word.
 
 Grading is independent of the agent and the reviewer. After a run the harness copies the final
@@ -90,8 +93,8 @@ are scripted, but the file edits, test runs and grading are real. The scripts co
 one task is solved by the cheap route at once; in one the reviewer rejects the cheap route's work
 and the escalated route solves it; in one the agent weakens the test file and claims success, the
 reviewer runs the weakened tests and accepts, and the independent grading fails (a false accept);
-in one the reviewer runs nothing and trusts the agent's claim (a false accept with no check
-receipt). The mock roster's default for coding is already its cheapest route, so `by_role` and
+in one the reviewer runs nothing and trusts the agent's claim, twice, so the run ends unreviewed
+(`no_receipt`) instead of as a false accept with no check receipt. The mock roster's default for coding is already its cheapest route, so `by_role` and
 `cheap_first` take the same path in the mock. The report carries a banner: the numbers are simulated and prove only that the
 pipeline runs.
 

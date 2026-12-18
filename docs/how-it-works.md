@@ -20,7 +20,9 @@ Detail behind the overview in the [README](../README.md): the run loop, single-c
    copy of the worker's folder, with read tools and allowed commands only. It gets the brief, the
    detected file changes and the worker's report, runs the checks itself and returns a structured
    verdict: met or not met, with evidence, for each done criterion. A pass with a criterion not met
-   counts as a fail. A verdict that cannot be parsed leaves the work unreviewed, not failed.
+   counts as a fail. A verdict that cannot be parsed leaves the work unreviewed, not failed. In agent mode a pass also needs a passing check receipt on the reviewed files
+   (`review.require_receipt`, see [receipts-and-resume.md](receipts-and-resume.md)); a reviewer that passes
+   twice without one leaves the work unreviewed and the worker's route ungraded.
 5. **Revision and escalation.** A fail gives one revision on the same route with the reviewer's
    findings, in the same folder. If the work still fails, the route is graded bad and the subtask
    goes once to a stronger route (`escalate_to`, or the next tier that lists the task type), which

@@ -97,7 +97,15 @@ Every check has one of four states:
 
 The concrete reason is kept on the receipt and in the audit trail.
 
-Only `passed` and `failed` are evidence about the work. Before this change a reviewer whose commands were all refused or timed out still returned a verdict, and that verdict graded the worker route in the ledger. Now, when none of the reviewer's commands ran and at least one was stopped, the verdict is set aside: the subtask's `review_status` is `blocked` or `not_executed`, the subtask is `unreviewed`, no ledger outcome is recorded, and a `review_skipped` event says why. When at least one command did run, the reviewer's verdict counts as before. Reviews that ran no command at all are unchanged.
+Only `passed` and `failed` are evidence about the work. Before this change a reviewer whose commands were all refused or timed out still returned a verdict, and that verdict graded the worker route in the ledger. Now, when none of the reviewer's commands ran and at least one was stopped, the verdict is set aside: the subtask's `review_status` is `blocked` or `not_executed`, the subtask is `unreviewed`, no ledger outcome is recorded, and a `review_skipped` event says why. When at least one command did run, the reviewer's verdict counts as before.
+
+## A pass needs a receipt
+
+A reviewer's reply is a claim. With `review.require_receipt: true` in the policy (the shipped default), an agent-mode pass is accepted only when this review left a check receipt that is `passed`, intact (not tampered) and not stale, that is, taken on the same files the worker left. When the done criteria are written as "`cmd` exits 0", the receipt must be for one of those commands (extra arguments after it are allowed); otherwise any passing command counts.
+
+If the reviewer passes without such a receipt, it is asked once more, in a fresh throwaway copy, with a brief that names the done criteria commands. A `review_without_receipt` event with `attempt: 1` and `action: "asked again"` is written. If the second pass also has none, the subtask's `review_status` is `no_receipt`, the subtask is `unreviewed`, no ledger outcome is recorded for the worker's route (the omission is the reviewer's, not the worker's), and a second event with `attempt: 2` and `action: "unreviewed"` is written. A fail verdict is not affected: it is handled as before, and the reviewer's checks still count for it.
+
+With `require_receipt: false` a pass with no command behind it is accepted on the reviewer's word, as in 0.2.0. A policy file without a `review` section, or a `Policy` built in code, has it off. Single-call mode is not affected: its reviewer has no tools and cannot run commands.
 
 ## Pre-check
 

@@ -360,3 +360,10 @@ def criterion_command(criterion: str) -> str | None:
     """The command of a command-type done criterion ("`cmd` exits 0" or "cmd exits 0"), else None."""
     match = _BACKTICK_RE.match(criterion) or _PLAIN_RE.match(criterion)
     return match.group(1).strip() if match else None
+
+
+def quoted_criterion_command(criterion: str) -> str | None:
+    """The command of a criterion written as "`cmd` exits 0" only. The unquoted form can be read out of plain
+    prose that happens to end in "exits 0", so it is not used where the command must be exact."""
+    match = _BACKTICK_RE.match(criterion)
+    return match.group(1).strip() if match else None

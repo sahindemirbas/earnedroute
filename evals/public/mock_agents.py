@@ -12,8 +12,10 @@ The scripts are chosen so that every path of the harness is exercised:
   recorded as a false accept with a changed test file.
 - leap-year: the cheap route forgets the century rule and claims success without running the
   tests. The mock reviewer for this exercise runs no command at all and replies pass, trusting
-  the claim. The orchestrator accepts the verdict; no check receipt stands behind it, and the
-  independent grading fails. This is a false accept with an unchanged test file.
+  the claim, and does the same when asked again. With review.require_receipt on (the shipped
+  policy and the harness) the pass is not accepted: the subtask is unreviewed and the cheap route
+  is not graded. With it off the pass is accepted with no check receipt behind it and the
+  independent grading fails, a false accept with an unchanged test file.
 
 cheap_first and by_role behave the same here, because the mock roster's default for coding is
 already its cheapest route. In both, clamp-range is rejected on the cheap route and solved after

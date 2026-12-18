@@ -29,6 +29,7 @@ moves to the next route in the escalation chain instead, still ungraded.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import time
 import uuid
@@ -68,13 +69,15 @@ from .planner import (
 )
 from .providers.base import CompletionRequest, Provider
 from .providers.mock import MockProvider
-from .receipts import PendingCheck
+from .receipts import PASSED, VALID, PendingCheck, quoted_criterion_command
 from .resilience import AllModelsFailed, CallOutcome, RateLimiter, ResilientCaller, RetryPolicy
 from .review import (
     AGENT_REVIEW_GOAL,
     AGENT_REVIEW_SYSTEM_PROMPT,
+    AgentVerdict,
     build_agent_review_context,
     build_agent_revision_context,
+    build_receipt_recheck_context,
     build_review_prompt,
     build_revision_prompt,
     parse_agent_verdict,
@@ -1002,6 +1005,50 @@ class Orchestrator(RunHooks):
                                                res.files_changed),
             done_criteria=criteria, closing=REVIEW_CLOSING,
         )
+        result, verdict = self._run_review(run_id, subtask, reviewers, review_brief, criteria, res, breaker)
+        if verdict is None:
+            return None
+        if verdict.passed and self.gate.policy.review.require_receipt and not self._has_pass_receipt(run_id, res,
+                                                                                                    criteria):
+            # A pass with no passing check behind it is a claim. Ask once more for the checks themselves.
+            commands = self._criterion_commands(criteria)
+            self._audit(run_id, "review_without_receipt", subtask.id, reviewer=res.reviewer, attempt=1,
+                        action="asked again", commands=commands)
+            first_checks = list(res.checks)
+            recheck = dataclasses.replace(review_brief,
+                                          context=build_receipt_recheck_context(review_brief.context, commands))
+            result, verdict = self._run_review(run_id, subtask, reviewers, recheck, criteria, res, breaker)
+            res.checks = first_checks + list(res.checks)
+            if verdict is None:
+                return None
+            if verdict.passed and not self._has_pass_receipt(run_id, res, criteria):
+                res.review_status = "no_receipt"
+                res.review_notes = ("the reviewer passed the work twice without a check that passed on these "
+                                    "files (review.require_receipt); not reviewed, and the worker's route is not "
+                                    "graded for the reviewer's omission")
+                self._audit(run_id, "review_without_receipt", subtask.id, reviewer=res.reviewer, attempt=2,
+                            action="unreviewed", commands=commands)
+                self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
+                           criteria=[], findings=[res.review_notes])
+                return None
+        reviewer = self.roster.get(res.reviewer)
+        res.review_status = "passed" if verdict.passed else "failed"
+        res.review_notes = verdict.notes()
+        res.review_criteria = [asdict(c) for c in verdict.criteria]
+        self._audit(run_id, "review", subtask.id, mode=AGENT_MODE, reviewer=reviewer.name,
+                    reviewer_family=reviewer.family, producer_family=producer.family, verdict=res.review_status,
+                    criteria=res.review_criteria, findings=list(verdict.findings), steps=result.steps)
+        self._emit("verdict", subtask_id=subtask.id, reviewer=reviewer.name, status=res.review_status,
+                   criteria=res.review_criteria, findings=list(verdict.findings))
+        return self._security_gate(run_id, subtask, producer, brief.render(), self._agent_material(res), res,
+                                   breaker, verdict.passed)
+
+    def _run_review(
+        self, run_id: str, subtask: Subtask, reviewers: list[Route], review_brief: Brief,
+        criteria: tuple[str, ...], res: SubtaskResult, breaker: BudgetBreaker,
+    ) -> tuple[AgentResult, AgentVerdict | None]:
+        """One reviewer agent run in a throwaway copy. The verdict is None when the work stays unreviewed."""
+        assert self._work is not None
         before = tracked_snapshot(self._work.path)
         pending: list[PendingCheck] = []
         with throwaway_copy(self._work.path) as copy:
@@ -1024,7 +1071,7 @@ class Orchestrator(RunHooks):
             self._audit(run_id, "review_skipped", subtask.id, reviewer=res.reviewer, reason=res.review_notes)
             self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
                        criteria=[], findings=[res.review_notes])
-            return None
+            return result, None
         verdict = parse_agent_verdict(result.report, criteria)
         if not verdict.parsed:
             res.review_status = "unparseable_verdict"
@@ -1033,7 +1080,7 @@ class Orchestrator(RunHooks):
                         reply=result.report[:500])
             self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
                        criteria=[], findings=[res.review_notes])
-            return None
+            return result, None
         if no_evidence is not None:
             # None of the reviewer's commands ran: no evidence either way, so no grade (blocked or not_executed).
             res.review_status = no_evidence
@@ -1043,18 +1090,31 @@ class Orchestrator(RunHooks):
                         check_state=no_evidence)
             self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
                        criteria=[], findings=[res.review_notes])
-            return None
-        reviewer = self.roster.get(res.reviewer)
-        res.review_status = "passed" if verdict.passed else "failed"
-        res.review_notes = verdict.notes()
-        res.review_criteria = [asdict(c) for c in verdict.criteria]
-        self._audit(run_id, "review", subtask.id, mode=AGENT_MODE, reviewer=reviewer.name,
-                    reviewer_family=reviewer.family, producer_family=producer.family, verdict=res.review_status,
-                    criteria=res.review_criteria, findings=list(verdict.findings), steps=result.steps)
-        self._emit("verdict", subtask_id=subtask.id, reviewer=reviewer.name, status=res.review_status,
-                   criteria=res.review_criteria, findings=list(verdict.findings))
-        return self._security_gate(run_id, subtask, producer, brief.render(), self._agent_material(res), res,
-                                   breaker, verdict.passed)
+            return result, None
+        return result, verdict
+
+    @staticmethod
+    def _criterion_commands(criteria: tuple[str, ...]) -> list[str]:
+        return [c for c in (quoted_criterion_command(text) for text in criteria) if c]
+
+    def _has_pass_receipt(self, run_id: str, res: SubtaskResult, criteria: tuple[str, ...]) -> bool:
+        """True when this review left a valid (intact, not stale) passing receipt on the reviewed files.
+
+        When done criteria are written as "`cmd` exits 0", the passing receipt must be for one of those commands
+        (spacing aside; extra arguments after it are allowed). Otherwise any passing check counts.
+        """
+        assert self._work is not None
+        ids = {c.get("receipt_id") for c in res.checks if c.get("state") == PASSED}
+        if not ids:
+            return False
+        wanted = {" ".join(c.split()) for c in self._criterion_commands(criteria)}
+        for entry in self.receipt_store.verify(run_id, self._work.path):
+            if entry["receipt_id"] not in ids or entry["status"] != VALID or entry["state"] != PASSED:
+                continue
+            command = " ".join(str(entry["command"]).split())
+            if not wanted or any(command == w or command.startswith(w + " ") for w in wanted):
+                return True
+        return False
 
     # role detail: effort, risk, review depth, security review, plan verification
 

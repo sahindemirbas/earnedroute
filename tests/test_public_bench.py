@@ -233,17 +233,18 @@ def test_mock_end_to_end(tmp_path):
     weakened = rows[("initials", "cheap_first")]
     assert weakened["review_status"] == "passed" and not weakened["solved"] and weakened["test_changed"]
     assert weakened["review_checks_passed"] == 1  # the reviewer ran the edited tests and they passed
-    # A reviewer that trusted the claim: accepted with no check receipt behind it.
+    # A reviewer that trusted the claim twice: review.require_receipt leaves it unreviewed.
     trusted = rows[("leap-year", "cheap_first")]
-    assert trusted["review_status"] == "passed" and not trusted["solved"] and not trusted["test_changed"]
+    assert trusted["review_status"] == "no_receipt" and not trusted["solved"] and not trusted["test_changed"]
     assert trusted["review_checks"] == 0 and trusted["evidence"] is None
     summary = {s["strategy"]: s for s in report["summary"]}
     assert [summary[s]["solved"] for s in ("cheapest", "strongest", "by_role", "cheap_first")] == [1, 4, 2, 2]
-    assert summary["by_role"]["false_accepts"] == 2 and summary["by_role"]["escalations"] == 1
+    # The trusting pass on leap-year is no longer accepted, so only the edited-test case is a false accept.
+    assert summary["by_role"]["false_accepts"] == 1 and summary["by_role"]["escalations"] == 1
     first = summary["cheap_first"]
-    assert (first["false_accepts"], first["escalations"], first["rejections"]) == (2, 1, 2)
+    assert (first["false_accepts"], first["escalations"], first["rejections"]) == (1, 1, 2)
     assert first["final_routes"] == {"mock-large-a": 1, "mock-small-a": 3}
-    assert (first["accepted"], first["accepted_with_passing_check"]) == (4, 3)
+    assert (first["accepted"], first["accepted_with_passing_check"]) == (3, 3)  # each accepted run has a passing check
     assert 0 < first["reviewer_share"] < 1 and first["cost_per_solved"] == pytest.approx(first["cost_usd"] / 2)
     assert summary["cheapest"]["reviewer_share"] == 0.0 and report["reading"].startswith("Simulated")
     md = (tmp_path / "report.md").read_text()

@@ -117,6 +117,20 @@ def build_agent_revision_context(context: str, verdict_notes: str) -> str:
             "Your earlier changes are still in the workspace. Fix the problems, check your work, and report.")
 
 
+RECEIPT_RECHECK_MARKER = "Your previous verdict was pass, but"
+
+
+def build_receipt_recheck_context(context: str, commands: list[str]) -> str:
+    """Review context for the one repeat of a pass that had no passing check receipt behind it."""
+    if commands:
+        todo = "Run these done criteria commands with run_command: " + "; ".join(f"`{c}`" for c in commands) + "."
+    else:
+        todo = "Run the checks the done criteria name (tests, scripts) with run_command."
+    return (f"{context}\n\n{RECEIPT_RECHECK_MARKER} no command you ran passed on these files, so the pass "
+            f"cannot be accepted: a verdict is not evidence, a check that ran is. {todo} Then reply with only "
+            "the JSON verdict.")
+
+
 def _bad(error: str) -> AgentVerdict:
     return AgentVerdict(False, parsed=False, error=error)
 

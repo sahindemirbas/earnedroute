@@ -116,7 +116,7 @@ def format_run_summary(result: RunResult, mode: str) -> str:
             esc = f" (escalated from {res.escalated_from})" if res.escalated_from else ""
             lines.append(f"  {res.subtask_id}: {res.route}{esc}, by {res.assigned_by}: {res.reason}")
     flagged = ("no_other_family", "failed", "reviewer_truncated", "unparseable_verdict", "reviewer_step_limit",
-               "reviewer_failed")
+               "reviewer_failed", "no_receipt")
     details = [r for r in result.subtasks if r.error or r.review_status in flagged]
     for res in details:
         lines.append(f"  {res.subtask_id}: {res.error or res.review_notes}")

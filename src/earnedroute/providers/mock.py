@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..planner import PLAN_MARKER
-from ..review import AGENT_REVIEW_GOAL, REVIEW_OPENING_LINE
+from ..review import AGENT_REVIEW_GOAL, RECEIPT_RECHECK_MARKER, REVIEW_OPENING_LINE
 from ..roles import PLAN_VERIFY_MARKER, SECURITY_REVIEW_OPENING_LINE
 from .base import (
     STOP_END,
@@ -183,6 +183,8 @@ class MockScenario:
     agent_script: tuple[MockTurn, ...] | None = None  # turns played when the request offers tools
     revision_script: tuple[MockTurn, ...] | None = None  # worker turns after a reviewer rejected the work
     review_script: tuple[MockTurn, ...] | None = None  # turns played as a reviewer agent
+    # reviewer turns when asked again for a check receipt (review.require_receipt); default: review_script
+    recheck_script: tuple[MockTurn, ...] | None = None
     plan_reply: str | None = None  # fixed reply to an orchestrator planning request
     plan_verdicts: tuple[str, ...] = ()  # replies to plan verification requests, in order, then READY
     security_fail_times: int = 0  # fail this many security reviews, then judge by INSECURE_MARKER
@@ -389,6 +391,8 @@ class MockProvider(Provider):
         script = scenario.agent_script if scenario is not None else None
         if AGENT_REVIEW_GOAL in first:
             script = scenario.review_script if scenario is not None else None
+            if RECEIPT_RECHECK_MARKER in first and scenario is not None and scenario.recheck_script is not None:
+                script = scenario.recheck_script
             if script is None:
                 script = (tool_turn(("list_dir", {"path": "."})), verdict_turn())
         elif REVISION_MARKER in first and scenario is not None and scenario.revision_script is not None:

@@ -347,6 +347,7 @@ def test_workspace_high_path_raises_risk_and_runs_security_review(two_family_ros
     scenarios = {"a-small": MockScenario(agent_script=(tool_turn(fix), final_turn("Set the TTL."))),
                  "b-small": MockScenario(review_script=review), "b-large": MockScenario(review_script=review)}
     policy = policy_with(risk={"high_paths": ["auth/*"], "review": {"high": "thorough"}})
+    policy = dataclasses.replace(policy, review=dataclasses.replace(policy.review, require_receipt=False))
     o, provider = orch(two_family_roster, scenarios, policy=policy, runs_dir=tmp_path / "runs")
     job = Job(name="ws", goal="Set a token lifetime of one hour.", task_type="coding")
     result = o.run(job, workspace=ws, run_id="r")

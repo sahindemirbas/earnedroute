@@ -32,7 +32,9 @@ BASE = Policy(actions={"generate": "auto", "tool": "auto"})
 
 
 def parallel(policy: Policy, n: int = 2) -> Policy:
-    return dataclasses.replace(policy, parallel=ParallelPolicy(max_workers=n))
+    # These tests are about merging; the default mock reviewer passes without running a check.
+    return dataclasses.replace(policy, parallel=ParallelPolicy(max_workers=n),
+                               review=dataclasses.replace(policy.review, require_receipt=False))
 
 
 def orch(roster, policy, memory=None, tools=None, scenarios=None, tmp_path=None, **kwargs):
