@@ -23,8 +23,9 @@ import json
 import math
 import re
 import threading
+import time
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -271,8 +272,13 @@ def mock_plan(prompt: str) -> str:
 class MockProvider(Provider):
     name = "mock"
 
-    def __init__(self, scenarios: Mapping[str, MockScenario] | None = None) -> None:
+    def __init__(self, scenarios: Mapping[str, MockScenario] | None = None, *, latency_s: float = 0.0,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
         self.scenarios = dict(scenarios or {})
+        # Optional wall-clock wait per call, to measure parallel runs; off by default (the reported latency_ms
+        # stays the simulated figure either way).
+        self.latency_s = latency_s
+        self._sleep = sleep
         self._used: Counter[tuple[str, str]] = Counter()
         self.calls: list[CompletionRequest] = []
         self._lock = threading.Lock()  # parallel subtasks share one provider
@@ -287,6 +293,8 @@ class MockProvider(Provider):
 
     def complete(self, request: CompletionRequest) -> CompletionResponse:
         self.calls.append(request)
+        if self.latency_s > 0:
+            self._sleep(self.latency_s)
         model = request.model
         scenario = self.scenarios.get(model)
         if scenario is not None:

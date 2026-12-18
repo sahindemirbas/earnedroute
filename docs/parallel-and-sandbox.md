@@ -30,7 +30,7 @@ parallel:
 
 ### Working copies and conflicts
 
-In a workspace job, every agent subtask in a parallel run gets its own copy of the run's working copy, taken when the subtask starts. The worker and its reviewer only see that copy. When the subtask finishes (whatever its outcome) its changes are merged back into the run's working copy:
+In a workspace job, every agent subtask in a parallel run gets its own copy of the run's working copy, taken when the subtask starts. The worker and its reviewer only see that copy. When the subtask finishes (whatever its outcome) its changes are merged back into the run's working copy. A subtask stopped part way by a budget stop or Ctrl-C is not merged: its copy is dropped, the audit trail shows `isolated_copy_dropped`, and resume runs it again from the start. Otherwise:
 
 - Files it added, changed or deleted are applied to the run's working copy.
 - If any of those files was also changed in the run's working copy since its copy was taken (by a parallel subtask that finished earlier), earnedroute does not try to merge the two. None of the later subtask's changes are applied. The subtask gets status `conflict`, an error that names the files, and a `merge_conflict` audit event. The changes of the subtask that finished first are kept.
@@ -38,12 +38,25 @@ In a workspace job, every agent subtask in a parallel run gets its own copy of t
 
 The audit trail also shows `isolated_copy` when a copy is taken and `isolated_copy_merged` when it is merged. The copies live in temporary folders that are removed after the merge.
 
+### Checks after the merge
+
+The reviewer of a parallel subtask runs its commands in the subtask's own copy, so its check receipts carry the tree hash of that copy. Once other subtasks merge too, that tree no longer exists. After all merges, earnedroute therefore runs every review command that passed again, once, on a throwaway copy of the merged working copy. Each re-run gets its own receipt of kind `merge_check` with the tree hash of the merged files.
+
+- `receipts --verify` reports an isolated-copy receipt as `valid` when a later `merge_check` receipt for the same subtask and command passed on the files now on disk. The reason names that receipt.
+- When a re-run does not pass, the subtask keeps its status, a note is added to its review notes and a `merge_check_failed` event goes to the audit trail. The isolated-copy receipt then reports `stale`.
+- The cost is the commands only: no model calls, no budget. Commands that failed or were blocked in the copy are not run again.
+- Editing a file after the run still makes every receipt `stale`, as in a sequential run.
+
+### Route assignment order
+
+Subtasks run on several threads, but they get their routes in plan order: a subtask assigns its route only after every subtask submitted before it has. Learned routing and the probe counter therefore give the same assignments as long as the plan is the same, whatever the thread timing.
+
 Workspace subtasks that must build on each other's files should say so with `depends_on`: a dependant only starts after its dependency has been merged, so it starts from the merged state and the two never conflict.
 
 ### Limitations
 
 - Threads, not processes: model calls and commands wait in parallel, Python code does not run in parallel. This helps when time goes into waiting for providers or commands.
-- No speed-up has been measured. The mock provider reports simulated latencies but does not sleep, so mock runs show no difference in wall time.
+- Speed-up has only been measured on the mock provider with a simulated wait, not on live providers. `MockProvider(latency_s=0.2)` waits 0.2 seconds of wall time per call (the default is 0, no wait). `scripts/measure_parallel.py` runs 8 independent extraction subtasks (16 mock calls) with `max_workers` 1 and 4. One run gave 3.22 s with 1 worker and 0.81 s with 4. These figures are simulated latency on the mock provider. They are not a claim about live providers, where rate limits, retries and uneven latency change the picture.
 - The pre-call check uses estimates. As in a sequential run, a call can cost more than its estimate, so the final spend can pass the limit by what the calls in flight at that moment cost above their estimates (at most `max_workers` calls). The overrun is reported in the run notes and the audit trail.
 - Conflicts are detected per file. Two subtasks that change different files in ways that do not fit together are not detected; the reviewer and checks of later subtasks are what catch that.
 - An in-place run (`--in-place`) merges into the original folder in the same way.

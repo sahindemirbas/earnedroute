@@ -64,7 +64,7 @@ def _cmd_receipts(args: argparse.Namespace) -> int:
 
 
 def _cmd_resume(args: argparse.Namespace) -> int:
-    from .cli import _approval_for, format_run_summary, print_run_event
+    from .cli import _approval_for, format_run_summary, print_run_event, run_exit_code
 
     roster = load_roster(find_config("roster", args.roster))
     policy = load_policy(find_config("policy", args.policy))
@@ -88,7 +88,7 @@ def _cmd_resume(args: argparse.Namespace) -> int:
         print(json.dumps(result.to_dict(), indent=2))
     else:
         print(format_run_summary(result, mode))
-    return {"completed": EXIT_OK, "partial": EXIT_PARTIAL}.get(result.status, EXIT_FAILED)
+    return run_exit_code(result)
 
 
 def add_parsers(sub: argparse._SubParsersAction, default_db: str) -> None:

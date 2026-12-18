@@ -28,6 +28,7 @@ never grade a route.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import hmac
@@ -217,6 +218,14 @@ class ReceiptStore:
             route: str | None, tree: str | None) -> Receipt:
         if state not in CHECK_STATES:
             raise ValueError(f"unknown check state '{state}'")
+        # Parallel subtasks add receipts from several threads: reading the chain tail and inserting must be atomic.
+        with getattr(self.conn, "lock", contextlib.nullcontext()):
+            return self._add(run_id, subtask_id, kind, command, state, exit_code, reason, output, started_at,
+                             finished_at, route, tree)
+
+    def _add(self, run_id: str, subtask_id: str | None, kind: str, command: str, state: str, exit_code: int | None,
+             reason: str, output: str, started_at: float, finished_at: float, route: str | None,
+             tree: str | None) -> Receipt:
         last = self.conn.execute(
             "SELECT seq, receipt_hash FROM check_receipts WHERE run_id = ? ORDER BY seq DESC LIMIT 1", (run_id,)
         ).fetchone()
@@ -249,7 +258,13 @@ class ReceiptStore:
         current = tree_hash(workspace) if workspace is not None and Path(workspace).is_dir() else None
         out = []
         prev, expected_seq = GENESIS, 1
-        for r in self.for_run(run_id):
+        receipts = self.for_run(run_id)
+        # A receipt from a parallel subtask's isolated copy is covered when a later merge_check receipt passed
+        # the same command for the same subtask on the files now on disk (docs/parallel-and-sandbox.md).
+        rechecked = {(r.subtask_id, r.command): r.seq for r in receipts
+                     if r.kind == "merge_check" and r.state == PASSED and current is not None
+                     and r.tree_hash == current}
+        for r in receipts:
             problems = []
             if body_hash(r.body()) != r.receipt_hash:
                 problems.append("the stored fields do not match the receipt hash")
@@ -261,6 +276,10 @@ class ReceiptStore:
                 status, reason = TAMPERED, "; ".join(problems)
             elif current is None:
                 status, reason = VALID, "record intact; tree not checked (no workspace)"
+            elif r.tree_hash is not None and r.tree_hash != current \
+                    and rechecked.get((r.subtask_id, r.command), 0) > r.seq:
+                status, reason = VALID, (f"ran in an isolated copy; receipt {rechecked[(r.subtask_id, r.command)]} "
+                                         "re-ran it on the merged files")
             elif r.tree_hash is not None and r.tree_hash != current:
                 status, reason = STALE, "files changed since this check ran"
             else:

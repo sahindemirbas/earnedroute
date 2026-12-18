@@ -29,10 +29,42 @@ from .scaffold import WORKSPACE_COMMAND, init_project
 from .tools import Workspace, build_toolset
 
 EXIT_OK, EXIT_USAGE, EXIT_PARTIAL, EXIT_FAILED = 0, 2, 3, 4
+EXIT_INTERRUPTED = 130  # Ctrl-C, as a shell reports SIGINT
 
 
 def default_db() -> str:
     return os.environ.get("EARNEDROUTE_DB", "earnedroute.db")
+
+
+_PLAIN_ASSIGNMENT = ("roster_default", "declared", "orchestrator", "roster_orchestrator", "tool", None)
+
+
+def format_subtask_extras(result: RunResult) -> list[str]:
+    """Learned routing, risk, security, checks and lessons per subtask, only where they say something."""
+    lines = []
+    for res in result.subtasks:
+        parts = []
+        if res.assigned_by not in _PLAIN_ASSIGNMENT and res.difficulty:
+            parts.append(f"difficulty {res.difficulty}")
+        if res.probe:
+            parts.append(f"probe {res.probe}")
+        if res.risk and (res.risk_source != "default" or res.review_depth != "review"):
+            parts.append(f"risk {res.risk} ({res.risk_source}), review {res.review_depth}")
+        if res.security:
+            parts.append(f"security review {res.security_status}"
+                         + (f" by {res.security_reviewer}" if res.security_reviewer else ""))
+        if res.status == "conflict":
+            parts.append("merge conflict, changes not applied")
+        if res.checks:
+            counts: dict[str, int] = {}
+            for check in res.checks:
+                counts[check["state"]] = counts.get(check["state"], 0) + 1
+            parts.append("checks " + ", ".join(f"{n} {state}" for state, n in sorted(counts.items())))
+        if res.lessons:
+            parts.append("lessons " + ", ".join(str(i) for i in res.lessons))
+        if parts:
+            lines.append(f"  {res.subtask_id}: " + "; ".join(parts))
+    return lines
 
 
 def format_run_summary(result: RunResult, mode: str) -> str:
@@ -41,6 +73,14 @@ def format_run_summary(result: RunResult, mode: str) -> str:
         lines.append("Note: mock mode, outputs, costs and latencies are simulated, not real model results.")
     status = result.status if not result.stop_reason else f"{result.status} (stopped: {result.stop_reason})"
     lines.append(f"Status: {status}")
+    if result.resumed:
+        lines.append("Resumed: yes, finished subtasks were reloaded, not run again")
+    if result.evidence:
+        lines.append(f"Evidence: {result.evidence} (earnedroute receipts {result.run_id} --verify)")
+    for check in result.plan_verification:
+        by = f" by {check['verifier']}" if check.get("verifier") else ""
+        lines.append(f"Plan verification{by}: {check.get('status')}"
+                     + (f", {check['reason']}" if check.get("reason") else ""))
     if result.planning is not None:
         plan = result.planning
         lines.append(
@@ -80,6 +120,7 @@ def format_run_summary(result: RunResult, mode: str) -> str:
     details = [r for r in result.subtasks if r.error or r.review_status in flagged]
     for res in details:
         lines.append(f"  {res.subtask_id}: {res.error or res.review_notes}")
+    lines.extend(format_subtask_extras(result))
     for item in result.demoted:
         lines.append(f"  demoted by the ledger rule during this run: {item}")
     for item in result.probes:
@@ -178,6 +219,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(json.dumps(result.to_dict(), indent=2))
     else:
         print(format_run_summary(result, mode))
+    return run_exit_code(result)
+
+
+def run_exit_code(result: RunResult) -> int:
+    if result.stop_reason == "interrupted":
+        return EXIT_INTERRUPTED
     return {"completed": EXIT_OK, "partial": EXIT_PARTIAL}.get(result.status, EXIT_FAILED)
 
 
@@ -747,6 +794,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return EXIT_INTERRUPTED
     except (RosterError, JobError, PolicyError, OSError) as exc:
         print(f"error: {' '.join(str(exc).split())}", file=sys.stderr)
         return EXIT_USAGE

@@ -68,6 +68,10 @@ After someone edits `calc.py` in the working copy, the same command reports `sta
 
 At the end of a workspace run, the last passing receipt of the last accepted subtask is compared with the final working copy. `RunResult.evidence` is `current` when they match and `stale` when they do not. When it is stale, a note is added to the run result and an `evidence_stale` event to the audit trail: the final files were not the ones that were checked. `evidence` is empty when there is no passing receipt to compare.
 
+### Parallel runs
+
+In a parallel run, a subtask's reviewer checks the subtask's own copy. After the merge, earnedroute runs each passing review command once more on a copy of the merged files and records a `merge_check` receipt. `--verify` counts the earlier receipt as `valid` when that re-run passed on the files now on disk. This costs command time only, no model calls. See [Checks after the merge](parallel-and-sandbox.md#checks-after-the-merge).
+
 ### What a receipt proves, and what it does not
 
 A valid receipt shows two things:
@@ -122,6 +126,20 @@ On resume:
 - the run keeps its run id, a `run_resumed` event is written and `RunResult.resumed` is true
 - spent money and model calls carry over. The budget is what the run had left; `--budget` adds that many dollars on top. `--max-iterations` adds that many calls to the cap.
 
+### Interrupted and killed runs
+
+Ctrl-C (SIGINT) stops a run like a budget stop. Subtasks that were running get status `interrupted`, the run record is written with stop reason `interrupted`, a `run_interrupted` event goes to the audit trail, and the command exits with code 130 without a traceback. In a parallel run, the subtasks still in flight stop at their next model call; any that end before that are recorded as usual.
+
+A run whose process was killed (SIGKILL, power loss) has no final record and stays `running`. `resume` accepts it and adds a note that the earlier process did not finish cleanly.
+
+What resume guarantees after either kind of stop:
+
+- a subtask whose result was stored is not run again. A result is stored right after the subtask ends, before the next one starts.
+- a subtask that was running restarts from its beginning: its earlier model calls are not replayed, and the money they cost stays spent.
+- in a workspace job, files the interrupted subtask had already written stay in the working copy. If that changed the tree hash recorded after the last finished subtask, resume refuses unless `--accept-workspace-changes` is given. An agent subtask in a parallel run works in its own copy. When it is stopped (Ctrl-C or a budget stop) that copy is dropped with an `isolated_copy_dropped` audit event, so its half-done changes never reach the working copy. After SIGKILL the copy is left behind in the system temporary folder.
+
+`tests/test_interrupt_resume.py` checks these points through the CLI, with SIGINT and SIGKILL, with 1 and 2 workers.
+
 ### Guards
 
 Resume refuses, with a message and exit code 2, when:
@@ -138,4 +156,4 @@ Resume refuses, with a message and exit code 2, when:
 - The tree hash reads every file in the working copy, once per check. On large trees this costs time.
 - A crash between a subtask finishing and its state being saved means that subtask runs again on resume.
 - Resume compares hashes, not contents: it can tell that the roster changed, not what changed.
-- A run that was killed mid-way stays `running` in the database until it is resumed.
+- A run that was killed mid-way stays `running` in the database until it is resumed. Nothing tells a killed run from one that is still going: do not resume a run whose process is still alive.

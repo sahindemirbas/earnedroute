@@ -387,6 +387,11 @@ class Orchestrator(RunHooks):
         except IterationLimitReached as exc:
             stop_reason = "iteration_cap"
             self._audit(run_id, "iteration_cap_reached", reason=str(exc), iterations=breaker.iterations)
+        except KeyboardInterrupt:  # Ctrl-C: stop like a budget stop, so the run is recorded and can be resumed
+            stop_reason = "interrupted"
+            notes.append("interrupted by the user; earnedroute resume continues the run")
+            self._audit(run_id, "run_interrupted", reason="interrupted by the user (SIGINT)",
+                        spent_usd=breaker.spent_usd)
         except PlanNotReady as exc:
             stop_reason = "plan_not_ready"
             notes.append(str(exc))
@@ -469,7 +474,10 @@ class Orchestrator(RunHooks):
             self.on_event(kind, data)
 
     def _finish_subtask(self, run_id: str, res: SubtaskResult) -> None:
-        self.lessons.after_subtask(run_id, res, lambda prompt: self._phrase_lesson(run_id, res, prompt))
+        try:
+            self.lessons.after_subtask(run_id, res, lambda prompt: self._phrase_lesson(run_id, res, prompt))
+        except Exception as exc:  # a lesson is optional; the subtask record and run state are not
+            self._audit(run_id, "lesson_hook_failed", res.subtask_id, error=f"{type(exc).__name__}: {exc}")
         self.memory.record_subtask(run_id, res.to_dict())
         self._save_subtask_state(run_id, res)
         self._audit(run_id, "subtask_finished", res.subtask_id, status=res.status, route=res.route,
