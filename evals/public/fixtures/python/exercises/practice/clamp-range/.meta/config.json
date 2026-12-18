@@ -1,0 +1,17 @@
+{
+  "authors": [
+    "earnedroute"
+  ],
+  "files": {
+    "solution": [
+      "clamp_range.py"
+    ],
+    "test": [
+      "clamp_range_test.py"
+    ],
+    "example": [
+      ".meta/example.py"
+    ]
+  },
+  "blurb": "Clamp a value into a range."
+}

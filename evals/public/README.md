@@ -1,0 +1,132 @@
+# Public benchmark (agent mode)
+
+This harness runs a fixed sample of a public coding benchmark as earnedroute workspace jobs and
+compares three strategies on the same tasks. It exists because the home-made suites in `evals/`
+are small and do not separate the models. It is tooling only: this folder makes no performance
+claim, and no live result is committed here yet.
+
+## What it measures
+
+The benchmark is the Python part of the Aider polyglot benchmark
+(https://github.com/Aider-AI/polyglot-benchmark), pinned at commit
+`7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f`. It holds 34 Exercism practice exercises. Each one has
+a stub solution file, instructions and a unittest test file. `task_ids.txt` lists the 30 exercises
+everybody runs. They were chosen by a seeded shuffle (`random.Random(20261218)` over the sorted
+ids, first 30 kept), not by hand.
+
+Each exercise becomes one workspace job. The goal is the instructions. The done criteria are that
+`python3 -m pytest -q -p no:cacheprovider` exits 0 and the test file is unchanged. The reference
+solution in `.meta/` is never copied into the workspace.
+
+Each task runs under three strategies:
+
+- `strongest`: every task on the strongest route, as a single model, without review or escalation.
+- `cheapest`: every task on the cheapest route, as a single model, without review or escalation.
+- `by_role`: normal earnedroute routing. The task goes to the roster default for coding, a route of
+  a different model family reviews it and runs the tests itself, and a rejected result is
+  escalated once to a stronger route.
+
+Route choice for the two single-model strategies uses the same `select_route` as `evals/run_eval.py`.
+
+Grading is independent of the agent and the reviewer. After a run the harness copies the final
+workspace, restores the original test file, removes any pytest configuration file the agent added
+(`conftest.py`, `pytest.ini` and similar) and runs pytest with a timeout. Only this decides
+whether the task is solved. When the agent changed or deleted the test file, that is recorded
+separately.
+
+## Licence of the exercises
+
+The exercises are Exercism content from the Python track (https://github.com/exercism/python),
+which is MIT licensed (https://github.com/exercism/python/blob/main/LICENSE). The polyglot
+benchmark repository has no licence file of its own and points to Exercism. This repository does
+not include the exercises: it commits only the pinned commit, the archive checksum
+(`benchmark.json`) and the task list. The fetch script downloads them into a git-ignored cache.
+
+## Fetch
+
+```
+python evals/public/fetch_benchmark.py
+```
+
+This downloads the GitHub archive at the pinned commit with httpx, checks its sha256 against
+`benchmark.json`, unpacks only `python/exercises/practice/` into `evals/public/.cache/` and checks
+that every id in `task_ids.txt` is present. A second call uses the cache. If GitHub ever builds
+the archive differently the checksum check fails: inspect the content, then update the checksum.
+`--write-task-list` regenerates `task_ids.txt` from the seeded shuffle (for maintainers only).
+
+## Mock run
+
+```
+PYTHONPATH=src python evals/public/run_public.py --mock
+```
+
+This needs no network, no keys and no download. It runs scripted mock agents on three synthetic
+toy exercises in `fixtures/`, which have the same folder layout as the benchmark. The model turns
+are scripted, but the file edits, test runs and grading are real. The scripts cover every path:
+one task is solved by the cheap route at once, one only after escalation, and in one the agent
+weakens the test file and claims success, the reviewer accepts and the independent grading fails
+(a false accept). The report carries a banner: the numbers are simulated and prove only that the
+pipeline runs.
+
+## Live run
+
+A live run costs money. It is the repository owner's decision. Fill in the routes in a roster
+(for example `evals/roster_live.yaml`), set the provider keys in the environment, fetch, then:
+
+```
+python evals/public/fetch_benchmark.py
+PYTHONPATH=src python evals/public/run_public.py --roster evals/roster_live.yaml --repeats 1 --max-cost 5.00
+```
+
+Rough call count, not a price: 30 tasks x 3 strategies x 1 repeat = 90 runs. A single-model run
+makes up to `agent.max_steps` model calls (20 with the default policy), often fewer. A `by_role`
+run adds a reviewer agent with the same step limit, and on rejection one fix round, one
+escalated attempt and their reviews, so in the worst case about six times as many calls. Expect
+a few hundred to a few thousand calls for the whole run. `--max-cost` is a hard stop checked
+before every run; the report is still written and marked partial. `--task-budget` (default
+0.50 USD) is the budget of each job.
+
+Other options: `--strategies cheapest,by_role`, `--limit N` (first N tasks), `--repeats N`,
+`--out-dir`, `--grade-timeout` (seconds, default 120) and `--fresh`.
+
+Results are appended to `OUT_DIR/results.jsonl`, one line per finished task, strategy and repeat.
+A rerun with the same output folder skips what is already there, so an interrupted or capped run
+can be resumed by running the same command again. `--fresh` starts over. Commands outside the
+policy's allow list are refused without asking, because the run is unattended. Output goes to
+`evals/public/output/mock/` or `evals/public/output/live/` (git-ignored), so simulated and live
+numbers never share a file.
+
+## Reading the report
+
+`report.md` and `report.json` hold, per strategy:
+
+- solved runs out of all runs, the solve rate and its Wilson 95% interval
+- total cost, cost per run and mean latency per run
+- escalations and reviewer rejections (failed verdicts)
+- false accepts: the final review passed but the independent grading failed
+- false rejects: the final review failed but the grading passed. A rejected result is usually
+  escalated and replaced, so this is only observable when the final attempt was rejected.
+- how many runs changed or deleted the test file, and how many ended in an error
+
+False accepts and rejects are n/a for the single-model strategies, which have no reviewer.
+
+The paired comparison counts, for each pair of strategies, the runs of the same task and repeat
+that both solved, only one solved or neither solved. The p-value is an exact two-sided sign test
+(exact McNemar) on the discordant pairs. With 30 tasks only large differences can reach a small
+p-value. A difference without paired support should be read as no difference. The report also
+states the sample size, repeats, routes, pinned commit and date, and a fixed paragraph on what
+the numbers do and do not show.
+
+## Limitations
+
+- 30 exercises from one benchmark, Python only. That is a small sample with wide intervals.
+- The exercises are public and may be in the training data of the models. That can raise the
+  solve rate of every strategy, and it can hide differences between them.
+- Exercism exercises are short, self-contained puzzles with a complete test file. They say little
+  about work on a large codebase or tasks without tests.
+- `by_role` measures the roster defaults of the operator, not routing in general. Every run
+  starts with an empty ledger, so the ledger's learning across runs is not measured.
+- Results depend on model versions and prices on the day of the run.
+- Safety: model-written code is executed in a subprocess with a timeout, both by the agents and by
+  the grading step. That is not a security sandbox, the same as the existing coding eval. Run it
+  on a machine or in a container you are willing to expose to that code.

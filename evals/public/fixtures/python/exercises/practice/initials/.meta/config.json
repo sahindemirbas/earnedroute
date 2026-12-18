@@ -1,0 +1,17 @@
+{
+  "authors": [
+    "earnedroute"
+  ],
+  "files": {
+    "solution": [
+      "initials.py"
+    ],
+    "test": [
+      "initials_test.py"
+    ],
+    "example": [
+      ".meta/example.py"
+    ]
+  },
+  "blurb": "Initials of a name."
+}
