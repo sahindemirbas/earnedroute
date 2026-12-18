@@ -289,7 +289,7 @@ def roster_lines(selector: RouteSelector) -> list[str]:
     lines = []
     demotions = selector.ledger.demotions() if selector.ledger is not None else {}
     for route in selector.roster.by_tier():
-        if not selector.usable(route) or route.name == selector.roster.orchestrator:
+        if not selector.usable(route):
             continue
         demoted = sorted(t for t in demotions.get(route.name, set()) if selector.pins.get(t) != route.name)
         lines.append(f"Route: {route.name}")
@@ -338,6 +338,8 @@ def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int
             "Each brief is an object: goal (what to do), context (what the worker needs to know: files,",
             "conventions), done_criteria (one to " + str(MAX_DONE_CRITERIA) + " conditions a reviewer can check by",
             "reading files or running a command, for example 'python3 -m unittest exits 0').",
+            "Every agent subtask is checked afterwards by a separate reviewer agent from another model",
+            "family, so do not add a subtask whose only job is to review or verify another subtask.",
         ]
         lines[lines.index("Return only a JSON object of this form, with no text before or after it:") + 1] = (
             '{"subtasks": [{"id": "fix_bug", "task_type": "coding", "route": "route-name", "mode": "agent", '

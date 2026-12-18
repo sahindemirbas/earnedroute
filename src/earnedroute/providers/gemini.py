@@ -72,9 +72,21 @@ class GeminiProvider(HTTPProvider):
                 {"name": t.name, "description": t.description, "parameters": t.parameters} for t in request.tools]}]
         return body
 
+    def endpoint(self, model: str) -> str:
+        """Return the generateContent URL for a model.
+
+        The Gemini API serves models under /v1beta/models. Vertex AI serves the same request
+        and response shapes under a project path, so a base_url that already ends in
+        .../publishers/google is used as given.
+        """
+        base = self.base_url.rstrip("/")
+        if base.endswith("/publishers/google"):
+            return f"{base}/models/{model}:generateContent"
+        return f"{base}/v1beta/models/{model}:generateContent"
+
     def complete(self, request: CompletionRequest) -> CompletionResponse:
         headers = {"x-goog-api-key": self._require_key(), "content-type": "application/json"}
-        url = f"{self.base_url}/v1beta/models/{request.model}:generateContent"
+        url = self.endpoint(request.model)
         data, latency = self._post(url, payload=self.build_payload(request), headers=headers, timeout=request.timeout_s)
         return self.parse_response(data, request, latency)
 

@@ -164,7 +164,7 @@ run id will differ):
 Run a1b2c3d4e5f6  job: goal-only-briefing  mode: mock
 Note: mock mode, outputs, costs and latencies are simulated, not real model results.
 Status: completed
-Plan: assigned by orchestrator mock-large-a (done), 3 subtasks, planning cost 0.002892 USD
+Plan: assigned by orchestrator mock-large-a (done), 3 subtasks, planning cost 0.003777 USD
 
 Subtask      Type        Status         Route                Reviewer                   Grade        Cost USD
 -------------------------------------------------------------------------------------------------------------
@@ -177,7 +177,7 @@ Assignments:
   analyse: mock-large-b, by orchestrator: roster default for reasoning (simulated orchestrator)
   write: mock-small-a, by orchestrator: roster default for drafting (simulated orchestrator)
 
-Spent: 0.006679 USD of 0.050000 USD budget, budget left: 0.043321 USD
+Spent: 0.007564 USD of 0.050000 USD budget, budget left: 0.042436 USD
 Model calls: 7 (cap 30)
 Run id: a1b2c3d4e5f6
 Audit trail: earnedroute audit a1b2c3d4e5f6
@@ -459,8 +459,9 @@ APIs with `httpx`, without vendor SDKs. Keys come from `ANTHROPIC_API_KEY`, `OPE
 - The Anthropic and Gemini adapters were exercised against the real APIs on 2026-12-17 with the
   four models in `evals/roster_live.yaml`: `gemini-3.5-flash-lite`, `claude-haiku-5-5`,
   `claude-sonnet-5-5` and `claude-opus-5-5`, for plain text calls without tools.
-- Tool-calling request and response shapes are unit-tested against hand-written shapes, not yet
-  against the live APIs.
+- Tool calling ran against the real Anthropic and Gemini APIs on 2026-12-18 in three workspace job
+  runs, the first of which did not finish (see Limitations and the section below). Gemini models on Vertex AI use the same adapter with a project path as
+  `base_url`.
 - The OpenAI, OpenAI-compatible and Ollama adapters are tested only against hand-written request
   and response shapes.
 - `earnedroute init` key detection and `earnedroute smoke` diagnostics are tested with mocks only.
@@ -492,6 +493,15 @@ These come from running a multi-model agent setup daily for several months.
 - I gave the reviewer a read-only tool set and assumed it could not change the work it checked.
   Trying it by hand showed otherwise: an allowed command such as `python` could still write files.
   So the reviewer now works on its own throwaway copy of the worker's folder.
+- The first live agent run did not finish, for three reasons that the mock never showed. The
+  commands run with the PATH of the calling shell, and `pytest` was not on it, so worker and
+  reviewer both saw `No module named pytest`. The free Gemini key ran out of quota in the middle
+  of the review, which was recorded as unreviewed with no grade, as designed. And the orchestrator
+  planned a second subtask just to review the first, which used up the call cap. The planning
+  prompt now says that every agent subtask already gets a reviewer.
+- The orchestrator route was hidden from the roster it plans with, so a route that was both the
+  orchestrator and the default for `coding` could never be given coding work. The live run showed
+  it: the plan said no route was the default for coding. The route is now listed like the others.
 
 ## Limitations
 
@@ -500,9 +510,12 @@ These come from running a multi-model agent setup daily for several months.
   shell, with a timeout and an environment without keys, but this is not a sandbox. Use a
   container or a throwaway machine for untrusted work.
 - Workers run one at a time; there are no parallel workers.
-- Agent mode has only been exercised with the scripted mock provider so far, not with live models.
-- Provider tool-calling request shapes are unit-tested against hand-written shapes, not yet against
-  the live APIs.
+- Agent mode was run live on 2026-12-18 on one job only, the bug-fix demo in `examples/agent_demo`:
+  `claude-opus-5-5` planned and fixed the bug as an agent, and `gemini-4-hydrogen` on Vertex AI
+  reviewed it by running the tests in its own copy and passed every criterion (7 model calls,
+  about 0.07 USD at list prices). One job is not a measurement.
+- Tool calling has been exercised live for Anthropic and Gemini only (Gemini API and Vertex AI).
+  For OpenAI, OpenAI-compatible and Ollama it is unit-tested against hand-written shapes.
 - In mock mode, agents without a script make no edits and the default mock reviewer passes them
   without running a command, so a mock run of your own workspace job shows the flow, not a result.
 - Ledger grades come from automated checks and a reviewer model, which can be wrong in both

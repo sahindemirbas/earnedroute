@@ -60,6 +60,17 @@ Each route in `roster.yaml` is one provider plus one model in one role:
 `openai_compatible` covers hosted gateways and local servers that speak the OpenAI Chat
 Completions format. It is tested only against hand-written request and response shapes.
 
+Gemini models on Vertex AI use the `gemini` provider with a project path as `base_url` and an API
+key that is allowed to call Vertex AI:
+
+```yaml
+  - name: vertex-gemini
+    provider: gemini
+    base_url: https://aiplatform.googleapis.com/v1/projects/MY_PROJECT/locations/global/publishers/google
+    api_key_env: VERTEX_API_KEY
+    model_id: ...
+```
+
 Set `orchestrator:` to the route that should plan goal-only jobs; pick a strong one. Without a
 usable orchestrator route, a goal-only job runs as one `reasoning` subtask on the roster default
 (set `task_type:` in the job to choose another). Then:
@@ -269,9 +280,14 @@ and read outcomes with `Ledger(memory).rows()`.
   `python` can read other files on the machine and use the network. This is not a sandbox. Use a
   container or a throwaway machine for untrusted work.
 - Workers run one at a time; there are no parallel workers.
-- Agent mode has only been exercised with the scripted mock provider so far, not with live models.
-- Provider tool-calling request shapes are unit-tested against hand-written shapes, not yet against
-  the live APIs.
+- Agent mode was run live on 2026-12-18 on one job only, the bug-fix demo in `examples/agent_demo`:
+  `claude-opus-5-5` planned and fixed the bug as an agent, and `gemini-4-hydrogen` on Vertex AI
+  reviewed it by running the tests in its own copy and passed every criterion (7 model calls,
+  about 0.07 USD at list prices). One job is not a measurement.
+- Tool calling has been exercised live for Anthropic and Gemini only (Gemini API and Vertex AI).
+  For OpenAI, OpenAI-compatible and Ollama it is unit-tested against hand-written shapes.
+- Commands run with the PATH of the shell that started `earnedroute`. Activate the environment that
+  has your test runner first, or the agents will not find it.
 - In mock mode, agents without a script make no edits and the default mock reviewer passes them
   without running a command, so a mock run of your own workspace job shows the flow, not a result.
 

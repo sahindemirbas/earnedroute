@@ -80,6 +80,21 @@ def test_gemini_mapping():
     assert (resp.text, resp.input_tokens, resp.output_tokens) == ("AB", 7, 9)
 
 
+def test_gemini_vertex_base_url_is_used_as_given():
+    seen = []
+    reply = {"candidates": [{"content": {"parts": [{"text": "A"}]}}],
+             "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1}}
+    base = "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/google/"
+    p = GeminiProvider(api_key="test-key", base_url=base,
+                       client=client_for(lambda r: httpx.Response(200, json=reply), seen))
+    p.complete(REQ)
+    assert str(seen[0].url) == (
+        "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global"
+        "/publishers/google/models/model-x:generateContent"
+    )
+    assert seen[0].headers["x-goog-api-key"] == "test-key"
+
+
 def test_ollama_mapping(monkeypatch):
     monkeypatch.setenv("OLLAMA_HOST", "localhost:9999")
     seen = []
