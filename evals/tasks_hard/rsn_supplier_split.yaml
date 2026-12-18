@@ -1,0 +1,31 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: rsn_supplier_split
+task_type: reasoning
+suite: hard
+max_tokens: 2000
+input: |
+  A bakery must buy 200 kg flour, 80 kg sugar and 40 kg butter this week. Each item must be bought
+  entirely from one supplier, but different items may go to different suppliers. Prices are EUR per kg.
+  - Xavora: flour 0.62, sugar 0.95, butter 6.80. Delivery fee 35, waived when the order value is at least 250.
+  - Ybarra: flour 0.58, sugar 1.02, no butter. Delivery fee 25, waived when the order value is at least 150.
+    Ybarra accepts an order only if its value is at least 100.
+  - Zelmont: flour 0.66, sugar 0.89, butter 6.40. Delivery fee 40, waived when the order value is at least 300.
+  Order value means the goods value of the items ordered from that supplier, before any fee. A supplier
+  that receives no items charges nothing. Zelmont also sells yeast, which is not needed this week.
+  What is the lowest possible total cost including delivery fees, and which supplier gets the butter and
+  which the flour in that plan? Return JSON {"total_eur": <number>, "butter_supplier": "<name>",
+  "flour_supplier": "<name>"}. Reply with only the JSON object, no other text.
+checks:
+- type: json_fields
+  tolerance: 0.01
+  expected:
+    total_eur: 459.2
+    butter_supplier: Zelmont
+    flour_supplier: Zelmont
+reference: '{"total_eur": 459.2, "butter_supplier": "Zelmont", "flour_supplier": "Zelmont"}
+
+  '
+naive: '{"total_eur": 508.2, "butter_supplier": "Zelmont", "flour_supplier": "Ybarra"}
+
+  '

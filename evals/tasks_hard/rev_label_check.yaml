@@ -1,0 +1,62 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: rev_label_check
+task_type: review
+suite: hard
+max_tokens: 1500
+input: |
+  Check this food label against the rules and the recipe sheet. Line numbers are the label line
+  numbers.
+
+  Rules for this label:
+  R1 Every allergen in the ingredient list must be written in capital letters.
+  R2 The ingredient list must name every allergen in the recipe sheet. Do not add a separate 'contains' summary.
+  R3 Ingredients are listed in descending order of weight.
+  R4 Chilled fresh products carry a 'use by' date; ambient products carry a 'best before' date.
+  R5 The net quantity must equal the recipe sheet's net weight.
+  R6 Storage conditions must state the temperature for chilled products.
+
+  Recipe sheet (chilled fresh product), net weight 350 g, per pack:
+  chicken 140 g, mayonnaise 70 g (rapeseed oil, egg yolk, vinegar, mustard seed), celery 60 g,
+  apple 50 g, walnuts 30 g.
+
+  Label:
+  1  Product name: Chicken and walnut salad
+  2  Ingredients: chicken (40 percent), mayonnaise (rapeseed oil, EGG yolk, vinegar, mustard seed), CELERY,
+     apple, WALNUTS.
+  3  Contains: egg, celery, walnuts, mustard.
+  4  Net quantity: 350 g
+  5  Best before: 14.06.2027
+  6  Storage: keep refrigerated at 0 to 5 C. Once opened, eat within 24 hours.
+  7  Packed by: Fresh Line Kitchens (fictitious), lot FL-2291
+
+  Return JSON {"defects": [{"line": <line number>, "issue": "<short description>"}]} with one
+  entry per defect. Report only real defects; do not report a line that is correct. Reply with only the JSON object, no other text.
+checks:
+- type: defects
+  key: defects
+  field: line
+  clean:
+  - 4
+  - 6
+  expected:
+  - name: mustard not in capitals
+    refs:
+    - 2
+    keywords:
+    - mustard
+  - name: contains summary used
+    refs:
+    - 3
+  - name: best before on chilled product
+    refs:
+    - 5
+reference: '{"defects": [{"line": 2, "issue": "mustard seed is an allergen and is not in capital letters"}, {"line":
+  3, "issue": "a contains summary is not allowed by R2"}, {"line": 5, "issue": "chilled fresh product needs a use
+  by date, not best before"}]}
+
+  '
+naive: '{"defects": [{"line": 2, "issue": "chicken percentage should be checked"}, {"line": 5, "issue": "chilled
+  product needs use by, not best before"}, {"line": 4, "issue": "net quantity does not include the dressing"}]}
+
+  '

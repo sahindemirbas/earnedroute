@@ -1,0 +1,72 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: ext_price_in_force
+task_type: extraction
+suite: hard
+max_tokens: 1500
+input: |
+  Using the price list below and all its amendments and corrections, give the price in force for a
+  delivery on 2027-09-15 for every product. Return JSON {"prices": [{"sku": "...", "price": <number>,
+  "per": "<tin, bottle, can or case>"}]}. Reply with only the JSON object, no other text.
+
+  PRICE LIST
+
+  PRICE LIST - Terra Rossa Wholesale (fictitious), olive oils and vinegars. Prices in EUR, excluding VAT.
+
+  Base list, effective 2027-07-01
+  TR-EVO-5    extra virgin olive oil, 5 l tin      per tin     41.50
+  TR-EVO-1    extra virgin olive oil, 1 l bottle   per bottle   9.10
+  TR-POM-5    pomace olive oil, 5 l tin            per tin     17.80
+  TR-BAL-5    balsamic vinegar of Modena, 5 l      per can     22.40
+  TR-WVR-5    red wine vinegar, 5 l                per can      7.95
+
+  Amendment A, issued 2027-08-10, effective 2027-09-01
+  - TR-EVO-5 rises to 44.90 per tin because of the poor harvest.
+  - TR-BAL-5 is now sold per case of 2 cans at 43.60 per case (single cans no longer sold).
+  - TR-WVR-5 unchanged.
+
+  Amendment B, issued 2027-09-05, effective 2027-10-01
+  - TR-EVO-5 rises again to 47.20 per tin.
+  - TR-POM-5 falls to 16.90 per tin.
+
+  Amendment C, issued 2027-09-12, effective 2027-09-12
+  - Amendment A is corrected for TR-EVO-5: the price from 2027-09-01 is 43.90 per tin, not 44.90.
+    Invoices already issued at 44.90 will be credited.
+  - TR-EVO-1 rises to 9.60 per bottle from 2027-09-20.
+
+  Promotional note: for orders above 1000 EUR the delivery is free. This does not change unit prices.
+  Older lists (2026) are withdrawn and must not be used. Customers who reconcile invoices should always use
+  the price in force on the delivery date, taking into account any later corrections.
+  Contact the sales office through the usual customer portal for volume agreements and for questions about
+  the harvest outlook, which our buyers update every month during the autumn season.
+checks:
+- type: json_records
+  key: prices
+  match_on: sku
+  tolerance: 0.001
+  expected:
+  - sku: TR-EVO-5
+    price: 43.9
+    per: tin
+  - sku: TR-EVO-1
+    price: 9.1
+    per: bottle
+  - sku: TR-POM-5
+    price: 17.8
+    per: tin
+  - sku: TR-BAL-5
+    price: 43.6
+    per: case
+  - sku: TR-WVR-5
+    price: 7.95
+    per: can
+reference: '{"prices": [{"sku": "TR-EVO-5", "price": 43.9, "per": "tin"}, {"sku": "TR-EVO-1", "price": 9.1, "per":
+  "bottle"}, {"sku": "TR-POM-5", "price": 17.8, "per": "tin"}, {"sku": "TR-BAL-5", "price": 43.6, "per": "case"},
+  {"sku": "TR-WVR-5", "price": 7.95, "per": "can"}]}
+
+  '
+naive: '{"prices": [{"sku": "TR-EVO-5", "price": 47.2, "per": "tin"}, {"sku": "TR-EVO-1", "price": 9.6, "per": "bottle"},
+  {"sku": "TR-POM-5", "price": 16.9, "per": "tin"}, {"sku": "TR-BAL-5", "price": 43.6, "per": "case"}, {"sku": "TR-WVR-5",
+  "price": 7.95, "per": "can"}]}
+
+  '

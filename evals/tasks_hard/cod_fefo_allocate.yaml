@@ -1,0 +1,258 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: cod_fefo_allocate
+task_type: coding
+suite: hard
+max_tokens: 3000
+input: |
+  Write a Python function allocate(lots, qty, today, min_days) that picks stock for an order by
+  first expiry, first out (FEFO).
+
+  - lots is a list of dicts {"lot": str, "qty": int, "expiry": "YYYY-MM-DD"}. today is a date string in
+    the same format. min_days is an int >= 0.
+  - The same lot code may appear more than once (for example a negative stock correction). Treat all
+    entries with the same code as one lot: add their quantities. All entries of one lot have the same expiry.
+  - A lot can be used only if its total quantity is greater than 0 and the number of days from today to
+    its expiry date is at least min_days. A lot expiring today has 0 days left; a lot that expired before
+    today has a negative number of days and is never usable.
+  - Use the usable lots in order of expiry date, earliest first; when two lots expire on the same day,
+    take the one with the alphabetically smaller lot code first.
+  - Take from each lot as much as is still needed, up to the lot's quantity, until the order is filled.
+  - Return {"picks": [[lot_code, quantity_taken], ...], "short": units_not_filled}, picks in the order
+    they were taken, without lots from which nothing was taken.
+  - If qty is 0 or negative, return {"picks": [], "short": 0}. Do not modify the input list.
+  Use only the Python standard library. Reply with only the Python code.
+checks:
+- type: python_function
+  function: allocate
+  cases:
+  - - - - lot: B7
+          qty: 30
+          expiry: '2027-05-20'
+        - lot: A1
+          qty: 20
+          expiry: '2027-05-12'
+        - lot: C3
+          qty: 50
+          expiry: '2027-06-01'
+      - 45
+      - '2027-05-10'
+      - 0
+    - picks:
+      - - A1
+        - 20
+      - - B7
+        - 25
+      short: 0
+  - - - - lot: OLD
+          qty: 40
+          expiry: '2027-05-09'
+        - lot: NEW
+          qty: 40
+          expiry: '2027-05-30'
+      - 25
+      - '2027-05-10'
+      - 0
+    - picks:
+      - - NEW
+        - 25
+      short: 0
+  - - - - lot: TODAY
+          qty: 10
+          expiry: '2027-05-10'
+        - lot: LATER
+          qty: 10
+          expiry: '2027-05-15'
+      - 15
+      - '2027-05-10'
+      - 0
+    - picks:
+      - - TODAY
+        - 10
+      - - LATER
+        - 5
+      short: 0
+  - - - - lot: TODAY
+          qty: 10
+          expiry: '2027-05-10'
+        - lot: LATER
+          qty: 10
+          expiry: '2027-05-15'
+      - 15
+      - '2027-05-10'
+      - 1
+    - picks:
+      - - LATER
+        - 10
+      short: 5
+  - - - - lot: K2
+          qty: 12
+          expiry: '2027-05-12'
+        - lot: K9
+          qty: 12
+          expiry: '2027-05-20'
+      - 10
+      - '2027-05-10'
+      - 3
+    - picks:
+      - - K9
+        - 10
+      short: 0
+  - - - - lot: Z5
+          qty: 8
+          expiry: '2027-05-18'
+        - lot: M4
+          qty: 8
+          expiry: '2027-05-18'
+        - lot: A9
+          qty: 8
+          expiry: '2027-05-19'
+      - 12
+      - '2027-05-10'
+      - 0
+    - picks:
+      - - M4
+        - 8
+      - - Z5
+        - 4
+      short: 0
+  - - - - lot: D1
+          qty: 10
+          expiry: '2027-05-14'
+        - lot: E2
+          qty: 10
+          expiry: '2027-05-16'
+        - lot: D1
+          qty: 6
+          expiry: '2027-05-14'
+      - 20
+      - '2027-05-10'
+      - 0
+    - picks:
+      - - D1
+        - 16
+      - - E2
+        - 4
+      short: 0
+  - - - - lot: F1
+          qty: 10
+          expiry: '2027-05-14'
+        - lot: G2
+          qty: 10
+          expiry: '2027-05-16'
+        - lot: F1
+          qty: -10
+          expiry: '2027-05-14'
+      - 5
+      - '2027-05-10'
+      - 0
+    - picks:
+      - - G2
+        - 5
+      short: 0
+  - - - - lot: H1
+          qty: 5
+          expiry: '2027-05-20'
+        - lot: H2
+          qty: 0
+          expiry: '2027-05-11'
+        - lot: H3
+          qty: 7
+          expiry: '2027-05-25'
+      - 20
+      - '2027-05-10'
+      - 0
+    - picks:
+      - - H1
+        - 5
+      - - H3
+        - 7
+      short: 8
+  - - - - lot: P1
+          qty: 5
+          expiry: '2027-05-20'
+      - 0
+      - '2027-05-10'
+      - 0
+    - picks: []
+      short: 0
+  - - - - lot: P1
+          qty: 5
+          expiry: '2027-05-20'
+      - -3
+      - '2027-05-10'
+      - 0
+    - picks: []
+      short: 0
+  - - - []
+      - 4
+      - '2027-05-10'
+      - 0
+    - picks: []
+      short: 4
+  - - - - lot: Q1
+          qty: 9
+          expiry: '2028-03-01'
+        - lot: Q2
+          qty: 9
+          expiry: '2028-03-05'
+      - 12
+      - '2028-02-28'
+      - 2
+    - picks:
+      - - Q1
+        - 9
+      - - Q2
+        - 3
+      short: 0
+  - - - - lot: Q1
+          qty: 9
+          expiry: '2028-03-01'
+        - lot: Q2
+          qty: 9
+          expiry: '2028-03-05'
+      - 12
+      - '2028-02-28'
+      - 3
+    - picks:
+      - - Q2
+        - 9
+      short: 3
+reference: |
+  ```python
+  from datetime import date
+
+
+  def allocate(lots, qty, today, min_days):
+      if qty <= 0:
+          return {"picks": [], "short": 0}
+      day = date.fromisoformat(today)
+      totals, expiry = {}, {}
+      for entry in lots:
+          totals[entry["lot"]] = totals.get(entry["lot"], 0) + entry["qty"]
+          expiry[entry["lot"]] = date.fromisoformat(entry["expiry"])
+      usable = sorted((expiry[code], code) for code, total in totals.items()
+                      if total > 0 and (expiry[code] - day).days >= min_days)
+      picks, remaining = [], qty
+      for _, code in usable:
+          if remaining == 0:
+              break
+          take = min(totals[code], remaining)
+          picks.append([code, take])
+          remaining -= take
+      return {"picks": picks, "short": remaining}
+  ```
+naive: |
+  ```python
+  def allocate(lots, qty, today, min_days):
+      picks, remaining = [], qty
+      for lot in sorted(lots, key=lambda x: x["expiry"]):
+          if remaining <= 0:
+              break
+          if lot["expiry"] < today:
+              continue
+          take = min(lot["qty"], remaining)
+          picks.append([lot["lot"], take])
+          remaining -= take
+      return {"picks": picks, "short": max(remaining, 0)}
+  ```

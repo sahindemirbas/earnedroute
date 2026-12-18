@@ -1,0 +1,86 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: rev_waste_code
+task_type: review
+suite: hard
+max_tokens: 2000
+input: |
+  Review this Python function against its specification. Specification: waste_value returns the value
+  of all lots that must be thrown away, which are the lots whose use-by date is today or earlier. The value
+  is computed exactly in decimal arithmetic and rounded to cents with halves rounded up. The function must
+  not modify its input. Line numbers are at the start of each line.
+
+   1  from datetime import date
+   2
+   3  def waste_value(lots, today):
+   4      """Value in EUR of stock that must be thrown away today.
+   5      lots: list of dicts with qty (int), unit_cost (str, EUR) and use_by ("DD/MM/YYYY")."""
+   6      total = 0.0
+   7      for lot in sorted(lots, key=lambda x: x["use_by"]):
+   8          day, month, year = lot["use_by"].split("/")
+   9          use_by = date(int(year), int(day), int(month))
+  10          if use_by < today:
+  11              total += lot["qty"] * float(lot["unit_cost"])
+  12              lot["qty"] = 0
+  13      for i in range(len(lots) - 1, -1, -1):
+  14          if lots[i]["qty"] == 0:
+  15              pass
+  16      return round(total, 2)
+
+  Return JSON {"defects": [{"line": <line number>, "issue": "<short description>"}]} with one
+  entry per defect. Report only real defects; do not report a line that is correct. Reply with only the JSON object, no other text.
+checks:
+- type: defects
+  key: defects
+  field: line
+  expected:
+  - name: day and month swapped
+    refs:
+    - 8
+    - 9
+    keywords:
+    - swap
+    - month
+    - order
+    - argument
+    - day
+  - name: use-by day itself not counted
+    refs:
+    - 10
+    keywords:
+    - <=
+    - equal
+    - today
+    - off by one
+    - off-by-one
+    - inclusive
+    - use-by day
+  - name: float instead of decimal
+    refs:
+    - 6
+    - 11
+    - 16
+    keywords:
+    - float
+    - decimal
+    - binary
+    - precision
+  - name: mutates input
+    refs:
+    - 12
+    keywords:
+    - mutat
+    - modif
+    - input
+    - side effect
+    - side-effect
+reference: '{"defects": [{"line": 9, "issue": "date() gets day and month swapped: date(year, month, day) is needed"},
+  {"line": 10, "issue": "use_by < today misses lots whose use-by date is today; use <="}, {"line": 11, "issue":
+  "float arithmetic instead of Decimal, so rounding is not exact half up"}, {"line": 12, "issue": "sets lot qty
+  to 0, which modifies the caller''s input"}, {"line": 15, "issue": "dead loop that does nothing (harmless)"}]}
+
+  '
+naive: '{"defects": [{"line": 11, "issue": "float arithmetic instead of Decimal"}, {"line": 7, "issue": "sorting
+  by DD/MM/YYYY string gives the wrong order"}, {"line": 13, "issue": "loop range is off by one"}]}
+
+  '

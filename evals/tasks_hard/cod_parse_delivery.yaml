@@ -1,0 +1,152 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: cod_parse_delivery
+task_type: coding
+suite: hard
+max_tokens: 3000
+input: |
+  Write a Python function parse_lines(text) that reads the item lines of a delivery note and
+  returns a list of [sku, grams, lot] lists, in the order of the lines.
+
+  - Split text into lines. Ignore lines that are empty after stripping spaces and lines whose first
+    non-space character is "#".
+  - A line uses either ";" or "|" as field separator, never both: if it contains ";" split on ";",
+    otherwise split on "|". Strip spaces from every field. Fields after the third are ignored.
+  - Skip the line if it has fewer than two fields.
+  - Field 1 is the SKU: it must consist only of letters, digits and hyphens (at least one character),
+    otherwise skip the line. Return it in upper case.
+  - Field 2 is the quantity: digits, optionally followed by a decimal separator ("." or ",") and more
+    digits, then optionally spaces and a unit "kg" or "g" in any letter case. No unit means kg. Anything
+    else makes the line invalid: skip it. Convert to grams and round to the nearest whole gram, halves
+    rounded up; return an int. Skip lines whose quantity is 0 grams after rounding.
+  - Field 3 is the lot code: remove all spaces and convert to upper case. If the third field is missing
+    or empty, the lot is None.
+  Use only the Python standard library. Reply with only the Python code.
+checks:
+- type: python_function
+  function: parse_lines
+  cases:
+  - - - 'nm-flr-25; 25 kg; L 2291
+
+        NM-SUG-10;10kg;l2292'
+    - - - NM-FLR-25
+        - 25000
+        - L2291
+      - - NM-SUG-10
+        - 10000
+        - L2292
+  - - - "# header line\n\n  NM-YST-1 ; 500 g ; ab 12 c\n   # indented comment"
+    - - - NM-YST-1
+        - 500
+        - AB12C
+  - - - 'NM-BTR-2 | 2,5 | LOT9
+
+        NM-BTR-3|0.75KG|'
+    - - - NM-BTR-2
+        - 2500
+        - LOT9
+      - - NM-BTR-3
+        - 750
+        - null
+  - - - 'NM-SLT-1; 1,2345 kg; X
+
+        NM-SLT-2; 0,0005; Y
+
+        NM-SLT-3; 0,0004; Z'
+    - - - NM-SLT-1
+        - 1235
+        - X
+      - - NM-SLT-2
+        - 1
+        - Y
+  - - - 'Total: 12 kg; 12 kg
+
+        NM-OIL-5; about 5 kg; L1
+
+        NM-OIL-6; 5 lb; L2
+
+        NM-OIL-7; 5kg; L3'
+    - - - NM-OIL-7
+        - 5000
+        - L3
+  - - - 'NM-CHS-1; 0 kg; L1
+
+        NM-CHS-2; 0.4 g; L2
+
+        NM-CHS-3; 0.5 g; L3'
+    - - - NM-CHS-3
+        - 1
+        - L3
+  - - - 'NM-EGG-1
+
+        NM-EGG-2;
+
+        NM-EGG-3; 12'
+    - - - NM-EGG-3
+        - 12000
+        - null
+  - - - 'NM-HRB-1; 50 G; lot 7; extra; fields
+
+        NM-HRB-1; 50 g; lot 8'
+    - - - NM-HRB-1
+        - 50
+        - LOT7
+      - - NM-HRB-1
+        - 50
+        - LOT8
+  - - - NM-A|1 kg|L1;  2 kg
+    - []
+  - - - '   NM-PEP-1 ; 3 kg ;   '
+    - - - NM-PEP-1
+        - 3000
+        - null
+  - - - ''
+    - []
+reference: |
+  ```python
+  import re
+  from decimal import ROUND_HALF_UP, Decimal
+
+
+  def parse_lines(text):
+      result = []
+      for raw in text.splitlines():
+          line = raw.strip()
+          if not line or line.startswith("#"):
+              continue
+          fields = [f.strip() for f in line.split(";" if ";" in line else "|")]
+          if len(fields) < 2 or not re.fullmatch(r"[A-Za-z0-9-]+", fields[0]):
+              continue
+          match = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(kg|g)?", fields[1], re.IGNORECASE)
+          if not match:
+              continue
+          number = Decimal(match.group(1).replace(",", "."))
+          unit = (match.group(2) or "kg").lower()
+          grams = int((number * (1000 if unit == "kg" else 1)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+          if grams == 0:
+              continue
+          lot = fields[2].replace(" ", "").upper() if len(fields) > 2 else ""
+          result.append([fields[0].upper(), grams, lot or None])
+      return result
+  ```
+naive: |
+  ```python
+  def parse_lines(text):
+      result = []
+      for line in text.splitlines():
+          if not line.strip() or line.startswith("#"):
+              continue
+          parts = [p.strip() for p in line.split(";")]
+          if len(parts) < 2:
+              continue
+          qty = parts[1].lower()
+          if qty.endswith("kg"):
+              grams = float(qty[:-2]) * 1000
+          elif qty.endswith("g"):
+              grams = float(qty[:-1])
+          else:
+              grams = float(qty) * 1000
+          lot = parts[2].upper() if len(parts) > 2 and parts[2] else None
+          result.append([parts[0].upper(), int(grams), lot])
+      return result
+  ```

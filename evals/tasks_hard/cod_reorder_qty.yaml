@@ -1,0 +1,236 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: cod_reorder_qty
+task_type: coding
+suite: hard
+max_tokens: 3000
+input: |
+  Write a Python function reorder_qty(usage, on_hand, on_order, lead_days, safety_days, pack_size,
+  moq) that returns how many units to order.
+
+  - usage is a list of daily usage figures, oldest first; an entry is an int or None (no count that day).
+  - The daily usage rate is the average of the 7 most recent entries that are not None (all of them if
+    there are fewer than 7). If the whole list has fewer than 3 entries that are not None, return None.
+  - required = rate * (lead_days + safety_days). shortfall = required - on_hand - on_order.
+  - If shortfall is 0 or less, return 0.
+  - Otherwise order the smallest whole number of packs whose total (packs * pack_size) is at least
+    shortfall. If that total is below the minimum order quantity moq, order instead the smallest whole
+    number of packs whose total is at least moq.
+  - Return the number of units ordered (packs * pack_size) as an int. Compute exactly, for example with
+    fractions.Fraction: a rate such as 10/3 must not pick up binary rounding errors.
+  Use only the Python standard library. Reply with only the Python code.
+checks:
+- type: python_function
+  function: reorder_qty
+  cases:
+  - - - - 10
+        - 12
+        - 8
+        - 10
+        - 10
+        - 12
+        - 8
+      - 20
+      - 0
+      - 3
+      - 2
+      - 6
+      - 0
+    - 30
+  - - - - 10
+        - 12
+        - 8
+        - 10
+        - 10
+        - 12
+        - 8
+      - 100
+      - 0
+      - 3
+      - 2
+      - 6
+      - 0
+    - 0
+  - - - - 5
+        - null
+        - 7
+        - null
+        - 6
+        - null
+        - null
+        - 6
+        - null
+        - 6
+        - null
+        - 5
+        - 7
+        - null
+        - 5
+      - 0
+      - 0
+      - 2
+      - 0
+      - 1
+      - 0
+    - 12
+  - - - - 1
+        - 1
+        - 1
+        - 1
+        - 1
+        - 1
+        - 1
+        - 50
+        - 50
+        - 50
+      - 0
+      - 0
+      - 1
+      - 0
+      - 1
+      - 0
+    - 22
+  - - - - 4
+        - null
+        - 6
+      - 0
+      - 0
+      - 2
+      - 1
+      - 5
+      - 0
+    - null
+  - - - - 4
+        - null
+        - null
+        - 6
+      - 0
+      - 0
+      - 2
+      - 1
+      - 5
+      - 0
+    - null
+  - - - - null
+        - 4
+        - 6
+        - 5
+        - null
+      - 3
+      - 4
+      - 4
+      - 1
+      - 12
+      - 0
+    - 24
+  - - - - 2
+        - 2
+        - 2
+      - 0
+      - 0
+      - 1
+      - 1
+      - 12
+      - 25
+    - 36
+  - - - - 2
+        - 2
+        - 2
+      - 0
+      - 0
+      - 1
+      - 1
+      - 5
+      - 25
+    - 25
+  - - - - 3
+        - 3
+        - 4
+        - 3
+        - 3
+        - 4
+        - 3
+        - 3
+        - 4
+        - 3
+        - 3
+        - 4
+        - 3
+      - 0
+      - 0
+      - 7
+      - 3
+      - 1
+      - 0
+    - 33
+  - - - - 1
+        - 2
+        - 1
+        - 2
+        - 1
+        - 2
+        - 1
+      - 0
+      - 0
+      - 7
+      - 7
+      - 10
+      - 0
+    - 20
+  - - - - 9
+        - 9
+        - 9
+      - 10
+      - 8
+      - 2
+      - 0
+      - 4
+      - 0
+    - 0
+  - - - - 7
+        - 7
+        - 7
+        - 7
+      - 0
+      - 0
+      - 0
+      - 0
+      - 6
+      - 12
+    - 0
+reference: |
+  ```python
+  from fractions import Fraction
+  from math import ceil
+
+
+  def reorder_qty(usage, on_hand, on_order, lead_days, safety_days, pack_size, moq):
+      counted = [u for u in usage if u is not None]
+      if len(counted) < 3:
+          return None
+      recent = counted[-7:]
+      rate = Fraction(sum(recent), len(recent))
+      shortfall = rate * (lead_days + safety_days) - on_hand - on_order
+      if shortfall <= 0:
+          return 0
+      units = ceil(shortfall / pack_size) * pack_size
+      if units < moq:
+          units = ceil(Fraction(moq, pack_size)) * pack_size
+      return int(units)
+  ```
+naive: |
+  ```python
+  import math
+
+
+  def reorder_qty(usage, on_hand, on_order, lead_days, safety_days, pack_size, moq):
+      values = [u for u in usage[-7:] if u is not None]
+      if len(values) < 3:
+          return None
+      rate = sum(values) / len(values)
+      shortfall = rate * (lead_days + safety_days) - on_hand - on_order
+      if shortfall <= 0:
+          return 0
+      units = math.ceil(shortfall / pack_size) * pack_size
+      return max(units, moq)
+  ```

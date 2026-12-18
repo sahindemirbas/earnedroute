@@ -1,0 +1,103 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: ext_invoice_corrections
+task_type: extraction
+suite: hard
+max_tokens: 2000
+input: |
+  Extract the final state of invoice NM-INV-30418 from the document below, applying every later
+  correction that the messages say still stands.
+  Return JSON {"invoice": "<number>", "net_total": <sum of line totals>, "lines": [{"sku": "...",
+  "qty": <number>, "unit_price": <number>, "line_total": <qty times unit price>}]} with one entry per
+  invoice line and amounts in EUR excluding VAT. Reply with only the JSON object, no other text.
+
+  DOCUMENT
+
+  From: accounts desk, Northmill Foods (synthetic supplier)
+  To: purchasing, central kitchen
+  Subject: Invoice NM-INV-30418 for delivery note DN-7741
+
+  Good morning,
+
+  please find below our invoice for the delivery of 6 April 2027 (delivery note DN-7741, your purchase
+  order PO-44817). Prices are EUR per unit, excluding VAT. Payment terms 30 days end of month as usual.
+  Reminder: our warehouse is closed on 25 April for the public holiday, so orders for 26 April must be in
+  by 23 April at noon.
+
+  INVOICE NM-INV-30418     date 2027-04-06     PO-44817
+  line | sku        | description                     | qty | unit  | unit price
+  1    | NM-FLR-25  | Type 00 flour, 25 kg sack       | 12  | sack  | 18.40
+  2    | NM-SUG-10  | Caster sugar, 10 kg bag         | 6   | bag   | 11.95
+  3    | NM-BTR-2   | Unsalted butter, 2 kg block     | 15  | block | 14.10
+  4    | NM-YST-1   | Dry yeast, 500 g pack           | 4   | pack  | 6.25
+  5    | NM-EGG-180 | Free range eggs, tray of 180    | 2   | tray  | 39.00
+  6    | NM-OIL-5   | Sunflower oil, 5 l tin          | 8   | tin   | 12.80
+  Delivery charge: 0.00 (order above the free delivery threshold of 150.00)
+
+  Kind regards,
+  Accounts desk
+
+  -------- message of 6 April 2027, 16:05 --------
+  Correction to NM-INV-30418: line 3 was invoiced from the old price list. The agreed price from 1 April
+  is 13.60 per block, so please book line 3 at 13.60. Also, only 3 of the 4 yeast packs were on the van,
+  so line 4 is 3 packs, not 4.
+
+  -------- message of 7 April 2027, 09:12 --------
+  Two more points on NM-INV-30418. Our driver confirms that one tray of eggs was refused at your door
+  because of breakage; book line 5 as 1 tray (we will not issue a separate credit note). And please ignore
+  yesterday's note about the yeast: the fourth pack was found in your chiller cage, the delivery note was
+  right, so line 4 stays at 4 packs. The butter correction stands.
+  For your planning: sunflower oil NM-OIL-5 goes up to 13.40 per tin from 1 May; this invoice is not
+  affected. Sugar prices are under review for the summer.
+
+  This message and its attachments are intended for the addressee only. Northmill Foods is a fictitious
+  company used in test material.
+checks:
+- type: json_fields
+  tolerance: 0.01
+  expected:
+    invoice: NM-INV-30418
+    net_total: 662.9
+- type: json_records
+  key: lines
+  match_on: sku
+  tolerance: 0.01
+  expected:
+  - sku: NM-FLR-25
+    qty: 12
+    unit_price: 18.4
+    line_total: 220.8
+  - sku: NM-SUG-10
+    qty: 6
+    unit_price: 11.95
+    line_total: 71.7
+  - sku: NM-BTR-2
+    qty: 15
+    unit_price: 13.6
+    line_total: 204.0
+  - sku: NM-YST-1
+    qty: 4
+    unit_price: 6.25
+    line_total: 25.0
+  - sku: NM-EGG-180
+    qty: 1
+    unit_price: 39.0
+    line_total: 39.0
+  - sku: NM-OIL-5
+    qty: 8
+    unit_price: 12.8
+    line_total: 102.4
+reference: '{"invoice": "NM-INV-30418", "net_total": 662.9, "lines": [{"sku": "NM-FLR-25", "qty": 12, "unit_price":
+  18.4, "line_total": 220.8}, {"sku": "NM-SUG-10", "qty": 6, "unit_price": 11.95, "line_total": 71.7}, {"sku": "NM-BTR-2",
+  "qty": 15, "unit_price": 13.6, "line_total": 204.0}, {"sku": "NM-YST-1", "qty": 4, "unit_price": 6.25, "line_total":
+  25.0}, {"sku": "NM-EGG-180", "qty": 1, "unit_price": 39.0, "line_total": 39.0}, {"sku": "NM-OIL-5", "qty": 8,
+  "unit_price": 12.8, "line_total": 102.4}]}
+
+  '
+naive: '{"invoice": "NM-INV-30418", "net_total": 664.15, "lines": [{"sku": "NM-FLR-25", "qty": 12, "unit_price":
+  18.4, "line_total": 220.8}, {"sku": "NM-SUG-10", "qty": 6, "unit_price": 11.95, "line_total": 71.7}, {"sku": "NM-BTR-2",
+  "qty": 15, "unit_price": 14.1, "line_total": 211.5}, {"sku": "NM-YST-1", "qty": 3, "unit_price": 6.25, "line_total":
+  18.75}, {"sku": "NM-EGG-180", "qty": 1, "unit_price": 39.0, "line_total": 39.0}, {"sku": "NM-OIL-5", "qty": 8,
+  "unit_price": 12.8, "line_total": 102.4}]}
+
+  '

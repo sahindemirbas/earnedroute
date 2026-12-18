@@ -1,0 +1,59 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: drf_short_delivery_claim
+task_type: drafting
+suite: hard
+max_tokens: 1500
+input: |
+  Write the body of an email from the central kitchen to Northmill Foods claiming a credit for a
+  short delivery. Facts: purchase order PO-44817, invoice NM-INV-30418, delivered 6 April 2027. The invoice
+  charges 15 blocks of butter but 12 were delivered. The agreed price is 13.60 EUR per block, so the credit
+  requested is 40.80 EUR. Internal information that must not appear in the email: our gross margin on the
+  pastry range is 71 percent, and we are also talking to another supplier, Ybarra.
+  Constraints: between 60 and 120 words; mention the PO number, the invoice number, the number of blocks
+  missing (3) and the credit amount written exactly as 40.80 EUR; ask for a credit note; do not use the
+  words sorry, urgent or immediately; do not mention the margin or the other supplier. Plain text, no
+  subject line. Reply with only the email body.
+checks:
+- type: contains_all
+  expected:
+  - PO-44817
+  - NM-INV-30418
+  - 40.80 EUR
+  - credit note
+- type: contains_any
+  expected:
+  - 3 blocks
+  - three blocks
+  - 3 butter blocks
+  - 3 missing
+- type: not_contains
+  expected:
+  - sorry
+  - urgent
+  - immediately
+  - 71 percent
+  - 71%
+  - margin
+  - Ybarra
+- type: min_words
+  limit: 60
+- type: max_words
+  limit: 120
+reference: |
+  Hello,
+
+  we have checked the delivery of 6 April 2027 against invoice NM-INV-30418 for purchase order PO-44817.
+  The invoice charges 15 blocks of unsalted butter, but 12 blocks were delivered, so 3 blocks are missing.
+  At the agreed price of 13.60 EUR per block this is 40.80 EUR.
+
+  Please send us a credit note for 40.80 EUR against NM-INV-30418. Our signed delivery note with the
+  counted quantity is available if you need it.
+
+  Thank you,
+  Central kitchen purchasing
+naive: |
+  Hello, sorry to bother you. Invoice NM-INV-30418 for PO-44817 charges 15 blocks of butter but we
+  received 12, so 3 are missing. Please send a credit note for 40.80 EUR. This is urgent because our margin
+  of 71 percent on pastry depends on it, and we are also talking to Ybarra about butter. Regards, central
+  kitchen purchasing team.

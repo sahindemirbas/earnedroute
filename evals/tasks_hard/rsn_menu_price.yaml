@@ -1,0 +1,30 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: rsn_menu_price
+task_type: reasoning
+suite: hard
+max_tokens: 2000
+input: |
+  Set the menu price for a lamb main course.
+  - Lamb: a portion is 180 g of cooked meat. Raw lamb costs 24.00 EUR per kg and loses 25 percent of its
+    raw weight in trimming and cooking, so 180 g cooked needs more raw meat.
+  - Garnish: 120 g of vegetables at 3.20 EUR per kg (no loss), and sauce costing 0.95 EUR per portion.
+  - Target: the portion cost must be at most 28 percent of the net price (the price without VAT).
+  - Menu prices include 10 percent VAT and are always rounded up to the next multiple of 0.50 EUR
+    (a price that already is a multiple stays as it is).
+  - The previous menu price was 21.00 EUR; it plays no part.
+  What is the menu price including VAT, and what is the real food cost as a percentage of the net price at
+  that menu price (one decimal)? Return JSON {"menu_price_eur": <number>, "food_cost_pct": <number>}.
+  Reply with only the JSON object, no other text.
+checks:
+- type: json_fields
+  tolerance: 0.05
+  expected:
+    menu_price_eur: 28.0
+    food_cost_pct: 27.9
+reference: '{"menu_price_eur": 28.0, "food_cost_pct": 27.9}
+
+  '
+naive: '{"menu_price_eur": 20.5, "food_cost_pct": 28.0}
+
+  '

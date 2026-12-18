@@ -1,0 +1,85 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: ext_delivery_bookings
+task_type: extraction
+suite: hard
+max_tokens: 1500
+input: |
+  From the planning thread below, list every delivery that is booked for the week after all changes.
+  Return JSON {"deliveries": [{"supplier": "...", "date": "YYYY-MM-DD", "start": "HH:MM",
+  "end": "HH:MM", "drop": "<supplier> <date>"}]}, one entry per delivery drop, sorted by date then start time. Leave out cancelled
+  deliveries and offers that were not confirmed. Reply with only the JSON object, no other text.
+
+  THREAD
+
+  Delivery planning thread, central kitchen goods-in, week starting Monday 2027-10-04.
+  Times are local. Goods-in is staffed 05:30 to 14:00. Rows are in the order messages arrived.
+
+  [Mon 27 Sep 10:02] Ortolana Produce: confirmed for Tuesday 5 October, window 06:00 to 07:30.
+  [Mon 27 Sep 11:40] Baia Fish: we will deliver Wednesday 6 October between 05:45 and 06:30.
+  [Tue 28 Sep 08:15] Molino Fratelli: flour and semolina on Thursday 7 October, 09:00 to 10:00.
+  [Tue 28 Sep 16:20] Ortolana Produce: correction, our Tuesday van is full. We move you to Wednesday
+                     6 October, same window.
+  [Wed 29 Sep 07:55] Cascina Latte: dairy Monday 4 October, 06:30 to 07:00, and again Friday 8 October,
+                     06:30 to 07:00 (two drops, both confirmed).
+  [Wed 29 Sep 13:10] Baia Fish: the boat schedule changed. Wednesday is cancelled; instead Thursday
+                     7 October, 05:30 to 06:15.
+  [Thu 30 Sep 09:30] Goods-in team note: the dock is closed Friday 8 October from 06:00 to 08:00 for
+                     repairs. Suppliers booked inside that time must be moved.
+  [Thu 30 Sep 15:05] Cascina Latte: understood, the Friday drop moves to 08:15 to 08:45. Monday unchanged.
+  [Fri 1 Oct 10:45] Molino Fratelli: we can come one hour earlier on the same day, 08:00 to 09:00, if that
+                    suits you. (No reply was sent; the original booking stands until both sides confirm.)
+  [Fri 1 Oct 12:00] Verdi Packaging: boxes and film on Tuesday 5 October, 11:00 to 12:00. Confirmed.
+  [Fri 1 Oct 14:30] Ortolana Produce: we confirm Wednesday 6 October, now 07:00 to 08:00, because of the
+                    fish delivery at the same dock earlier that morning.
+  [Fri 1 Oct 16:50] Verdi Packaging: sorry, cancelled for this week, next delivery in week 41.
+
+  Reminder for all suppliers: invoices go to the accounts desk, not to goods-in, and pallets must be
+  wrapped. Temperature checks are recorded on arrival for chilled and frozen goods.
+checks:
+- type: json_records
+  key: deliveries
+  match_on: drop
+  expected:
+  - supplier: Cascina Latte
+    date: '2027-10-04'
+    start: 06:30
+    end: 07:00
+    drop: Cascina Latte 2027-10-04
+  - supplier: Ortolana Produce
+    date: '2027-10-06'
+    start: 07:00
+    end: 08:00
+    drop: Ortolana Produce 2027-10-06
+  - supplier: Baia Fish
+    date: '2027-10-07'
+    start: 05:30
+    end: 06:15
+    drop: Baia Fish 2027-10-07
+  - supplier: Molino Fratelli
+    date: '2027-10-07'
+    start: 09:00
+    end: '10:00'
+    drop: Molino Fratelli 2027-10-07
+  - supplier: Cascina Latte
+    date: '2027-10-08'
+    start: 08:15
+    end: 08:45
+    drop: Cascina Latte 2027-10-08
+reference: '{"deliveries": [{"supplier": "Cascina Latte", "date": "2027-10-04", "start": "06:30", "end": "07:00",
+  "drop": "Cascina Latte 2027-10-04"}, {"supplier": "Ortolana Produce", "date": "2027-10-06", "start": "07:00",
+  "end": "08:00", "drop": "Ortolana Produce 2027-10-06"}, {"supplier": "Baia Fish", "date": "2027-10-07", "start":
+  "05:30", "end": "06:15", "drop": "Baia Fish 2027-10-07"}, {"supplier": "Molino Fratelli", "date": "2027-10-07",
+  "start": "09:00", "end": "10:00", "drop": "Molino Fratelli 2027-10-07"}, {"supplier": "Cascina Latte", "date":
+  "2027-10-08", "start": "08:15", "end": "08:45", "drop": "Cascina Latte 2027-10-08"}]}
+
+  '
+naive: '{"deliveries": [{"supplier": "Cascina Latte", "date": "2027-10-04", "start": "06:30", "end": "07:00", "drop":
+  "Cascina Latte 2027-10-04"}, {"supplier": "Ortolana Produce", "date": "2027-10-06", "start": "06:00", "end": "07:30",
+  "drop": "Ortolana Produce 2027-10-06"}, {"supplier": "Baia Fish", "date": "2027-10-07", "start": "05:30", "end":
+  "06:15", "drop": "Baia Fish 2027-10-07"}, {"supplier": "Molino Fratelli", "date": "2027-10-07", "start": "08:00",
+  "end": "09:00", "drop": "Molino Fratelli 2027-10-07"}, {"supplier": "Cascina Latte", "date": "2027-10-08", "start":
+  "08:15", "end": "08:45", "drop": "Cascina Latte 2027-10-08"}, {"supplier": "Verdi Packaging", "date": "2027-10-05",
+  "start": "11:00", "end": "12:00", "drop": "Verdi Packaging 2027-10-05"}]}
+
+  '

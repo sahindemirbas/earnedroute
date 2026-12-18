@@ -1,0 +1,70 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: rev_invoice_audit
+task_type: review
+suite: hard
+max_tokens: 1500
+input: |
+  Check this supplier invoice against the contract prices and rules given with it. Line numbers are
+  the invoice line numbers.
+
+  Contract prices (EUR per unit, excluding VAT): flour sack 18.40, sugar bag 11.95, butter block 13.60,
+  yeast pack 6.25, egg tray 39.00, oil tin 12.80, paper towels case 21.00.
+  VAT rules: food items 10 percent; non-food items (paper, cleaning) 22 percent.
+  Delivery notes for this invoice: DN-7741 and DN-7752. A product may appear once per delivery note.
+  A goodwill discount line is allowed only if it is shown as a negative amount with 22 or 10 percent VAT
+  matching the item it refers to.
+
+  line | delivery note | item                  | qty | unit price | net     | VAT %
+  1    | DN-7741       | flour sack            | 12  | 18.40      | 220.80  | 10
+  2    | DN-7741       | sugar bag             | 6   | 11.95      | 71.70   | 10
+  3    | DN-7741       | butter block          | 15  | 13.60      | 214.00  | 10
+  4    | DN-7741       | yeast pack            | 4   | 6.25       | 25.00   | 10
+  5    | DN-7741       | goodwill discount on yeast | 1 | -2.50 | -2.50   | 10
+  6    | DN-7741       | sugar bag             | 6   | 11.95      | 71.70   | 10
+  7    | DN-7752       | egg tray              | 1   | 39.00      | 39.00   | 10
+  8    | DN-7752       | paper towels case     | 2   | 21.00      | 42.00   | 10
+  9    | DN-7752       | oil tin               | 8   | 13.40      | 107.20  | 10
+  10   | DN-7752       | flour sack            | 2   | 18.40      | 36.80   | 10
+
+  Return JSON {"defects": [{"line": <line number>, "issue": "<short description>"}]} with one
+  entry per defect. Report only real defects; do not report a line that is correct. Reply with only the JSON object, no other text.
+checks:
+- type: defects
+  key: defects
+  field: line
+  clean:
+  - 5
+  - 10
+  expected:
+  - name: wrong extension
+    refs:
+    - 3
+  - name: duplicate sugar line
+    refs:
+    - 2
+    - 6
+  - name: paper towels at food VAT
+    refs:
+    - 8
+    keywords:
+    - vat
+    - '22'
+    - tax
+  - name: oil above contract price
+    refs:
+    - 9
+    keywords:
+    - price
+    - '12.80'
+    - '13.40'
+    - contract
+reference: '{"defects": [{"line": 3, "issue": "15 x 13.60 = 204.00, not 214.00"}, {"line": 6, "issue": "duplicate
+  of line 2: sugar appears twice on DN-7741"}, {"line": 8, "issue": "paper towels are non-food: VAT must be 22 percent,
+  not 10"}, {"line": 9, "issue": "oil charged 13.40, contract price is 12.80"}]}
+
+  '
+naive: '{"defects": [{"line": 3, "issue": "extension is wrong, should be 204.00"}, {"line": 9, "issue": "oil price
+  above the contract"}, {"line": 10, "issue": "flour appears twice on the invoice"}]}
+
+  '

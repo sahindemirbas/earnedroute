@@ -1,0 +1,151 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: cod_merge_windows
+task_type: coding
+suite: hard
+max_tokens: 3000
+input: |
+  Write a Python function merge_windows(windows, gap_minutes) that merges supplier delivery windows
+  for one day.
+
+  - windows is a list of [start, end] pairs of time strings "H:MM" or "HH:MM" (hours 0 to 24, one or two
+    digits; "24:00" means midnight at the end of the day). Strings may have surrounding spaces.
+  - A window whose end is not later than its start is invalid and is ignored.
+  - Two windows are merged when the next one (in order of start time) starts no more than gap_minutes
+    after the end of the merged window before it. This includes overlapping windows, windows that touch,
+    and windows separated by a gap of up to gap_minutes. A merged window runs from the earliest start to
+    the latest end of the windows in it; merging continues as long as the rule holds.
+  - Return the merged windows sorted by start as a list of [start, end] lists, each time formatted
+    "HH:MM" with two-digit hours (so "7:05" becomes "07:05", "24:00" stays "24:00").
+  Use only the Python standard library. Reply with only the Python code.
+checks:
+- type: python_function
+  function: merge_windows
+  cases:
+  - - - - - 06:00
+          - 08:00
+        - - 07:30
+          - 09:00
+      - 0
+    - - - 06:00
+        - 09:00
+  - - - - - '10:00'
+          - '11:00'
+        - - '7:05'
+          - '8:00'
+      - 0
+    - - - 07:05
+        - 08:00
+      - - '10:00'
+        - '11:00'
+  - - - - - 08:00
+          - '12:00'
+        - - 09:00
+          - '10:00'
+      - 0
+    - - - 08:00
+        - '12:00'
+  - - - - - 08:00
+          - 09:00
+        - - 09:00
+          - '10:00'
+      - 0
+    - - - 08:00
+        - '10:00'
+  - - - - - 08:00
+          - 09:00
+        - - 09:10
+          - '10:00'
+      - 10
+    - - - 08:00
+        - '10:00'
+  - - - - - 08:00
+          - 09:00
+        - - 09:11
+          - '10:00'
+      - 10
+    - - - 08:00
+        - 09:00
+      - - 09:11
+        - '10:00'
+  - - - - - '11:00'
+          - '10:00'
+        - - '12:00'
+          - '12:00'
+        - - '13:00'
+          - '14:00'
+      - 0
+    - - - '13:00'
+        - '14:00'
+  - - - - - '22:00'
+          - '24:00'
+        - - '23:30'
+          - '24:00'
+        - - '5:00'
+          - '6:00'
+      - 0
+    - - - 05:00
+        - 06:00
+      - - '22:00'
+        - '24:00'
+  - - - []
+      - 15
+    - []
+  - - - - - ' 9:00'
+          - '9:30 '
+        - - 09:20
+          - 09:45
+      - 0
+    - - - 09:00
+        - 09:45
+  - - - - - 06:00
+          - 07:00
+        - - 08:00
+          - 09:00
+        - - 06:30
+          - 08:15
+      - 0
+    - - - 06:00
+        - 09:00
+  - - - - - '14:00'
+          - '15:00'
+        - - '9:45'
+          - '10:15'
+        - - '10:30'
+          - '11:00'
+        - - '15:20'
+          - '16:00'
+      - 15
+    - - - 09:45
+        - '11:00'
+      - - '14:00'
+        - '15:00'
+      - - '15:20'
+        - '16:00'
+reference: |
+  ```python
+  def merge_windows(windows, gap_minutes):
+      def minutes(text):
+          hours, mins = text.strip().split(":")
+          return int(hours) * 60 + int(mins)
+
+      spans = sorted((minutes(a), minutes(b)) for a, b in windows if minutes(b) > minutes(a))
+      merged = []
+      for start, end in spans:
+          if merged and start - merged[-1][1] <= gap_minutes:
+              merged[-1][1] = max(merged[-1][1], end)
+          else:
+              merged.append([start, end])
+      return [[f"{a // 60:02d}:{a % 60:02d}", f"{b // 60:02d}:{b % 60:02d}"] for a, b in merged]
+  ```
+naive: |
+  ```python
+  def merge_windows(windows, gap_minutes):
+      merged = []
+      for start, end in sorted(windows):
+          if merged and start < merged[-1][1]:
+              merged[-1][1] = max(merged[-1][1], end)
+          else:
+              merged.append([start, end])
+      return merged
+  ```

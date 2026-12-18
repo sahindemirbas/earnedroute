@@ -1,0 +1,103 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: cod_best_before
+task_type: coding
+suite: hard
+max_tokens: 3000
+input: |
+  Write a Python function best_before(produced, shelf_life) that returns a best-before date.
+
+  - produced is a date string "YYYY-MM-DD". Return the result in the same format.
+  - shelf_life is a string of one or more parts "<n><unit>", where n is a whole number (0 or more) and
+    unit is d (days), w (weeks), m (months) or y (years). Unit letters are case-insensitive and spaces
+    anywhere in the string are ignored, so "1y 6m" and "1Y6M" mean the same. If the string is empty after
+    removing spaces, or is not made only of such parts, return None.
+  - Apply the parts from left to right, starting at the production date. Days and weeks add calendar
+    days (a week is 7 days). Months and years (a year is 12 months) keep the day of the month; if that
+    day does not exist in the target month, use the last day of the target month. Each part starts from
+    the result of the part before it.
+  - The best-before date is the resulting date minus one day.
+  Use only the Python standard library. Reply with only the Python code.
+checks:
+- type: python_function
+  function: best_before
+  cases:
+  - - - '2027-03-10'
+      - 10d
+    - '2027-03-19'
+  - - - '2027-03-10'
+      - 2w
+    - '2027-03-23'
+  - - - '2027-01-31'
+      - 1m
+    - '2027-02-27'
+  - - - '2028-01-31'
+      - 1m
+    - '2028-02-28'
+  - - - '2028-02-29'
+      - 1y
+    - '2029-02-27'
+  - - - '2027-01-31'
+      - 1m1m
+    - '2027-03-27'
+  - - - '2027-01-31'
+      - 2m
+    - '2027-03-30'
+  - - - '2027-08-31'
+      - 1y 6m
+    - '2029-02-27'
+  - - - '2027-05-15'
+      - 1M
+    - '2027-06-14'
+  - - - '2027-07-20'
+      - 18m
+    - '2029-01-19'
+  - - - '2027-03-01'
+      - 0d
+    - '2027-02-28'
+  - - - '2027-03-01'
+      - 3x
+    - null
+  - - - '2027-03-01'
+      - '  '
+    - null
+  - - - '2027-12-15'
+      - 1m
+    - '2028-01-14'
+  - - - '2027-12-31'
+      - 2m 3d
+    - '2028-03-02'
+reference: |
+  ```python
+  import calendar
+  import re
+  from datetime import date, timedelta
+
+
+  def best_before(produced, shelf_life):
+      text = re.sub(r"\s+", "", shelf_life).lower()
+      if not text or not re.fullmatch(r"(\d+[dwmy])+", text):
+          return None
+      day = date.fromisoformat(produced)
+      for number, unit in re.findall(r"(\d+)([dwmy])", text):
+          n = int(number)
+          if unit in "dw":
+              day += timedelta(days=n * (7 if unit == "w" else 1))
+          else:
+              months = n * (12 if unit == "y" else 1)
+              index = day.year * 12 + day.month - 1 + months
+              year, month = divmod(index, 12)
+              month += 1
+              day = date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+      return (day - timedelta(days=1)).isoformat()
+  ```
+naive: |
+  ```python
+  from datetime import date, timedelta
+
+
+  def best_before(produced, shelf_life):
+      n, unit = int(shelf_life[:-1]), shelf_life[-1].lower()
+      days = {"d": 1, "w": 7, "m": 30, "y": 365}[unit] * n
+      return (date.fromisoformat(produced) + timedelta(days=days - 1)).isoformat()
+  ```

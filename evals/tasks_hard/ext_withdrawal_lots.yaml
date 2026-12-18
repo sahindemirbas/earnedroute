@@ -1,0 +1,81 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: ext_withdrawal_lots
+task_type: extraction
+suite: hard
+max_tokens: 1500
+input: |
+  From the supplier notice below, list every lot that is still under withdrawal after all updates.
+  Return JSON {"lots": [{"lot": "...", "product_code": "...", "use_by": "YYYY-MM-DD",
+  "total_cases": <cases delivered to all sites together>}]}. Leave out released and unaffected lots.
+  Reply with only the JSON object, no other text.
+
+  NOTICE
+
+  SUPPLIER NOTICE - PRECAUTIONARY WITHDRAWAL
+  Issued by Valfresco Dairy (fictitious), quality team, 14 June 2027, 09:30
+
+  Products: fresh mozzarella 125 g (product code VF-MOZ-125) and ricotta 250 g (product code VF-RIC-250).
+  Reason: a routine check found that the pasteurisation record of filling line 2 has a gap of 40 minutes
+  on 12 June. There is no evidence of a health risk; the withdrawal is precautionary.
+
+  Lots under withdrawal (lot / use by / product / cases delivered to your sites):
+  - L2716A   use by 2027-06-20   VF-MOZ-125   central kitchen 6 cases, Riverside 2 cases
+  - L2716B   use by 2027-06-20   VF-MOZ-125   central kitchen 4 cases
+  - L2717A   use by 2027-06-21   VF-MOZ-125   Harbour 3 cases
+  - R0615    use by 2027-06-25   VF-RIC-250   central kitchen 2 cases, Harbour 1 case
+  - R0616    use by 2027-06-26   VF-RIC-250   Riverside 5 cases
+  Not affected: lot L2715C (filling line 1) and all burrata.
+
+  Please quarantine the cases, label them DO NOT USE and wait for collection. Do not destroy them on site.
+  Collection is planned for 16 June between 07:00 and 11:00. Credit will follow at invoice price.
+
+  UPDATE 14 June 2027, 14:20
+  1. Lot L2716B is released from the withdrawal: it was filled on line 1, not line 2, and may be used.
+  2. Correction for R0616: Riverside received 3 cases of R0616, not 5. The other 2 cases delivered that day
+     were lot R0617, which is not affected.
+  3. One more lot is added: L2718A, use by 2027-06-22, VF-MOZ-125, Riverside 4 cases, central kitchen 1 case.
+  4. The use by date of L2717A in the first notice was a typing error: the correct date is 2027-06-23.
+
+  UPDATE 14 June 2027, 17:45
+  No further lots are expected. The collection time is unchanged. Questions to the quality team through
+  the usual supplier portal.
+checks:
+- type: json_records
+  key: lots
+  match_on: lot
+  expected:
+  - lot: L2716A
+    product_code: VF-MOZ-125
+    use_by: '2027-06-20'
+    total_cases: 8
+  - lot: L2717A
+    product_code: VF-MOZ-125
+    use_by: '2027-06-23'
+    total_cases: 3
+  - lot: R0615
+    product_code: VF-RIC-250
+    use_by: '2027-06-25'
+    total_cases: 3
+  - lot: R0616
+    product_code: VF-RIC-250
+    use_by: '2027-06-26'
+    total_cases: 3
+  - lot: L2718A
+    product_code: VF-MOZ-125
+    use_by: '2027-06-22'
+    total_cases: 5
+reference: '{"lots": [{"lot": "L2716A", "product_code": "VF-MOZ-125", "use_by": "2027-06-20", "total_cases": 8},
+  {"lot": "L2717A", "product_code": "VF-MOZ-125", "use_by": "2027-06-23", "total_cases": 3}, {"lot": "R0615", "product_code":
+  "VF-RIC-250", "use_by": "2027-06-25", "total_cases": 3}, {"lot": "R0616", "product_code": "VF-RIC-250", "use_by":
+  "2027-06-26", "total_cases": 3}, {"lot": "L2718A", "product_code": "VF-MOZ-125", "use_by": "2027-06-22", "total_cases":
+  5}]}
+
+  '
+naive: '{"lots": [{"lot": "L2716A", "product_code": "VF-MOZ-125", "use_by": "2027-06-20", "total_cases": 8}, {"lot":
+  "L2716B", "product_code": "VF-MOZ-125", "use_by": "2027-06-20", "total_cases": 4}, {"lot": "L2717A", "product_code":
+  "VF-MOZ-125", "use_by": "2027-06-21", "total_cases": 3}, {"lot": "R0615", "product_code": "VF-RIC-250", "use_by":
+  "2027-06-25", "total_cases": 3}, {"lot": "R0616", "product_code": "VF-RIC-250", "use_by": "2027-06-26", "total_cases":
+  5}, {"lot": "L2718A", "product_code": "VF-MOZ-125", "use_by": "2027-06-22", "total_cases": 4}]}
+
+  '

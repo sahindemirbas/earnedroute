@@ -1,0 +1,228 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: cod_reconcile_invoice
+task_type: coding
+suite: hard
+max_tokens: 3000
+input: |
+  Write a Python function reconcile(po_lines, invoice_lines, qty_tol_pct, price_tol_cents) that
+  checks a supplier invoice against the purchase order (PO).
+
+  - po_lines and invoice_lines are lists of dicts {"sku": str, "qty": int, "price_cents": int}.
+  - Compare SKUs after removing surrounding spaces and converting to upper case.
+  - If a document lists the same SKU on several lines, add their quantities. If those lines do not all
+    have the same price_cents, that SKU's status is "price_conflict" (this applies to either document).
+  - For every SKU found in either document, decide one status, checking in this order:
+    "not_ordered" (only on the invoice), "not_invoiced" (only on the PO), "price_conflict", then
+    quantity and price. The quantity is wrong when |invoice qty - PO qty| * 100 > PO qty * qty_tol_pct
+    (a difference exactly at the tolerance is accepted). The price is wrong when
+    |invoice price_cents - PO price_cents| > price_tol_cents. Status "qty_and_price" if both are wrong,
+    "qty_mismatch" or "price_mismatch" if one is wrong, otherwise "ok".
+  - Return a list of [sku, status] pairs, with the normalised SKU, sorted by SKU.
+  Use only the Python standard library. Reply with only the Python code.
+checks:
+- type: python_function
+  function: reconcile
+  cases:
+  - - - - sku: FL-1
+          qty: 10
+          price_cents: 250
+      - - sku: FL-1
+          qty: 10
+          price_cents: 250
+      - 5
+      - 0
+    - - - FL-1
+        - ok
+  - - - - sku: FL-1
+          qty: 20
+          price_cents: 250
+      - - sku: FL-1
+          qty: 21
+          price_cents: 250
+      - 5
+      - 0
+    - - - FL-1
+        - ok
+  - - - - sku: FL-1
+          qty: 20
+          price_cents: 250
+      - - sku: FL-1
+          qty: 22
+          price_cents: 250
+      - 5
+      - 0
+    - - - FL-1
+        - qty_mismatch
+  - - - - sku: BT-2
+          qty: 10
+          price_cents: 780
+      - - sku: BT-2
+          qty: 10
+          price_cents: 784
+      - 0
+      - 4
+    - - - BT-2
+        - ok
+  - - - - sku: BT-2
+          qty: 10
+          price_cents: 780
+      - - sku: BT-2
+          qty: 10
+          price_cents: 785
+      - 0
+      - 4
+    - - - BT-2
+        - price_mismatch
+  - - - - sku: BT-2
+          qty: 10
+          price_cents: 780
+      - - sku: BT-2
+          qty: 13
+          price_cents: 700
+      - 10
+      - 5
+    - - - BT-2
+        - qty_and_price
+  - - - - sku: ' ml-3 '
+          qty: 6
+          price_cents: 120
+      - - sku: ML-3
+          qty: 6
+          price_cents: 120
+      - 0
+      - 0
+    - - - ML-3
+        - ok
+  - - - - sku: SG-4
+          qty: 10
+          price_cents: 110
+      - - sku: SG-4
+          qty: 4
+          price_cents: 110
+        - sku: sg-4
+          qty: 6
+          price_cents: 110
+      - 0
+      - 0
+    - - - SG-4
+        - ok
+  - - - - sku: SG-4
+          qty: 10
+          price_cents: 110
+      - - sku: SG-4
+          qty: 4
+          price_cents: 110
+        - sku: SG-4
+          qty: 6
+          price_cents: 115
+      - 50
+      - 50
+    - - - SG-4
+        - price_conflict
+  - - - - sku: EG-5
+          qty: 30
+          price_cents: 25
+        - sku: EG-5
+          qty: 30
+          price_cents: 26
+      - - sku: EG-5
+          qty: 60
+          price_cents: 25
+      - 0
+      - 5
+    - - - EG-5
+        - price_conflict
+  - - - - sku: A-1
+          qty: 5
+          price_cents: 100
+        - sku: B-2
+          qty: 5
+          price_cents: 100
+      - - sku: B-2
+          qty: 5
+          price_cents: 100
+        - sku: C-3
+          qty: 1
+          price_cents: 50
+      - 0
+      - 0
+    - - - A-1
+        - not_invoiced
+      - - B-2
+        - ok
+      - - C-3
+        - not_ordered
+  - - - - sku: YT-9
+          qty: 3
+          price_cents: 90
+      - - sku: YT-9
+          qty: 3
+          price_cents: 90
+        - sku: ZZ-1
+          qty: 0
+          price_cents: 10
+      - 0
+      - 0
+    - - - YT-9
+        - ok
+      - - ZZ-1
+        - not_ordered
+  - - - []
+      - []
+      - 5
+      - 5
+    - []
+reference: |
+  ```python
+  def reconcile(po_lines, invoice_lines, qty_tol_pct, price_tol_cents):
+      def collect(lines):
+          out = {}
+          for line in lines:
+              sku = line["sku"].strip().upper()
+              qty, prices = out.get(sku, (0, set()))
+              out[sku] = (qty + line["qty"], prices | {line["price_cents"]})
+          return out
+
+      po, inv = collect(po_lines), collect(invoice_lines)
+      result = []
+      for sku in sorted(set(po) | set(inv)):
+          if sku not in po:
+              status = "not_ordered"
+          elif sku not in inv:
+              status = "not_invoiced"
+          elif len(po[sku][1]) > 1 or len(inv[sku][1]) > 1:
+              status = "price_conflict"
+          else:
+              po_qty, inv_qty = po[sku][0], inv[sku][0]
+              qty_bad = abs(inv_qty - po_qty) * 100 > po_qty * qty_tol_pct
+              price_bad = abs(next(iter(inv[sku][1])) - next(iter(po[sku][1]))) > price_tol_cents
+              status = ("qty_and_price" if qty_bad and price_bad else "qty_mismatch" if qty_bad
+                        else "price_mismatch" if price_bad else "ok")
+          result.append([sku, status])
+      return result
+  ```
+naive: |
+  ```python
+  def reconcile(po_lines, invoice_lines, qty_tol_pct, price_tol_cents):
+      po = {line["sku"]: line for line in po_lines}
+      inv = {line["sku"]: line for line in invoice_lines}
+      result = []
+      for sku in sorted(set(po) | set(inv)):
+          if sku not in po:
+              result.append([sku, "not_ordered"])
+          elif sku not in inv:
+              result.append([sku, "not_invoiced"])
+          else:
+              qty_bad = abs(inv[sku]["qty"] - po[sku]["qty"]) > po[sku]["qty"] * qty_tol_pct / 100
+              price_bad = abs(inv[sku]["price_cents"] - po[sku]["price_cents"]) > price_tol_cents
+              if qty_bad and price_bad:
+                  result.append([sku, "qty_and_price"])
+              elif qty_bad:
+                  result.append([sku, "qty_mismatch"])
+              elif price_bad:
+                  result.append([sku, "price_mismatch"])
+              else:
+                  result.append([sku, "ok"])
+      return result
+  ```

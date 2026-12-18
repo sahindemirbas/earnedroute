@@ -11,3 +11,7 @@ dist/
 *.sqlite3
 examples/supplier_review/output/
 evals/output/
+evals/report_hard.md
+evals/results_hard.json
+evals/report_all.md
+evals/results_all.json

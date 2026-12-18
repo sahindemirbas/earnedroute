@@ -1,0 +1,29 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: rsn_landed_cost
+task_type: reasoning
+suite: hard
+max_tokens: 2000
+input: |
+  An importer buys 480 kg of aged cheese. Work out the landed cost per kg in EUR.
+  - Goods: 9.20 USD per kg. An earlier quote of 8.90 USD per kg expired and does not apply.
+  - Early payment discount: 2 percent off the goods value; it was taken.
+  - Freight: 310 USD flat for the shipment.
+  - Insurance: 0.5 percent of the goods value after the discount.
+  - Import duty: 6.4 percent of the sum of goods after discount, freight and insurance.
+  - Customs broker fee: 45 EUR, charged in EUR.
+  - VAT of 10 percent is charged on import but fully recovered, so leave it out.
+  - Exchange rate: 1 EUR = 1.0850 USD. Convert all USD amounts with this rate.
+  Do not round intermediate values. Round the result to 3 decimals.
+  Return JSON {"landed_cost_eur_per_kg": <number>}. Reply with only the JSON object, no other text.
+checks:
+- type: json_fields
+  tolerance: 0.002
+  expected:
+    landed_cost_eur_per_kg: 9.613
+reference: '{"landed_cost_eur_per_kg": 9.613}
+
+  '
+naive: '{"landed_cost_eur_per_kg": 11.465}
+
+  '

@@ -1,0 +1,45 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: drf_allergen_notice
+task_type: drafting
+suite: hard
+max_tokens: 1500
+input: |
+  Write a short notice for the front-of-house team about an allergen change. Facts: from Monday
+  3 March the shortbread is made with a vegetable margarine instead of butter, so the shortbread and the
+  fruit plate (which comes with a shortbread biscuit) no longer contain milk. The lemon tart still contains
+  milk and eggs because its lemon curd keeps butter. The pasta al pesto still contains milk. Nothing else
+  changes. The supplier of the margarine is confidential.
+  Constraints: at most 80 words and at least 35; mention 3 March, shortbread, fruit plate, lemon tart, milk
+  and eggs; tell staff to check the allergen folder before answering guests; do not name any supplier,
+  do not use the words safe, guaranteed or free-from, and do not mention prices. Plain text, no heading.
+  Reply with only the notice.
+checks:
+- type: contains_all
+  expected:
+  - 3 March
+  - shortbread
+  - fruit plate
+  - lemon tart
+  - milk
+  - eggs
+  - allergen folder
+- type: not_contains
+  expected:
+  - safe
+  - guaranteed
+  - free-from
+  - EUR
+  - supplier
+- type: min_words
+  limit: 35
+- type: max_words
+  limit: 80
+reference: |
+  From Monday 3 March the shortbread is made with vegetable margarine instead of butter. The shortbread
+  and the fruit plate, which comes with a shortbread biscuit, no longer contain milk. The lemon tart still
+  contains milk and eggs, and the pasta al pesto still contains milk. Nothing else changes. Please check the
+  allergen folder before answering any guest question.
+naive: |
+  From 3 March the shortbread and fruit plate are milk free and safe for guests with a milk allergy,
+  because we now use margarine. The lemon tart still has milk and eggs. Check the allergen folder.

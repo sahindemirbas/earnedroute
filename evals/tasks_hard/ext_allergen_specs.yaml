@@ -1,0 +1,101 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: ext_allergen_specs
+task_type: extraction
+suite: hard
+max_tokens: 2000
+input: |
+  Build the allergen record of each product from the specification sheets below, as of 2027-04-15.
+  Rules: use only the newest version of each product that is valid on that date. contains is the
+  union of the 'Allergens (contains)' line and every allergen implied by that version's ingredients
+  through the allergen mapping. may_contain is that version's 'May contain' line minus anything already
+  in contains ('none' means an empty list). Use the allergen names exactly as the mapping writes them.
+  Return JSON {"products": [{"code": "...", "version": <number>, "contains": [...],
+  "may_contain": [...]}]}, lists in any order. Reply with only the JSON object, no other text.
+
+  SPECIFICATION SHEETS
+
+  ALLERGEN MAPPING used by our specification sheets:
+  wheat, barley, rye, oats, spelt -> cereals containing gluten; milk, butter, cream, whey, cheese -> milk;
+  egg, egg yolk -> eggs; soy, soya lecithin -> soya; hazelnut, almond, walnut, pistachio -> tree nuts;
+  peanut -> peanuts; sesame, tahini -> sesame; mustard seed -> mustard; celery, celeriac -> celery;
+  sodium metabisulphite -> sulphites.
+
+  SPEC SHEET BK-101 Seeded rye loaf, version 2 (valid from 2027-01-10)
+  Ingredients: rye flour, water, wheat flour, sunflower seeds, sesame, salt, yeast.
+  Allergens (contains): cereals containing gluten, sesame.   May contain: tree nuts.
+
+  SPEC SHEET PT-220 Hazelnut praline paste, version 1 (valid from 2026-11-02)
+  Ingredients: sugar, hazelnut (45 percent), almond, soya lecithin.
+  Allergens (contains): tree nuts.   May contain: milk, peanuts.
+
+  SPEC SHEET BK-101 Seeded rye loaf, version 3 (valid from 2027-03-01, replaces version 2)
+  Ingredients: rye flour, water, wheat flour, sunflower seeds, linseed, salt, yeast.
+  Allergens (contains): cereals containing gluten.   May contain: sesame, tree nuts.
+  Note: sesame removed from the recipe; the line also processes sesame products.
+
+  SPEC SHEET DR-330 Caesar dressing, version 4 (valid from 2027-02-15)
+  Ingredients: rapeseed oil, water, cheese, egg yolk, anchovy, mustard seed, garlic, sodium metabisulphite.
+  Allergens (contains): milk, eggs, fish, mustard.   May contain: none.
+
+  SPEC SHEET PT-220 Hazelnut praline paste, version 2 (valid from 2027-04-01, replaces version 1)
+  Ingredients: sugar, hazelnut (45 percent), almond, sunflower lecithin.
+  Allergens (contains): tree nuts.   May contain: milk, peanuts, tree nuts.
+
+  SPEC SHEET SC-410 Celeriac soup base, version 1 (valid from 2027-01-20)
+  Ingredients: celeriac, onion, potato, cream, salt, white pepper.
+  Allergens (contains): celery, milk.   May contain: cereals containing gluten.
+
+  SPEC SHEET DR-330 Caesar dressing, version 3 (valid from 2026-09-01, replaced by version 4)
+  Ingredients: rapeseed oil, water, whey, egg, anchovy, garlic.
+  Allergens (contains): milk, eggs, fish.   May contain: mustard.
+
+  Document control: sheets are listed in the order they were filed, not by version. Prices are on the
+  separate price list and are not part of the specification.
+checks:
+- type: json_records
+  key: products
+  match_on: code
+  expected:
+  - code: BK-101
+    version: 3
+    contains:
+    - cereals containing gluten
+    may_contain:
+    - sesame
+    - tree nuts
+  - code: PT-220
+    version: 2
+    contains:
+    - tree nuts
+    may_contain:
+    - milk
+    - peanuts
+  - code: DR-330
+    version: 4
+    contains:
+    - milk
+    - eggs
+    - fish
+    - mustard
+    - sulphites
+    may_contain: []
+  - code: SC-410
+    version: 1
+    contains:
+    - celery
+    - milk
+    may_contain:
+    - cereals containing gluten
+reference: '{"products": [{"code": "BK-101", "version": 3, "contains": ["cereals containing gluten"], "may_contain":
+  ["sesame", "tree nuts"]}, {"code": "PT-220", "version": 2, "contains": ["tree nuts"], "may_contain": ["milk",
+  "peanuts"]}, {"code": "DR-330", "version": 4, "contains": ["milk", "eggs", "fish", "mustard", "sulphites"], "may_contain":
+  []}, {"code": "SC-410", "version": 1, "contains": ["celery", "milk"], "may_contain": ["cereals containing gluten"]}]}
+
+  '
+naive: '{"products": [{"code": "BK-101", "version": 2, "contains": ["cereals containing gluten", "sesame"], "may_contain":
+  ["tree nuts"]}, {"code": "PT-220", "version": 2, "contains": ["tree nuts", "soya"], "may_contain": ["milk", "peanuts",
+  "tree nuts"]}, {"code": "DR-330", "version": 4, "contains": ["milk", "eggs", "fish", "mustard"], "may_contain":
+  []}, {"code": "SC-410", "version": 1, "contains": ["celery", "milk"], "may_contain": ["cereals containing gluten"]}]}
+
+  '

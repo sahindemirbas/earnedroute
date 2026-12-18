@@ -1,0 +1,33 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: rsn_stock_runout
+task_type: reasoning
+suite: hard
+max_tokens: 2000
+input: |
+  A kitchen tracks fresh milk in litres. On Monday morning of week 1 it holds two lots:
+  lot A, 30 l, last use day Wednesday of week 1; lot B, 30 l, last use day Saturday of week 1.
+  A delivery arrives on Thursday morning of week 1, before service: lot C, 24 l, last use day Monday of
+  week 2. No other deliveries arrive.
+  Daily usage is 8 l on Monday to Friday and 14 l on Saturday and Sunday, every week.
+  Rules: each day the kitchen uses milk from the lot with the earliest last use day first, moving to the
+  next lot when one is empty. A lot may be used up to and including its last use day; whatever is left of
+  it at the end of that day is discarded. A day is short when its usage cannot be fully met.
+  The price of milk is 1.12 EUR per litre and the fridge holds at most 80 l; neither matters here.
+
+  On which day is the kitchen first short, and how many litres in total have been discarded before that
+  day starts? Return JSON {"first_short_day": "<weekday name>", "week": <1 or 2>, "discarded_l": <number>}.
+  Reply with only the JSON object, no other text.
+checks:
+- type: json_fields
+  tolerance: 0.001
+  expected:
+    first_short_day: Tuesday
+    week: 2
+    discarded_l: 8
+reference: '{"first_short_day": "Tuesday", "week": 2, "discarded_l": 8}
+
+  '
+naive: '{"first_short_day": "Monday", "week": 2, "discarded_l": 0}
+
+  '

@@ -1,0 +1,30 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: rsn_portion_cost
+task_type: reasoning
+suite: hard
+max_tokens: 2000
+input: |
+  A tomato sauce recipe is planned as 40 portions. It uses, as weights after preparation:
+  - 6 kg of trimmed tomatoes. Whole tomatoes cost 2.40 EUR per kg and 85 percent of the bought weight is
+    usable after trimming.
+  - 0.8 l of olive oil, bought in 5 l tins at 38.50 EUR per tin. Count only the oil used.
+  - 300 g of peeled onions. Onions cost 1.10 EUR per kg with a 90 percent usable yield after peeling.
+  - Salt and herbs, which the kitchen does not cost.
+  The supplier also offers tomatoes at 2.10 EUR per kg in 10 kg boxes, but that offer was not taken.
+  The finished batch weighs 9.5 kg and a portion is 250 g, so the real number of portions comes from the
+  batch weight, not from the plan.
+
+  What is the ingredient cost per real portion in EUR? Do not round intermediate values; round the
+  result to 3 decimals. Return JSON {"cost_per_portion_eur": <number>}. Reply with only the JSON object, no other text.
+checks:
+- type: json_fields
+  tolerance: 0.002
+  expected:
+    cost_per_portion_eur: 0.618
+reference: '{"cost_per_portion_eur": 0.618}
+
+  '
+naive: '{"cost_per_portion_eur": 0.522}
+
+  '

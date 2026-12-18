@@ -1,0 +1,145 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: cod_tier_price
+task_type: coding
+suite: hard
+max_tokens: 3000
+input: |
+  Write a Python function line_price(qty, tiers, promo) that returns the net amount of one order
+  line as a string with exactly two decimals, for example "12.40".
+
+  - qty is an int. If qty is 0 or negative, return "0.00".
+  - tiers is a list of [min_qty, unit_price] pairs in any order; unit_price is a decimal string such as
+    "0.845". The unit price for the whole line is the price of the tier with the largest min_qty that is
+    less than or equal to qty. If qty is below every min_qty, use the tier with the smallest min_qty.
+  - promo is None or one of:
+    {"type": "pct", "value": "12.5"}: the line amount is reduced by value percent (value is a decimal string);
+    {"type": "bxgy", "x": 3, "y": 1}: buy x, get y free. For every complete group of x + y units, y units
+    are free. The tier is still chosen from the full qty, including free units.
+  - Compute exactly in decimal arithmetic (for example decimal.Decimal), never with binary floats, and round
+    only once, at the end, to cents with halves rounded up (ROUND_HALF_UP).
+  Use only the Python standard library. Reply with only the Python code.
+checks:
+- type: python_function
+  function: line_price
+  cases:
+  - - - 3
+      - &id001
+        - - 1
+          - '0.845'
+        - - 10
+          - '0.80'
+        - - 50
+          - '0.74'
+      - null
+    - '2.54'
+  - - - 10
+      - *id001
+      - null
+    - '8.00'
+  - - - 60
+      - &id002
+        - - 50
+          - '0.74'
+        - - 1
+          - '0.845'
+        - - 10
+          - '0.80'
+      - null
+    - '44.40'
+  - - - 12
+      - *id002
+      - null
+    - '9.60'
+  - - - 4
+      - - - 5
+          - '1.20'
+        - - 20
+          - '1.05'
+      - null
+    - '4.80'
+  - - - 0
+      - *id001
+      - null
+    - '0.00'
+  - - - 9
+      - - - 1
+          - '2.00'
+        - - 8
+          - '1.50'
+      - type: bxgy
+        x: 3
+        y: 1
+    - '10.50'
+  - - - 3
+      - - - 1
+          - '2.00'
+      - type: bxgy
+        x: 3
+        y: 1
+    - '6.00'
+  - - - 2
+      - - - 1
+          - '1.05'
+      - type: pct
+        value: '12.5'
+    - '1.84'
+  - - - 7
+      - - - 1
+          - '1.15'
+        - - 5
+          - '1.09'
+      - type: pct
+        value: '10'
+    - '6.87'
+  - - - 21
+      - - - 20
+          - '0.415'
+        - - 1
+          - '0.45'
+      - null
+    - '8.72'
+  - - - 100
+      - - - 1
+          - '0.333'
+      - type: pct
+        value: '2.5'
+    - '32.47'
+reference: |
+  ```python
+  from decimal import ROUND_HALF_UP, Decimal
+
+
+  def line_price(qty, tiers, promo):
+      if qty <= 0:
+          return "0.00"
+      ordered = sorted(tiers, key=lambda t: t[0])
+      unit = Decimal(ordered[0][1])
+      for min_qty, price in ordered:
+          if min_qty <= qty:
+              unit = Decimal(price)
+      chargeable = qty
+      if promo and promo["type"] == "bxgy":
+          chargeable = qty - (qty // (promo["x"] + promo["y"])) * promo["y"]
+      amount = unit * chargeable
+      if promo and promo["type"] == "pct":
+          amount = amount * (Decimal(100) - Decimal(promo["value"])) / Decimal(100)
+      return str(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+  ```
+naive: |
+  ```python
+  def line_price(qty, tiers, promo):
+      if qty <= 0:
+          return "0.00"
+      unit = float(tiers[0][1])
+      for min_qty, price in tiers:
+          if qty >= min_qty:
+              unit = float(price)
+      charge = qty
+      if promo and promo["type"] == "bxgy":
+          charge = qty - (qty // promo["x"]) * promo["y"]
+      amount = unit * charge
+      if promo and promo["type"] == "pct":
+          amount = amount * (1 - float(promo["value"]) / 100)
+      return f"{round(amount, 2):.2f}"
+  ```

@@ -1,0 +1,42 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: rsn_allergen_trace
+task_type: reasoning
+suite: hard
+max_tokens: 2000
+input: |
+  A kitchen uses these recipes. A recipe contains an allergen if any of its ingredients or
+  sub-recipes contains it.
+  - Pesto: basil, pine nuts, hard cheese, olive oil. Hard cheese contains milk.
+  - Tomato sauce: tomatoes, onion, olive oil, vegetable stock.
+  - Vegetable stock: onion, carrot, celery, water.
+  - Shortbread: flour, sugar, butter. Butter contains milk.
+  - Herb crumb: bread, parsley, olive oil. The bread is made with flour, water, yeast and salt.
+  - Lemon tart: shortbread base, lemon curd. Lemon curd: lemons, sugar, eggs, butter.
+
+  Dishes on the menu:
+  1. Pasta al pesto: fresh pasta (flour, eggs), pesto.
+  2. Baked cod: cod, herb crumb, tomato sauce.
+  3. Minestrone: vegetable stock, beans, pasta made from flour and water only.
+  4. Lemon tart, served as the recipe above.
+  5. Fruit plate: melon, berries, mint, served with a shortbread biscuit.
+  6. Grilled vegetables: courgette, pepper, olive oil, finished with pesto.
+
+  Changes from 3 March: the butter in the shortbread recipe (and only there) is replaced by a vegetable
+  margarine that contains no milk. The hard cheese in pesto stays. Lemon curd keeps its butter.
+
+  Which dishes contain milk from 3 March? Return JSON {"dishes": [<dish names exactly as written above,
+  without the number>]}. Reply with only the JSON object, no other text.
+checks:
+- type: flagged_items
+  key: dishes
+  expected:
+  - Pasta al pesto
+  - Lemon tart
+  - Grilled vegetables
+reference: '{"dishes": ["Pasta al pesto", "Lemon tart", "Grilled vegetables"]}
+
+  '
+naive: '{"dishes": ["Pasta al pesto", "Lemon tart", "Fruit plate", "Grilled vegetables"]}
+
+  '

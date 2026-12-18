@@ -1,0 +1,150 @@
+# Hard evaluation task. All names and figures are synthetic.
+# reference passes every check; naive is a plausible wrong answer that must fail.
+id: cod_unit_convert
+task_type: coding
+suite: hard
+max_tokens: 3000
+input: |
+  Write a Python function convert(qty, from_unit, to_unit, item) for a kitchen stock system.
+
+  - Units are "g", "kg", "ml", "l", "each" and "case". Unit names are case-insensitive and may have
+    surrounding spaces. Any other unit name makes the result None.
+  - Fixed facts: 1 kg = 1000 g and 1 l = 1000 ml.
+  - item is a dict that may contain any of these item facts:
+    "density_g_per_ml" (grams per ml), "each_g" (grams per each) and "case_each" (eaches per case).
+  - A conversion is possible when a chain of fixed facts and the item's facts links the two units, in
+    either direction (for example case to each to g to ml needs case_each, each_g and density_g_per_ml).
+    Converting case to each needs only case_each. If no chain exists, return None.
+  - Converting a unit to itself returns qty. Return the result as a float rounded with round(value, 3).
+  Use only the Python standard library. Reply with only the Python code.
+checks:
+- type: python_function
+  function: convert
+  cases:
+  - - - 2.5
+      - kg
+      - g
+      - {}
+    - 2500.0
+  - - - 0.75
+      - L
+      - ml
+      - {}
+    - 750.0
+  - - - 2.5
+      - l
+      - kg
+      - &id001
+        density_g_per_ml: 0.92
+    - 2.3
+  - - - 1840
+      - g
+      - l
+      - *id001
+    - 2.0
+  - - - 2
+      - case
+      - kg
+      - &id003
+        each_g: 250
+        case_each: 12
+    - 6.0
+  - - - 3
+      - ' Case '
+      - each
+      - &id004
+        case_each: 6
+    - 18.0
+  - - - 4
+      - each
+      - l
+      - &id002
+        each_g: 500
+        density_g_per_ml: 1.03
+        case_each: 6
+    - 1.942
+  - - - 1500
+      - g
+      - case
+      - each_g: 250
+        case_each: 6
+    - 1.0
+  - - - 1
+      - case
+      - ml
+      - *id002
+    - 2912.621
+  - - - 2
+      - l
+      - g
+      - {}
+    - null
+  - - - 3
+      - lb
+      - g
+      - *id001
+    - null
+  - - - 5
+      - each
+      - each
+      - {}
+    - 5.0
+  - - - 3
+      - kg
+      - each
+      - *id003
+    - 12.0
+  - - - 2
+      - case
+      - g
+      - *id004
+    - null
+reference: |
+  ```python
+  def convert(qty, from_unit, to_unit, item):
+      units = {"g", "kg", "ml", "l", "each", "case"}
+      a, b = from_unit.strip().lower(), to_unit.strip().lower()
+      if a not in units or b not in units:
+          return None
+      edges = {u: {} for u in units}
+
+      def link(x, y, factor):  # 1 x = factor y
+          edges[x][y] = factor
+          edges[y][x] = 1 / factor
+
+      link("kg", "g", 1000)
+      link("l", "ml", 1000)
+      if item.get("density_g_per_ml"):
+          link("ml", "g", item["density_g_per_ml"])
+      if item.get("each_g"):
+          link("each", "g", item["each_g"])
+      if item.get("case_each"):
+          link("case", "each", item["case_each"])
+      factors, queue = {a: 1.0}, [a]
+      while queue:
+          unit = queue.pop(0)
+          for nxt, factor in edges[unit].items():
+              if nxt not in factors:
+                  factors[nxt] = factors[unit] * factor
+                  queue.append(nxt)
+      if b not in factors:
+          return None
+      return round(qty * factors[b], 3)
+  ```
+naive: |
+  ```python
+  def convert(qty, from_unit, to_unit, item):
+      to_base = {"g": ("mass", 1), "kg": ("mass", 1000), "ml": ("vol", 1), "l": ("vol", 1000)}
+      if from_unit == to_unit:
+          return float(qty)
+      if from_unit == "case" and to_unit == "each" and "case_each" in item:
+          return float(qty * item["case_each"])
+      if from_unit not in to_base or to_unit not in to_base:
+          return None
+      (dim_a, fa), (dim_b, fb) = to_base[from_unit], to_base[to_unit]
+      if dim_a != dim_b:
+          if "density_g_per_ml" not in item:
+              return None
+          return round(qty * fa * item["density_g_per_ml"] / fb, 3)
+      return round(qty * fa / fb, 3)
+  ```
