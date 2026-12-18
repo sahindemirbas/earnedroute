@@ -30,6 +30,14 @@
 # agent: limits for one agent worker. max_steps caps its model calls,
 # context_chars is the history size above which older tool results are
 # shortened, max_tokens is the output limit of each call.
+#
+# routing: learned routing and probes, all off by default. See
+# docs/learned-routing.md for the decision rule.
+#   learned            choose routes per difficulty bucket from recorded outcomes
+#   min_samples        outcomes a route needs in a bucket before they count
+#   min_success_bound  Wilson lower bound (one-sided 95%) of its success rate
+#   probe_every        every Nth eligible subtask tries a demoted route, with
+#                      review on; 0 = off
 default: needs_approval
 actions:
   generate: auto
@@ -67,3 +75,9 @@ serve:
   max_escalations: 1
   max_body_bytes: 1000000
   default_max_tokens: 1024
+
+routing:
+  learned: false
+  min_samples: 8
+  min_success_bound: 0.7
+  probe_every: 0

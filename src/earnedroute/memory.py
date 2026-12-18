@@ -57,6 +57,22 @@ CREATE TABLE IF NOT EXISTS route_outcomes (
     ts REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_outcomes ON route_outcomes (route, task_type, seq);
+CREATE TABLE IF NOT EXISTS route_feedback (
+    feedback_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    subtask_id TEXT NOT NULL,
+    route TEXT NOT NULL,
+    task_type TEXT NOT NULL,
+    difficulty TEXT,
+    label TEXT NOT NULL,
+    note TEXT,
+    outcome_seq INTEGER NOT NULL DEFAULT 0,
+    ts REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS routing_counters (
+    name TEXT PRIMARY KEY,
+    value INTEGER NOT NULL DEFAULT 0
+);
 """
 
 SUBTASK_FIELDS = (
@@ -100,6 +116,13 @@ class Memory:
         for old, new in (("capability", "task_type"), ("model", "route")):
             if old in columns and new not in columns:
                 self.conn.execute(f"ALTER TABLE subtask_results RENAME COLUMN {old} TO {new}")
+        # Learned routing: outcomes also carry the difficulty bucket. Older rows keep NULL there,
+        # so they still count for the per task type ledger but not for any bucket.
+        outcome_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(route_outcomes)")}
+        if "difficulty" not in outcome_columns:
+            self.conn.execute("ALTER TABLE route_outcomes ADD COLUMN difficulty TEXT")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_outcomes_bucket ON route_outcomes "
+                          "(task_type, difficulty, route)")
 
     def close(self) -> None:
         self.conn.close()
@@ -167,10 +190,12 @@ class Memory:
 
     # route outcomes (used by ledger.Ledger)
 
-    def add_outcome(self, route: str, task_type: str, grade: str, run_id: str = "", subtask_id: str = "") -> None:
+    def add_outcome(self, route: str, task_type: str, grade: str, run_id: str = "", subtask_id: str = "",
+                    difficulty: str | None = None) -> None:
         self.conn.execute(
-            "INSERT INTO route_outcomes (route, task_type, grade, run_id, subtask_id, ts) VALUES (?, ?, ?, ?, ?, ?)",
-            (route, task_type, grade, run_id, subtask_id, self._clock()),
+            "INSERT INTO route_outcomes (route, task_type, grade, run_id, subtask_id, ts, difficulty) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (route, task_type, grade, run_id, subtask_id, self._clock(), difficulty),
         )
         self.conn.commit()
 
@@ -202,5 +227,86 @@ class Memory:
             params.append(task_type)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         cursor = self.conn.execute(f"DELETE FROM route_outcomes{where}", params)
+        self.conn.commit()
+        return cursor.rowcount
+
+    # learned routing (used by learning.py)
+
+    def bucket_counts(self, task_type: str, difficulty: str) -> dict[str, dict[str, int]]:
+        """Route name to grade counts for one task type and difficulty bucket."""
+        rows = self.conn.execute(
+            "SELECT route, grade, COUNT(*) AS n FROM route_outcomes WHERE task_type = ? AND difficulty = ? "
+            "GROUP BY route, grade",
+            (task_type, difficulty),
+        ).fetchall()
+        out: dict[str, dict[str, int]] = {}
+        for row in rows:
+            out.setdefault(row["route"], {})[row["grade"]] = row["n"]
+        return out
+
+    def all_bucket_counts(self) -> list[tuple[str, str, str, dict[str, int]]]:
+        """(route, task_type, difficulty, grade counts) for every bucketed outcome."""
+        rows = self.conn.execute(
+            "SELECT route, task_type, difficulty, grade, COUNT(*) AS n FROM route_outcomes "
+            "WHERE difficulty IS NOT NULL GROUP BY route, task_type, difficulty, grade "
+            "ORDER BY route, task_type, difficulty"
+        ).fetchall()
+        out: dict[tuple[str, str, str], dict[str, int]] = {}
+        for row in rows:
+            out.setdefault((row["route"], row["task_type"], row["difficulty"]), {})[row["grade"]] = row["n"]
+        return [(r, t, d, counts) for (r, t, d), counts in out.items()]
+
+    def last_outcome_seq(self) -> int:
+        row = self.conn.execute("SELECT MAX(seq) AS m FROM route_outcomes").fetchone()
+        return int(row["m"] or 0)
+
+    def outcomes_since(self, route: str, task_type: str, difficulty: str, seq: int) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM route_outcomes WHERE route = ? AND task_type = ? AND difficulty = ? "
+            "AND seq > ?",
+            (route, task_type, difficulty, seq),
+        ).fetchone()
+        return int(row["n"])
+
+    def bump_counter(self, name: str) -> int:
+        """Add one to a persisted counter and return the new value."""
+        self.conn.execute(
+            "INSERT INTO routing_counters (name, value) VALUES (?, 1) "
+            "ON CONFLICT(name) DO UPDATE SET value = value + 1",
+            (name,),
+        )
+        self.conn.commit()
+        return int(self.conn.execute("SELECT value FROM routing_counters WHERE name = ?", (name,)).fetchone()[0])
+
+    def add_feedback(self, run_id: str, subtask_id: str, route: str, task_type: str, difficulty: str | None,
+                     label: str, note: str = "") -> int:
+        cursor = self.conn.execute(
+            "INSERT INTO route_feedback (run_id, subtask_id, route, task_type, difficulty, label, note, "
+            "outcome_seq, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, subtask_id, route, task_type, difficulty, label, note, self.last_outcome_seq(),
+             self._clock()),
+        )
+        self.conn.commit()
+        return int(cursor.lastrowid)
+
+    def feedback(self, task_type: str | None = None, difficulty: str | None = None) -> list[dict[str, Any]]:
+        clauses, params = [], []
+        if task_type is not None:
+            clauses.append("task_type = ?")
+            params.append(task_type)
+        if difficulty is not None:
+            clauses.append("difficulty = ?")
+            params.append(difficulty)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.conn.execute(f"SELECT * FROM route_feedback{where} ORDER BY feedback_id", params).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_feedback(self, feedback_id: int | None = None, run_id: str | None = None,
+                        subtask_id: str | None = None) -> int:
+        if feedback_id is not None:
+            cursor = self.conn.execute("DELETE FROM route_feedback WHERE feedback_id = ?", (feedback_id,))
+        else:
+            cursor = self.conn.execute("DELETE FROM route_feedback WHERE run_id = ? AND subtask_id = ?",
+                                       (run_id, subtask_id))
         self.conn.commit()
         return cursor.rowcount

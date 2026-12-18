@@ -139,6 +139,38 @@ class AgentPolicy:
                    max_tokens=_positive(data, "max_tokens", DEFAULT_AGENT_MAX_TOKENS))
 
 
+DEFAULT_MIN_SAMPLES = 8
+DEFAULT_MIN_SUCCESS_BOUND = 0.7
+
+
+@dataclass(frozen=True)
+class RoutingPolicy:
+    """Learned routing and probes (docs/learned-routing.md). Everything is off by default."""
+
+    learned: bool = False  # choose routes per difficulty bucket from recorded outcomes
+    min_samples: int = DEFAULT_MIN_SAMPLES  # outcomes needed in a bucket before they count
+    min_success_bound: float = DEFAULT_MIN_SUCCESS_BOUND  # Wilson lower bound a route must reach
+    probe_every: int = 0  # every Nth eligible subtask goes to a demoted route as a probe; 0 = off
+
+    @classmethod
+    def from_dict(cls, data: Any) -> RoutingPolicy:
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise PolicyError("'routing' must be a mapping")
+        learned = data.get("learned", False)
+        if not isinstance(learned, bool):
+            raise PolicyError("'routing.learned' must be true or false")
+        probe = data.get("probe_every", 0)
+        if isinstance(probe, bool) or not isinstance(probe, int) or probe < 0:
+            raise PolicyError("'routing.probe_every' must be 0 (off) or a positive integer")
+        bound = data.get("min_success_bound", DEFAULT_MIN_SUCCESS_BOUND)
+        if isinstance(bound, bool) or not isinstance(bound, (int, float)) or not 0 < bound < 1:
+            raise PolicyError("'routing.min_success_bound' must be a number between 0 and 1")
+        return cls(learned=learned, min_samples=_positive(data, "min_samples", DEFAULT_MIN_SAMPLES),
+                   min_success_bound=float(bound), probe_every=probe)
+
+
 @dataclass(frozen=True)
 class Policy:
     actions: dict[str, str] = field(default_factory=dict)
@@ -150,6 +182,7 @@ class Policy:
     review_max_tokens: int = DEFAULT_REVIEW_MAX_TOKENS
     commands: CommandPolicy = field(default_factory=CommandPolicy)
     agent: AgentPolicy = field(default_factory=AgentPolicy)
+    routing: RoutingPolicy = field(default_factory=RoutingPolicy)
 
     def mode_for(self, action_type: str) -> str:
         return self.actions.get(action_type, self.default)
@@ -179,7 +212,8 @@ class Policy:
         return cls(actions={str(k): str(v) for k, v in actions.items()}, default=default,
                    pins={str(k): v for k, v in pins.items()}, max_output_tokens=cap, review_max_tokens=review,
                    commands=CommandPolicy.from_dict(data.get("commands")),
-                   agent=AgentPolicy.from_dict(data.get("agent")))
+                   agent=AgentPolicy.from_dict(data.get("agent")),
+                   routing=RoutingPolicy.from_dict(data.get("routing")))
 
 
 def load_policy(path: str | Path) -> Policy:

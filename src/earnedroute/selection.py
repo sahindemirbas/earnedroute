@@ -33,6 +33,7 @@ class RouteSelector:
         self.ledger = ledger
         self.pins = dict(pins or {})
         self.available = None if available_providers is None else set(available_providers)
+        self.learner = None  # learning.Learner, set by the orchestrator (per-bucket evidence for the planner)
 
     # basic predicates
 
