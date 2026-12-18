@@ -84,7 +84,7 @@ def _merge(run_root: Path, iso: IsolatedCopy) -> list[str]:
 
 def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
                  results: dict[str, SubtaskResult], breaker: Any, demoted: list[str], notes: list[str],
-                 max_workers: int) -> None:
+                 max_workers: int, plan_source: str = "declared") -> None:
     """Run the plan on up to max_workers threads. Raises the first budget or iteration stop after the
     subtasks already started have finished; subtasks not yet started stay not_run."""
     work = orch._work
@@ -142,6 +142,7 @@ def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
     try:
         with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="earnedroute-subtask") as pool:
             while True:
+                skipped = False
                 if stop is None and not breaker.tripped:
                     for subtask in plan:
                         if len(running) >= max_workers:
@@ -149,8 +150,19 @@ def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
                         if subtask.id in started or not all(d in finished for d in subtask.depends_on):
                             continue
                         started.add(subtask.id)
+                        # Same hook as the sequential loop: a subtask reloaded on resume, or one whose
+                        # pre-check already passes, needs no worker. The pre-check runs commands in the
+                        # run's working copy, so no merge may happen while it runs.
+                        with merge_lock:
+                            skip = orch._before_subtask(run_id, plan, plan_source, subtask, results)
+                        if skip:
+                            finished.add(subtask.id)
+                            skipped = True
+                            continue
                         running[pool.submit(task, subtask, isolate(subtask))] = subtask.id
                 if not running:
+                    if skipped:
+                        continue  # a skipped subtask may have unblocked its dependants
                     break
                 done, _ = wait(running, return_when=FIRST_COMPLETED)
                 for future in sorted(done, key=lambda f: [s.id for s in plan].index(running[f])):

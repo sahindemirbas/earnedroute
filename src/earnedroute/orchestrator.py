@@ -65,6 +65,7 @@ from .planner import (
 )
 from .providers.base import CompletionRequest, Provider
 from .providers.mock import MockProvider
+from .receipts import PendingCheck
 from .resilience import AllModelsFailed, CallOutcome, RateLimiter, ResilientCaller, RetryPolicy
 from .review import (
     AGENT_REVIEW_GOAL,
@@ -93,6 +94,7 @@ from .roles import (
     parse_plan_verdict,
 )
 from .roster import Roster, Route
+from .runhooks import PRECHECK_PASSED, RunHooks
 from .sandbox import SandboxError, check_sandbox
 from .selection import REVIEW_TASK_TYPE, NoRouteError, RouteSelector, estimate_tokens
 from .tools import build_toolset
@@ -123,7 +125,7 @@ class PlanNotReady(PlanningError):
 
 
 # Statuses whose output dependents may use.
-USABLE_STATUSES = frozenset({"done", "unreviewed"})
+USABLE_STATUSES = frozenset({"done", "unreviewed", PRECHECK_PASSED})
 
 
 @dataclass(frozen=True)
@@ -176,6 +178,7 @@ class SubtaskResult:
     security_reviewer: str | None = None
     security_status: str = "not_run"  # not_run, passed, failed, no_route, reviewer_failed, reviewer_truncated
     security_notes: str = ""
+    checks: list[dict[str, Any]] = field(default_factory=list)  # check receipts: command, state, tree hash
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -203,6 +206,8 @@ class RunResult:
     changes: list[str] = field(default_factory=list)  # one line per changed file
     probes: list[str] = field(default_factory=list)  # "subtask_id/route" probe assignments in this run
     plan_verification: list[dict[str, Any]] = field(default_factory=list)  # one entry per plan verifier verdict
+    evidence: str | None = None  # current or stale: last passing check against the final files (receipts.py)
+    resumed: bool = False
 
     @property
     def remaining_usd(self) -> float:
@@ -220,7 +225,7 @@ class RunResult:
         return data
 
 
-class Orchestrator:
+class Orchestrator(RunHooks):
     def __init__(
         self,
         roster: Roster,
@@ -323,7 +328,8 @@ class Orchestrator:
             except SandboxError as exc:
                 raise JobError(f"command sandbox: {exc}") from exc
             try:
-                self._work = WorkingCopy.prepare(source, in_place=in_place, runs_dir=self.runs_dir, run_id=run_id)
+                self._work = (self._resume_ctx.work if self._resume_ctx is not None and self._resume_ctx.work else
+                              WorkingCopy.prepare(source, in_place=in_place, runs_dir=self.runs_dir, run_id=run_id))
             except (ValueError, OSError) as exc:
                 raise JobError(f"workspace: {exc}") from exc
             if in_place:
@@ -332,12 +338,14 @@ class Orchestrator:
                 notes.append(f"working copy: {self._work.path}; the original folder {self._work.source} "
                              "was not changed")
 
-        self.memory.start_run(run_id, job.name, budget, mode)
-        self._audit(run_id, "run_started", job=job.name, mode=mode, budget_usd=budget, max_iterations=cap,
-                    plan_source=plan_source, plan=[s.id for s in plan] or None,
-                    documents=[d.name for d in job.documents] or None,
-                    workspace=None if self._work is None else str(self._work.path),
-                    workspace_source=None if self._work is None else str(self._work.source))
+        if not self._begin_run(run_id, job, budget, mode, cap, breaker, notes):
+            self.memory.start_run(run_id, job.name, budget, mode)
+            self._audit(run_id, "run_started", job=job.name, mode=mode, budget_usd=budget, max_iterations=cap,
+                        plan_source=plan_source, plan=[s.id for s in plan] or None,
+                        documents=[d.name for d in job.documents] or None,
+                        workspace=None if self._work is None else str(self._work.path),
+                        workspace_source=None if self._work is None else str(self._work.source))
+            self._record_run_state(run_id, job, cap)
         stop_reason: str | None = None
         for doc in job.documents:
             if len(doc.content) > DOCUMENT_CONTEXT_CHARS:
@@ -358,8 +366,10 @@ class Orchestrator:
                 results = {s.id: SubtaskResult(s.id, s.task_type) for s in plan}
             workers = self.gate.policy.parallel.max_workers
             if workers > 1 and len(plan) > 1:
-                run_parallel(self, run_id, job, plan, results, breaker, demoted, notes, workers)
+                run_parallel(self, run_id, job, plan, results, breaker, demoted, notes, workers, plan_source)
             for subtask in plan if workers <= 1 or len(plan) <= 1 else ():
+                if self._before_subtask(run_id, plan, plan_source, subtask, results):
+                    continue
                 self._run_subtask(run_id, job, subtask, results, breaker, demoted, notes)
                 if results[subtask.id].status in ("truncated", "step_limit"):
                     notes.append(f"subtask {subtask.id}: {results[subtask.id].error}")
@@ -425,6 +435,7 @@ class Orchestrator:
             probes=[f"{r.subtask_id}/{r.probe}" for r in results.values() if r.probe],
             plan_verification=list(self._plan_checks),
         )
+        self._after_run(result)
         self.memory.finish_run(run_id, status, breaker.spent_usd, breaker.iterations, stop_reason)
         self._audit(run_id, "run_finished", status=status, stop_reason=stop_reason,
                     spent_usd=breaker.spent_usd, iterations=breaker.iterations)
@@ -452,6 +463,7 @@ class Orchestrator:
 
     def _finish_subtask(self, run_id: str, res: SubtaskResult) -> None:
         self.memory.record_subtask(run_id, res.to_dict())
+        self._save_subtask_state(run_id, res)
         self._audit(run_id, "subtask_finished", res.subtask_id, status=res.status, route=res.route,
                     reviewer=res.reviewer, review_status=res.review_status, grades=res.grades or None,
                     cost_usd=res.cost_usd, error=res.error)
@@ -925,9 +937,10 @@ class Orchestrator:
             done_criteria=criteria, closing=REVIEW_CLOSING,
         )
         before = tracked_snapshot(self._work.path)
+        pending: list[PendingCheck] = []
         with throwaway_copy(self._work.path) as copy:
-            toolset = build_toolset(copy, commands=self.gate.policy.commands, gate=self.gate,
-                                    subtask_id=subtask.id, read_only=True)
+            toolset = self._review_toolset(build_toolset(copy, commands=self.gate.policy.commands, gate=self.gate,
+                                                         subtask_id=subtask.id, read_only=True), copy, pending)
             result = self.review_runner.run(reviewers[:2], review_brief, toolset, breaker, run_id=run_id,
                                             subtask_id=subtask.id, limits=self.gate.policy.agent,
                                             on_event=self._agent_events(subtask.id, "reviewer"))
@@ -937,6 +950,7 @@ class Orchestrator:
         self._absorb(res, result, worker=False)
         self._raise_on_limits(result)
         res.reviewer = result.route or reviewers[0].name
+        no_evidence = self._review_evidence(run_id, subtask.id, res.reviewer, pending, res)
         if result.status != COMPLETED:
             res.review_status = {TRUNCATED: "reviewer_truncated", STEP_LIMIT: "reviewer_step_limit"}.get(
                 result.status, "reviewer_failed")
@@ -951,6 +965,16 @@ class Orchestrator:
             res.review_notes = f"the reviewer's verdict could not be parsed ({verdict.error}); not reviewed"
             self._audit(run_id, "review_skipped", subtask.id, reviewer=res.reviewer, reason=res.review_notes,
                         reply=result.report[:500])
+            self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
+                       criteria=[], findings=[res.review_notes])
+            return None
+        if no_evidence is not None:
+            # None of the reviewer's commands ran: no evidence either way, so no grade (blocked or not_executed).
+            res.review_status = no_evidence
+            res.review_notes = "the reviewer's checks could not run: " + "; ".join(
+                c["reason"] for c in res.checks if c["reason"])
+            self._audit(run_id, "review_skipped", subtask.id, reviewer=res.reviewer, reason=res.review_notes,
+                        check_state=no_evidence)
             self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
                        criteria=[], findings=[res.review_notes])
             return None

@@ -219,6 +219,8 @@ class Policy:
     # Effort per role, plan verifier and risk-triggered review (all opt-in, see roles.py).
     roles: RolesPolicy = field(default_factory=RolesPolicy)
     parallel: ParallelPolicy = field(default_factory=ParallelPolicy)
+    # Run a workspace subtask's command done criteria before any worker; skip the worker if they pass.
+    precheck: bool = False
 
     def mode_for(self, action_type: str) -> str:
         return self.actions.get(action_type, self.default)
@@ -245,6 +247,9 @@ class Policy:
         review = data.get("review_max_tokens", DEFAULT_REVIEW_MAX_TOKENS)
         if isinstance(review, bool) or not isinstance(review, int) or review < 1:
             raise PolicyError("'review_max_tokens' must be a positive integer")
+        precheck = data.get("precheck", False)
+        if not isinstance(precheck, bool):
+            raise PolicyError("'precheck' must be true or false")
         try:
             roles = RolesPolicy.from_dict(data)
         except RolesPolicyError as exc:
@@ -254,7 +259,7 @@ class Policy:
                    commands=CommandPolicy.from_dict(data.get("commands")),
                    agent=AgentPolicy.from_dict(data.get("agent")),
                    routing=RoutingPolicy.from_dict(data.get("routing")), roles=roles,
-                   parallel=ParallelPolicy.from_dict(data.get("parallel")))
+                   parallel=ParallelPolicy.from_dict(data.get("parallel")), precheck=precheck)
 
 
 def load_policy(path: str | Path) -> Policy:
