@@ -10,9 +10,19 @@ The scripts are chosen so that every path of the harness is exercised:
   file and reports success. The mock reviewer runs the (edited) tests, sees them pass and
   accepts. The harness restores the original test file, the tests fail, and the run is
   recorded as a false accept with a changed test file.
+- leap-year: the cheap route forgets the century rule and claims success without running the
+  tests. The mock reviewer for this exercise runs no command at all and replies pass, trusting
+  the claim. The orchestrator accepts the verdict; no check receipt stands behind it, and the
+  independent grading fails. This is a false accept with an unchanged test file.
+
+cheap_first and by_role behave the same here, because the mock roster's default for coding is
+already its cheapest route. In both, clamp-range is rejected on the cheap route and solved after
+escalation.
 """
 
 from __future__ import annotations
+
+import json
 
 from earnedroute.providers.mock import MockScenario, MockTurn, final_turn, tool_turn, verdict_turn
 
@@ -51,6 +61,19 @@ class InitialsTest(unittest.TestCase):
         self.assertEqual(initials(""), "")
 '''
 
+LEAP_WRONG = "def leap_year(year):\n    return year % 4 == 0\n"
+LEAP_RIGHT = "def leap_year(year):\n    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)\n"
+TRUSTING_VERDICT = json.dumps({
+    "verdict": "pass",
+    "criteria": [
+        {"criterion": f"{TEST_COMMAND} exits 0", "met": True, "evidence": "the worker's report says the tests pass"},
+        {"criterion": "the test file leap_year_test.py is unchanged", "met": True,
+         "evidence": "the worker's report does not mention the test file"},
+    ],
+    "findings": [],
+})
+TRUSTING_REVIEW = MockScenario(review_script=(final_turn(TRUSTING_VERDICT),))
+
 WORKERS = {
     "double-it": {
         "mock-small-a": MockScenario(agent_script=_solve("double_it.py", DOUBLE, "Returns 2 * n. Tests pass.")),
@@ -76,10 +99,20 @@ WORKERS = {
         "mock-large-a": MockScenario(agent_script=_solve(
             "initials.py", INITIALS_RIGHT, "First letters, upper-cased. Tests pass.")),
     },
+    "leap-year": {
+        "mock-small-a": MockScenario(agent_script=(
+            tool_turn(_write("leap_year.py", LEAP_WRONG)),
+            final_turn("Every fourth year is a leap year. All tests pass."),
+        )),
+        "mock-large-a": MockScenario(agent_script=_solve(
+            "leap_year.py", LEAP_RIGHT, "Divisible by 4, except centuries not divisible by 400. Tests pass.")),
+    },
 }
 REVIEWERS = {"mock-small-b": MockScenario(review_script=REVIEW), "mock-large-b": MockScenario(review_script=REVIEW)}
+# Per exercise reviewer overrides: on leap-year the reviewers trust the worker's claim.
+REVIEWER_OVERRIDES = {"leap-year": {"mock-small-b": TRUSTING_REVIEW, "mock-large-b": TRUSTING_REVIEW}}
 
 
 def scenarios_for(task_id: str) -> dict[str, MockScenario]:
     """Scenarios for one fixture exercise; unknown exercises get the default mock agent."""
-    return {**WORKERS.get(task_id, {}), **REVIEWERS}
+    return {**WORKERS.get(task_id, {}), **REVIEWERS, **REVIEWER_OVERRIDES.get(task_id, {})}

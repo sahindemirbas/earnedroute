@@ -8,7 +8,8 @@ One subtask goes through these steps:
 3. Verify: deterministic checks first, then a reviewer from another family.
 4. One fix round on the same route if verification fails.
 5. If it still fails, grade the route bad and escalate once to the next
-   stronger route for the same task type.
+   stronger route for the same task type (max_escalations allows more steps up
+   the escalate_to chain; the default is one).
 6. Record the grade (good, ok, bad) in the outcome ledger.
 
 In a job with a workspace, subtasks run as agent workers (AgentRunner) one at a
@@ -242,6 +243,7 @@ class Orchestrator(RunHooks):
         max_revisions: int = 1,
         review_enabled: bool = True,
         escalation_enabled: bool = True,
+        max_escalations: int = 1,
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
         tools: Mapping[str, ToolFn] | None = None,
         checks: Mapping[str, CheckFn] | None = None,
@@ -266,6 +268,9 @@ class Orchestrator(RunHooks):
         self.max_revisions = max_revisions
         self.review_enabled = review_enabled
         self.escalation_enabled = escalation_enabled
+        if max_escalations < 1:
+            raise ValueError("max_escalations must be at least 1")
+        self.max_escalations = max_escalations  # steps up the escalate_to chain per subtask
         self.system_prompt = system_prompt
         self.tools = dict(tools or {})
         self.checks = dict(checks or {})
@@ -275,7 +280,8 @@ class Orchestrator(RunHooks):
         runner_args = dict(policy=policy, retry=self.retry, sleep=sleep, rate_limiters=self.rate_limiters,
                            audit=self.memory.audit)
         self.agent_runner = AgentRunner(self.providers, **runner_args)
-        self.review_runner = AgentRunner(self.providers, system_prompt=AGENT_REVIEW_SYSTEM_PROMPT, **runner_args)
+        self.review_runner = AgentRunner(self.providers, system_prompt=AGENT_REVIEW_SYSTEM_PROMPT, role="reviewer",
+                                         **runner_args)
         self._work: WorkingCopy | None = None  # set for the duration of a workspace run
         self.roles = policy.roles
         self.agent_runner.effort_for = lambda route: self._effort("worker", route)
@@ -681,22 +687,30 @@ class Orchestrator(RunHooks):
                    mode=res.mode, goal=res.goal, reason=res.reason)
 
         verdict = attempt(route)
-        if verdict != BAD:
-            return
-        # After a same-tier failover the failed output came from res.route, not the assigned route.
-        failed = self.roster.get(res.route or route.name)
-        self._grade(run_id, failed, subtask, res, BAD, demoted)
-        if not self.escalation_enabled:
-            return
-        target = self.selector.escalation(failed, subtask.task_type, exclude=[failed.name, route.name])
-        if target is None:
-            self._audit(run_id, "escalation_unavailable", subtask.id, route=failed.name)
-            return
-        res.escalated_from = failed.name
-        self._audit(run_id, "escalated", subtask.id, from_route=failed.name, to_route=target.name,
-                    reason=f"{failed.name} failed verification for {subtask.task_type}")
-        self._emit("escalated", subtask_id=subtask.id, from_route=failed.name, to_route=target.name)
-        attempt(target, final=True)
+        tried = [route.name]
+        steps = 0
+        while verdict == BAD:
+            # After a same-tier failover the failed output came from res.route, not the assigned route.
+            failed = self.roster.get(res.route or tried[-1])
+            self._grade(run_id, failed, subtask, res, BAD, demoted)
+            if not self.escalation_enabled:
+                return
+            target = self.selector.escalation(failed, subtask.task_type, exclude=[failed.name, *tried])
+            if target is None:
+                self._audit(run_id, "escalation_unavailable", subtask.id, route=failed.name)
+                return
+            steps += 1
+            tried += [failed.name, target.name]
+            res.escalated_from = failed.name
+            self._audit(run_id, "escalated", subtask.id, from_route=failed.name, to_route=target.name,
+                        reason=f"{failed.name} failed verification for {subtask.task_type}")
+            self._emit("escalated", subtask_id=subtask.id, from_route=failed.name, to_route=target.name)
+            # The last allowed step records its own grade; an earlier one is graded here if it fails.
+            final = steps >= self.max_escalations or self.selector.escalation(
+                target, subtask.task_type, exclude=tried) is None
+            verdict = attempt(target, final=final)
+            if final:
+                return
 
     def _attempt(
         self, run_id: str, subtask: Subtask, route: Route, task_prompt: str, res: SubtaskResult,

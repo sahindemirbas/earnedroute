@@ -159,8 +159,10 @@ class AgentRunner:
         rate_limiters: Mapping[str, RateLimiter] | None = None,
         audit: AuditFn | None = None,
         system_prompt: str = AGENT_SYSTEM_PROMPT,
+        role: str = "worker",
     ) -> None:
         self.providers = dict(providers)
+        self.role = role  # worker or reviewer; written on every model_call audit entry
         self.policy = policy or Policy()
         self.retry = retry or RetryPolicy()
         self.sleep = sleep
@@ -314,8 +316,8 @@ class AgentRunner:
         result.output_tokens += response.output_tokens
         result.route = outcome.route.name
         result.simulated = result.simulated or response.simulated
-        self._audit(run_id, "model_call", subtask_id, purpose=AGENT_PURPOSE, route=outcome.route.name,
-                    family=outcome.route.family, input_tokens=response.input_tokens,
+        self._audit(run_id, "model_call", subtask_id, purpose=AGENT_PURPOSE, role=self.role,
+                    route=outcome.route.name, family=outcome.route.family, input_tokens=response.input_tokens,
                     output_tokens=response.output_tokens, cost_usd=cost, latency_ms=response.latency_ms,
                     simulated=response.simulated, spent_usd=breaker.spent_usd, tool_calls=len(response.tool_calls),
                     stop_reason=response.stop_reason)

@@ -1,7 +1,7 @@
 # Public benchmark (agent mode)
 
 This harness runs a fixed sample of a public coding benchmark as earnedroute workspace jobs and
-compares three strategies on the same tasks. It exists because the home-made suites in `evals/`
+compares four strategies on the same tasks. It exists because the home-made suites in `evals/`
 are small and do not separate the models. It is tooling only: this folder makes no performance
 claim, and no live result is committed here yet.
 
@@ -18,15 +18,39 @@ Each exercise becomes one workspace job. The goal is the instructions. The done 
 `python3 -m pytest -q -p no:cacheprovider` exits 0 and the test file is unchanged. The reference
 solution in `.meta/` is never copied into the workspace.
 
-Each task runs under three strategies:
+Each task runs under four strategies:
 
 - `strongest`: every task on the strongest route, as a single model, without review or escalation.
 - `cheapest`: every task on the cheapest route, as a single model, without review or escalation.
 - `by_role`: normal earnedroute routing. The task goes to the roster default for coding, a route of
   a different model family reviews it and runs the tests itself, and a rejected result is
   escalated once to a stronger route.
+- `cheap_first`: the first attempt is pinned to the cheapest usable route (input plus output price)
+  that has a reviewer of another family. Review is on exactly as in `by_role`. On a rejection the
+  orchestrator escalates up the roster's `escalate_to` chain, one step at a time (for example
+  small, then medium, then large), until a route passes review, the chain ends or the job budget
+  is spent. Review and escalation are the orchestrator's own; the harness only picks the first
+  route and allows more than one escalation step. It works with any roster and needs no edit to it.
 
 Route choice for the two single-model strategies uses the same `select_route` as `evals/run_eval.py`.
+`cheap_first` exists only in this harness, so `evals/run_eval.py` keeps its three strategies.
+
+What `cheap_first` shows: whether starting cheap and paying for a stronger route only after an
+independent rejection keeps the solve rate of the strongest route at a lower cost, with this
+roster's prices, chain and reviewer. What it does not show: whether the reviewer is right in
+general (see false accepts and the check receipt column), how a learned ledger would route over
+many runs (each run starts empty), or anything about another roster.
+
+## How the reviewer decides
+
+In agent mode the reviewer is an agent of another model family with the same tools as the
+worker. It is told to run the done criteria itself in the working copy. Every command it runs is
+stored as a check receipt with its exit code and the tree it ran on. The verdict is still the
+reviewer model's JSON reply: the orchestrator reads a pass with a criterion marked not met as a
+fail, and does not let a verdict grade the route when the reviewer tried commands and none ran
+(blocked or not executed). A reviewer that runs no command at all and replies pass is accepted.
+The report therefore counts, per strategy, the accepted runs whose last passing check receipt was
+taken on exactly the final files. An accepted run without one rests on the reviewer's word.
 
 Grading is independent of the agent and the reviewer. After a run the harness copies the final
 workspace, restores the original test file, removes any pytest configuration file the agent added
@@ -60,12 +84,15 @@ the archive differently the checksum check fails: inspect the content, then upda
 PYTHONPATH=src python evals/public/run_public.py --mock
 ```
 
-This needs no network, no keys and no download. It runs scripted mock agents on three synthetic
+This needs no network, no keys and no download. It runs scripted mock agents on four synthetic
 toy exercises in `fixtures/`, which have the same folder layout as the benchmark. The model turns
 are scripted, but the file edits, test runs and grading are real. The scripts cover every path:
-one task is solved by the cheap route at once, one only after escalation, and in one the agent
-weakens the test file and claims success, the reviewer accepts and the independent grading fails
-(a false accept). The report carries a banner: the numbers are simulated and prove only that the
+one task is solved by the cheap route at once; in one the reviewer rejects the cheap route's work
+and the escalated route solves it; in one the agent weakens the test file and claims success, the
+reviewer runs the weakened tests and accepts, and the independent grading fails (a false accept);
+in one the reviewer runs nothing and trusts the agent's claim (a false accept with no check
+receipt). The mock roster's default for coding is already its cheapest route, so `by_role` and
+`cheap_first` take the same path in the mock. The report carries a banner: the numbers are simulated and prove only that the
 pipeline runs.
 
 ## Live run
@@ -78,16 +105,28 @@ python evals/public/fetch_benchmark.py
 PYTHONPATH=src python evals/public/run_public.py --roster evals/roster_live.yaml --repeats 1 --max-cost 5.00
 ```
 
-Rough call count, not a price: 30 tasks x 3 strategies x 1 repeat = 90 runs. A single-model run
+Rough call count, not a price: 30 tasks x 4 strategies x 1 repeat = 120 runs. A single-model run
 makes up to `agent.max_steps` model calls (20 with the default policy), often fewer. A `by_role`
 run adds a reviewer agent with the same step limit, and on rejection one fix round, one
-escalated attempt and their reviews, so in the worst case about six times as many calls. Expect
+escalated attempt and their reviews, so in the worst case about six times as many calls. A
+`cheap_first` run adds about four times the step limit for every route it climbs. Expect
 a few hundred to a few thousand calls for the whole run. `--max-cost` is a hard stop checked
 before every run; the report is still written and marked partial. `--task-budget` (default
 0.50 USD) is the budget of each job.
 
 Other options: `--strategies cheapest,by_role`, `--limit N` (first N tasks), `--repeats N`,
 `--out-dir`, `--grade-timeout` (seconds, default 120) and `--fresh`.
+
+To run only one strategy, name it. For example, to add `cheap_first` to an output folder that
+already holds the other three:
+
+```
+PYTHONPATH=src python evals/public/run_public.py --roster evals/roster_live.yaml --strategies cheap_first --max-cost 7.00
+```
+
+Finished runs are not repeated, and the report then covers every strategy in the results file.
+`--max-cost` counts the cost of all runs in the file, earlier sessions included, so set it above
+what is already spent.
 
 Results are appended to `OUT_DIR/results.jsonl`, one line per finished task, strategy and repeat.
 A rerun with the same output folder skips what is already there, so an interrupted or capped run
@@ -103,6 +142,9 @@ numbers never share a file.
 - solved runs out of all runs, the solve rate and its Wilson 95% interval
 - total cost, cost per run and mean latency per run
 - escalations and reviewer rejections (failed verdicts)
+- the route each run ended on, the reviewer's share of the cost and the cost per solved task
+- accepted runs and how many of them had a passing check receipt on the final files (rows
+  written before this column existed are shown as not recorded)
 - false accepts: the final review passed but the independent grading failed
 - false rejects: the final review failed but the grading passed. A rejected result is usually
   escalated and replaced, so this is only observable when the final attempt was rejected.
@@ -113,7 +155,10 @@ False accepts and rejects are n/a for the single-model strategies, which have no
 The paired comparison counts, for each pair of strategies, the runs of the same task and repeat
 that both solved, only one solved or neither solved. The p-value is an exact two-sided sign test
 (exact McNemar) on the discordant pairs. With 30 tasks only large differences can reach a small
-p-value. A difference without paired support should be read as no difference. The report also
+p-value. A difference without paired support should be read as no difference. A short "Reading
+the result" paragraph is generated from the numbers only: the best solve rate, the strategies
+whose interval overlaps it, the cheapest of those, and any paired difference with p < 0.05. An
+overlap of intervals is a rough guide, not a test. The report also
 states the sample size, repeats, routes, pinned commit and date, and a fixed paragraph on what
 the numbers do and do not show.
 
@@ -124,7 +169,8 @@ the numbers do and do not show.
   solve rate of every strategy, and it can hide differences between them.
 - Exercism exercises are short, self-contained puzzles with a complete test file. They say little
   about work on a large codebase or tasks without tests.
-- `by_role` measures the roster defaults of the operator, not routing in general. Every run
+- `by_role` measures the roster defaults of the operator, and `cheap_first` one start-cheap
+  policy with this roster's chain and reviewer; neither measures routing in general. Every run
   starts with an empty ledger, so the ledger's learning across runs is not measured.
 - Results depend on model versions and prices on the day of the run.
 - Safety: model-written code is executed in a subprocess with a timeout, both by the agents and by
