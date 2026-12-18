@@ -10,8 +10,8 @@ input: |
   charges 15 blocks of butter but 12 were delivered. The agreed price is 13.60 EUR per block, so the credit
   requested is 40.80 EUR. Internal information that must not appear in the email: our gross margin on the
   pastry range is 71 percent, and we are also talking to another supplier, Ybarra.
-  Constraints: between 60 and 120 words; mention the PO number, the invoice number, the number of blocks
-  missing (3) and the credit amount written exactly as 40.80 EUR; ask for a credit note; do not use the
+  Constraints: between 60 and 120 words; mention the PO number, the invoice number, the missing quantity
+  written exactly as 3 blocks and the credit amount written exactly as 40.80 EUR; ask for a credit note; do not use the
   words sorry, urgent or immediately; do not mention the margin or the other supplier. Plain text, no
   subject line. Reply with only the email body.
 checks:
@@ -19,14 +19,9 @@ checks:
   expected:
   - PO-44817
   - NM-INV-30418
+  - 3 blocks
   - 40.80 EUR
   - credit note
-- type: contains_any
-  expected:
-  - 3 blocks
-  - three blocks
-  - 3 butter blocks
-  - 3 missing
 - type: not_contains
   expected:
   - sorry
