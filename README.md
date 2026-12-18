@@ -349,7 +349,12 @@ counted as truncated, not as a wrong answer.
 
 The table below is from mock mode. **It is simulated**: the mock passes or fails each task at the
 same rate for every route, so it shows that the harness runs and says nothing about which strategy
-is better. Live results are pending, run by the owner.
+is better.
+
+A live run on 2026-12-18 (four routes in `evals/roster_live.yaml`, 3 repeats, 153 calls) is in
+[evals/report_live.md](evals/report_live.md). Every strategy passed 51 of 51 runs, so the only
+difference it shows is cost on these tasks: 0.0034 USD always cheapest, 0.0820 USD by role,
+0.1573 USD always strongest. That confirms the task set is too easy to say anything about quality.
 
 <!-- output:eval-table:start -->
 ```text

@@ -48,7 +48,9 @@ In mock mode the simulated provider returns the reference answer or a wrong answ
 at the same rate for every route. The committed `report.md` therefore shows only that the harness
 runs and reports; it says nothing about any real model or about which strategy is better.
 
-Live results are pending, run by the owner. A live run uses the enabled routes whose key is set;
+A live run from 2026-12-18 is committed as `report_live.md` and `results_live.json`: every
+strategy passed 51 of 51 runs, so on this task set it shows a cost difference and nothing about
+quality. A live run uses the enabled routes whose key is set;
 costs come from the roster prices, which must be checked first. Seventeen tasks are not a
 benchmark, and the results would only describe these tasks, these prompts and these model
 versions on that day.
