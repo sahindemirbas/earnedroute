@@ -50,6 +50,7 @@ from .budget import BudgetBreaker, BudgetExceeded, IterationLimitReached
 from .difficulty import estimate_subtask
 from .learning import Learner
 from .ledger import BAD, GOOD, OK, Ledger
+from .lessons import EXTRACT_MAX_TOKENS, LessonKeeper
 from .memory import Memory
 from .planner import (
     AGENT_MODE,
@@ -113,7 +114,7 @@ EventFn = Callable[[str, dict[str, Any]], None]
 
 # The role whose effort level applies to each model call purpose.
 PURPOSE_ROLES = {"assign": "planner", "produce": "worker", "review": "reviewer",
-                 "verify_plan": "plan_verifier", "security_review": "security_reviewer"}
+                 "verify_plan": "plan_verifier", "security_review": "security_reviewer", "lesson": "planner"}
 
 
 class PlanNotReady(PlanningError):
@@ -174,6 +175,7 @@ class SubtaskResult:
     security_reviewer: str | None = None
     security_status: str = "not_run"  # not_run, passed, failed, no_route, reviewer_failed, reviewer_truncated
     security_notes: str = ""
+    lessons: list[int] = field(default_factory=list)  # approved lesson ids added to the brief (lessons.py)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -272,6 +274,9 @@ class Orchestrator:
         self.agent_runner.effort_for = lambda route: self._effort("worker", route)
         self.review_runner.effort_for = lambda route: self._effort("reviewer", route)
         self._plan_checks: list[dict[str, Any]] = []
+        self.lessons = LessonKeeper(self.memory, policy.lessons,
+                                    self._known_secrets() if policy.lessons.enabled else ())
+        self._breaker: BudgetBreaker | None = None  # the current run's breaker, for lesson phrasing calls
 
     @property
     def simulated(self) -> bool:
@@ -315,6 +320,8 @@ class Orchestrator:
             else:
                 notes.append(f"working copy: {self._work.path}; the original folder {self._work.source} "
                              "was not changed")
+        self.lessons.start(self._work.source.name if self._work is not None else job.name)
+        self._breaker = breaker
 
         self.memory.start_run(run_id, job.name, budget, mode)
         self._audit(run_id, "run_started", job=job.name, mode=mode, budget_usd=budget, max_iterations=cap,
@@ -432,10 +439,32 @@ class Orchestrator:
             self.on_event(kind, data)
 
     def _finish_subtask(self, run_id: str, res: SubtaskResult) -> None:
+        self.lessons.after_subtask(run_id, res, lambda prompt: self._phrase_lesson(run_id, res, prompt))
         self.memory.record_subtask(run_id, res.to_dict())
         self._audit(run_id, "subtask_finished", res.subtask_id, status=res.status, route=res.route,
                     reviewer=res.reviewer, review_status=res.review_status, grades=res.grades or None,
                     cost_usd=res.cost_usd, error=res.error)
+
+    def _known_secrets(self) -> list[str]:
+        """Key values from the environment that lesson text must never hold."""
+        import os
+
+        from .proxy import secret_values
+
+        return secret_values(self.roster, os.environ)
+
+    def _phrase_lesson(self, run_id: str, res: SubtaskResult, prompt: str) -> str | None:
+        """One short call on the orchestrator route to phrase a lesson (lessons.extract: model)."""
+        route = self.selector.orchestrator()
+        if route is None or self._breaker is None:
+            return None
+        try:
+            outcome = self._call(run_id, res.subtask_id, "lesson", [route], prompt, EXTRACT_MAX_TOKENS,
+                                 self._breaker, res)
+        except (AllModelsFailed, BudgetExceeded, IterationLimitReached) as exc:
+            self._audit(run_id, "lesson_phrasing_failed", res.subtask_id, route=route.name, reason=str(exc))
+            return None
+        return outcome.response.text
 
     @staticmethod
     def _context(subtask: Subtask, results: Mapping[str, SubtaskResult], documents: tuple[Document, ...]) -> str:
@@ -478,6 +507,7 @@ class Orchestrator:
         planner = AssignmentPlanner(complete, self.selector, max_subtasks=self.max_plan_subtasks,
                                     on_rejected=rejected, allowed_actions=self.gate.policy.actions,
                                     workspace_listing=listing, ask_risk=self.roles.risk.configured)
+        res.lessons, planner.notes = self.lessons.for_planner(run_id, PLAN_SUBTASK_ID)
         plan = planner.plan(job)
         if self.roles.plan_verifier.enabled:
             self._audit_plan(run_id, "plan_proposed", route, plan)
@@ -588,9 +618,12 @@ class Orchestrator:
             self._audit(run_id, "no_route", subtask.id, reason=str(exc))
             return
         attempt: Callable[..., str | None]
+        res.lessons, lesson_notes = self.lessons.for_subtask(run_id, subtask.id, subtask.task_type, route.name)
         if self._work is not None and subtask.effective_mode(True) == AGENT_MODE:
             res.mode = AGENT_MODE
             brief = self._brief(subtask, str(gate.payload.get("prompt", subtask.prompt)), results, job.documents)
+            if lesson_notes:
+                brief = Brief(brief.goal, brief.context, brief.done_criteria, notes=lesson_notes)
             res.goal = brief.goal
 
             def attempt(target: Route, final: bool = False) -> str | None:
@@ -604,7 +637,7 @@ class Orchestrator:
 
             def attempt(target: Route, final: bool = False) -> str | None:
                 return self._attempt(run_id, subtask, target, task_prompt, res, breaker, demoted=demoted,
-                                     final=final)
+                                     final=final, notes=lesson_notes)
         self._emit("subtask_started", subtask_id=subtask.id, task_type=subtask.task_type, route=route.name,
                    mode=res.mode, goal=res.goal, reason=res.reason)
 
@@ -628,7 +661,7 @@ class Orchestrator:
 
     def _attempt(
         self, run_id: str, subtask: Subtask, route: Route, task_prompt: str, res: SubtaskResult,
-        breaker: BudgetBreaker, *, demoted: list[str] | None = None, final: bool = False,
+        breaker: BudgetBreaker, *, demoted: list[str] | None = None, final: bool = False, notes: str = "",
     ) -> str | None:
         """Produce and verify on one route with up to max_revisions fix rounds.
 
@@ -641,7 +674,8 @@ class Orchestrator:
         res.route = route.name
         res.reviewer, res.review_status, res.review_notes = None, "not_reviewed", ""
         res.security_reviewer, res.security_status, res.security_notes = None, "not_run", ""
-        prompt = task_prompt
+        worker_prompt = f"{task_prompt}\n\n{notes}" if notes else task_prompt  # approved lessons, worker only
+        prompt = worker_prompt
         grade: str | None = BAD
         for revision in range(self.max_revisions + 1):
             self._audit(run_id, "routed", subtask.id, revision=revision, chain=[r.name for r in chain])
@@ -678,7 +712,7 @@ class Orchestrator:
             if revision == self.max_revisions:
                 grade = BAD
                 break
-            prompt = build_revision_prompt(task_prompt, res.review_notes)
+            prompt = build_revision_prompt(worker_prompt, res.review_notes)
             self._audit(run_id, "revision", subtask.id, route=producer.name, notes=res.review_notes)
         if final and grade is not None:
             self._grade(run_id, self.roster.get(res.route), subtask, res, grade, demoted or [])
@@ -868,7 +902,7 @@ class Orchestrator:
                 grade = BAD
                 break
             current = Brief(brief.goal, build_agent_revision_context(brief.context, res.review_notes),
-                            brief.done_criteria)
+                            brief.done_criteria, notes=brief.notes)
             self._audit(run_id, "revision", subtask.id, route=producer.name, notes=res.review_notes)
         if grade is not None and (final or grade in (GOOD, OK)):
             self._grade(run_id, self.roster.get(res.route), subtask, res, grade, demoted or [])

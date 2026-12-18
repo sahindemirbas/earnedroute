@@ -460,6 +460,86 @@ def _fmt(value: object) -> str:
     return json.dumps(value)
 
 
+def _cmd_lessons(args: argparse.Namespace) -> int:
+    import time
+
+    import yaml
+
+    from .lessons import APPROVED, PENDING, REJECTED, LessonStore
+
+    with Memory(args.db) as memory:
+        store = LessonStore.for_memory(memory)
+        action = args.lessons_command
+        if action == "list":
+            status = None if args.all else APPROVED if args.approved else REJECTED if args.rejected else PENDING
+            rows = store.entries(status)
+            if not rows:
+                print(f"No {status} lessons." if status else "No lessons.")
+                return EXIT_OK
+            header = (f"{'Id':>4}  {'Status':<9} {'Scope':<28} {'Seen':>4} {'Used':>4} {'First':>5} {'After':>5} "
+                      f"{'Failed':>6}  Lesson")
+            print(header)
+            print("-" * len(header))
+            for x in rows:
+                u = x.uses
+                print(f"{x.lesson_id:>4}  {x.status:<9} {x.scope()[:28]:<28} {x.repeats:>4} {x.injected:>4} "
+                      f"{u.get('first_pass', 0):>5} {u.get('after_rejection', 0):>5} {u.get('failed', 0):>6}  "
+                      f"{x.text[:80]}")
+            print("\nSeen: times the candidate was found. Used: times it was added to a brief, then how those "
+                  "subtasks ended\n(accepted first time, accepted after a rejection, failed). These are "
+                  "associations, not proof.")
+            return EXIT_OK
+        if action == "export":
+            text = store.export_yaml()
+            if args.out:
+                Path(args.out).write_text(text, encoding="utf-8")
+                print(f"Wrote {len(store.entries(APPROVED))} approved lesson(s) to {args.out}")
+            else:
+                print(text, end="")
+            return EXIT_OK
+        if action == "import":
+            try:
+                added, updated = store.import_yaml(Path(args.file).read_text(encoding="utf-8"))
+            except (ValueError, yaml.YAMLError) as exc:
+                print(f"error: {args.file}: {' '.join(str(exc).split())}", file=sys.stderr)
+                return EXIT_USAGE
+            print(f"Imported {added} new lesson(s), {updated} already known; all are approved.")
+            return EXIT_OK
+        lesson = store.get(args.id)
+        if lesson is None:
+            print(f"error: no lesson with id {args.id}", file=sys.stderr)
+            return EXIT_USAGE
+        if action == "show":
+            print(f"Lesson {lesson.lesson_id} ({lesson.status}, {lesson.source} extraction)")
+            print(f"Scope: {lesson.scope()}")
+            print(f"Text: {lesson.text}")
+            print(f"Seen {lesson.repeats} time(s); added to {lesson.injected} brief(s): "
+                  + (", ".join(f"{k} {v}" for k, v in sorted(lesson.uses.items())) or "none"))
+            print("Evidence:")
+            for e in store.evidence(lesson.lesson_id):
+                print(f"  run {e['run_id']} subtask {e['subtask_id']} route {e['route']}: {e['notes'][:300]}")
+            print("History:")
+            for e in store.events(lesson.lesson_id):
+                stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["ts"]))
+                print(f"  {stamp}  {e['event']}" + (f": {e['detail']}" if e["detail"] else ""))
+            return EXIT_OK
+        if action == "approve":
+            try:
+                store.set_status(lesson.lesson_id, APPROVED, text=args.edit)
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return EXIT_USAGE
+            approved = store.get(lesson.lesson_id)
+            print(f"Approved lesson {lesson.lesson_id}: {approved.text if approved else ''}")
+        elif action == "reject":
+            store.set_status(lesson.lesson_id, REJECTED)
+            print(f"Rejected lesson {lesson.lesson_id}; it will not be used.")
+        elif action == "remove":
+            store.remove(lesson.lesson_id)
+            print(f"Removed lesson {lesson.lesson_id}.")
+        return EXIT_OK
+
+
 def _cmd_audit(args: argparse.Namespace) -> int:
     with Memory(args.db) as memory:
         run = memory.get_run(args.run_id)
@@ -601,6 +681,30 @@ def build_parser() -> argparse.ArgumentParser:
     feedback.add_argument("--remove", type=int, metavar="ID", help="delete one label by its id")
     feedback.add_argument("--db", default=default_db())
     feedback.set_defaults(func=_cmd_feedback)
+
+    lessons = sub.add_parser("lessons", help="review, approve and share lessons from review rejections")
+    lsub = lessons.add_subparsers(dest="lessons_command", required=True)
+    listing = lsub.add_parser("list", help="list lessons (pending by default)")
+    group = listing.add_mutually_exclusive_group()
+    group.add_argument("--pending", action="store_true", help="candidates waiting for approval (default)")
+    group.add_argument("--approved", action="store_true", help="lessons in use")
+    group.add_argument("--rejected", action="store_true", help="rejected candidates")
+    group.add_argument("--all", action="store_true", help="every lesson")
+    for name, text in (("show", "show one lesson with its evidence and history"),
+                       ("approve", "approve a candidate so later briefs can use it"),
+                       ("reject", "reject a candidate; it is kept but never used"),
+                       ("remove", "delete a lesson and its counts")):
+        cmd = lsub.add_parser(name, help=text)
+        cmd.add_argument("id", type=int)
+        if name == "approve":
+            cmd.add_argument("--edit", metavar="TEXT", help="replace the lesson text before approving")
+    export = lsub.add_parser("export", help="write approved lessons as YAML")
+    export.add_argument("--out", metavar="FILE", help="file to write (default: print)")
+    imp = lsub.add_parser("import", help="add lessons from a YAML file as approved")
+    imp.add_argument("file")
+    for cmd in lsub.choices.values():
+        cmd.add_argument("--db", default=default_db())
+    lessons.set_defaults(func=_cmd_lessons)
 
     smoke = sub.add_parser("smoke", help="one tiny call per enabled route to check account access")
     smoke.add_argument("--roster")

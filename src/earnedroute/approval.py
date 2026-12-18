@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from .lessons import LessonsPolicy, LessonsPolicyError
 from .roles import RolesPolicy, RolesPolicyError
 
 AUTO = "auto"
@@ -187,6 +188,8 @@ class Policy:
     routing: RoutingPolicy = field(default_factory=RoutingPolicy)
     # Effort per role, plan verifier and risk-triggered review (all opt-in, see roles.py).
     roles: RolesPolicy = field(default_factory=RolesPolicy)
+    # Lessons from review rejections, used only after operator approval (lessons.py). Off by default.
+    lessons: LessonsPolicy = field(default_factory=LessonsPolicy)
 
     def mode_for(self, action_type: str) -> str:
         return self.actions.get(action_type, self.default)
@@ -217,11 +220,15 @@ class Policy:
             roles = RolesPolicy.from_dict(data)
         except RolesPolicyError as exc:
             raise PolicyError(str(exc)) from exc
+        try:
+            lessons = LessonsPolicy.from_dict(data.get("lessons"))
+        except LessonsPolicyError as exc:
+            raise PolicyError(str(exc)) from exc
         return cls(actions={str(k): str(v) for k, v in actions.items()}, default=default,
                    pins={str(k): v for k, v in pins.items()}, max_output_tokens=cap, review_max_tokens=review,
                    commands=CommandPolicy.from_dict(data.get("commands")),
                    agent=AgentPolicy.from_dict(data.get("agent")),
-                   routing=RoutingPolicy.from_dict(data.get("routing")), roles=roles)
+                   routing=RoutingPolicy.from_dict(data.get("routing")), roles=roles, lessons=lessons)
 
 
 def load_policy(path: str | Path) -> Policy:

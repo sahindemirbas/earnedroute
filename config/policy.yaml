@@ -38,6 +38,14 @@
 #   min_success_bound  Wilson lower bound (one-sided 95%) of its success rate
 #   probe_every        every Nth eligible subtask tries a demoted route, with
 #                      review on; 0 = off
+#
+# lessons: short rules from review rejections, off by default. A candidate is
+# used only after `earnedroute lessons approve ID`. See docs/lessons.md.
+#   enabled      record candidates and add approved lessons to worker briefs
+#   extract      rule (from the reviewer notes) or model (one short call on
+#                the orchestrator route, charged to the budget)
+#   max_inject   lessons per brief
+#   max_chars    total lesson characters per brief
 default: needs_approval
 actions:
   generate: auto
@@ -81,3 +89,9 @@ routing:
   min_samples: 8
   min_success_bound: 0.7
   probe_every: 0
+
+lessons:
+  enabled: false
+  extract: rule
+  max_inject: 3
+  max_chars: 800

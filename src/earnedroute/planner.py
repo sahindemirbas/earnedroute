@@ -572,13 +572,14 @@ class AssignmentPlanner:
         self.allowed_actions = tuple(sorted(set(allowed_actions) | {"generate"}))
         self.workspace_listing = workspace_listing
         self.ask_risk = ask_risk
+        self.notes = ""  # approved lessons for the orchestrator (lessons.render_for_planner)
 
     def plan(self, job: Job, revision_note: str = "") -> list[Subtask]:
         """Ask for a plan. `revision_note` (from the plan verifier) is appended to the request."""
         if not job.goal.strip():
             raise PlanningError("the orchestrator model needs a goal")
         original = build_assignment_prompt(job, self.selector, self.max_subtasks, self.allowed_actions,
-                                           self.workspace_listing, ask_risk=self.ask_risk) + revision_note
+                                           self.workspace_listing, ask_risk=self.ask_risk) + self.notes + revision_note
         workspace = self.workspace_listing is not None
         prompt = original
         last_error = ""
