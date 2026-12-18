@@ -62,6 +62,9 @@ SCENARIOS = {
             tool_turn(READ),
             tool_turn(("replace_in_file", {"path": "pantry/invoice.py", "old_text": "subtotal - discount_pct",
                                            "new_text": "subtotal * (1 - discount_pct / 100)"})),
+            # The escalated route inherits the workspace, so it also undoes the earlier wrong rounding edit.
+            tool_turn(("replace_in_file", {"path": "pantry/invoice.py", "old_text": "(1 + VAT_RATE), 1)",
+                                           "new_text": "(1 + VAT_RATE), 2)"})),
             tool_turn(TESTS),
             final_turn("discount_pct is a percentage; the discount now divides it by 100. Tests pass."),
         )),
