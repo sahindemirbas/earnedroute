@@ -1,65 +1,19 @@
 # earnedroute
 
-earnedroute is a small Python orchestrator that splits a job across several language models,
-has a model from a different family check each result, and uses a ledger of checked outcomes to
-decide which model gets similar work next time.
+earnedroute is an orchestrator that hands each subtask to the model suited to that role, runs it
+as a tool-using agent, and has a model from a different family verify the result.
 
-Three ideas:
-
-1. **Role roster.** Each route (one provider plus one model) has a tier, a price, a plain-language
-   `use_for` and `avoid`, and the task types it is the default for. There are no numeric
-   capability scores.
-2. **An orchestrator model assigns work by role.** A strong model reads the goal, the roster and a
-   ledger summary, splits the job into subtasks and assigns each one to a route with a brief and a
-   one-line reason. The plan is validated strictly before anything runs.
-3. **An outcome ledger changes future routing.** Every checked result is graded good, ok or bad per
-   route and task type. A route with 3 bad outcomes in its last 4 on a task type is demoted for
-   that task type only.
-
-It runs with no API keys through a deterministic mock provider:
+It runs with no API keys through a scripted mock provider:
 
 ```
 git clone https://github.com/sahindemirbas/earnedroute.git && cd earnedroute
 pip install -e ".[dev]"
-earnedroute run examples/goal_only_job.yaml --mock --yes
-```
-
-Real output of that command (mock mode, so the plan, text, costs and grades are simulated; your
-run id will differ):
-
-<!-- output:goal-run:start -->
-```text
-Run a1b2c3d4e5f6  job: goal-only-briefing  mode: mock
-Note: mock mode, outputs, costs and latencies are simulated, not real model results.
-Status: completed
-Plan: assigned by orchestrator mock-large-a (done), 3 subtasks, planning cost 0.002892 USD
-
-Subtask      Type        Status         Route                Reviewer                   Grade        Cost USD
--------------------------------------------------------------------------------------------------------------
-gather       extraction  done           mock-small-a         mock-small-b (passed)      good         0.000244
-analyse      reasoning   done           mock-large-b         mock-large-a (passed)      good         0.003237
-write        drafting    done           mock-small-a         mock-small-b (passed)      good         0.000306
-
-Assignments:
-  gather: mock-small-a, by orchestrator: roster default for extraction (simulated orchestrator)
-  analyse: mock-large-b, by orchestrator: roster default for reasoning (simulated orchestrator)
-  write: mock-small-a, by orchestrator: roster default for drafting (simulated orchestrator)
-
-Spent: 0.006679 USD of 0.050000 USD budget, budget left: 0.043321 USD
-Model calls: 7 (cap 30)
-Run id: a1b2c3d4e5f6
-Audit trail: earnedroute audit a1b2c3d4e5f6
-```
-<!-- output:goal-run:end -->
-
-The mock path is tested end to end, and CI checks that every output block here matches a fresh
-run. For what is verified against real APIs, see [Live providers](#live-providers).
-
-## Agent demo
-
-```
 python examples/agent_demo/run_demo.py
 ```
+
+Real output of that command, trimmed to the main steps. The model turns are scripted by the mock
+provider; the file edits, the pytest runs and their results are real, and the run works on a
+temporary copy of `examples/agent_demo/workspace`:
 
 <!-- output:agent-demo:start -->
 ```text
@@ -102,68 +56,136 @@ mock-small-a           coding              0    0    1  bad                  act
 ```
 <!-- output:agent-demo:end -->
 
-## Quickstart
+The cheap route claimed success. The reviewer ran the tests itself and rejected the work with the
+failing test as evidence. The revision failed too, so the subtask went to a stronger route, the
+same reviewer passed the fix, and the ledger now holds a bad outcome for the cheap route and a
+good one for the stronger route on coding. CI checks that every output block in this file matches
+a fresh run.
+
+## How it works
+
+```mermaid
+flowchart LR
+    R[Roster] --> O[Orchestrator writes briefs]
+    O --> W[Agent worker in a working copy]
+    W --> V[Reviewer from another family runs the checks]
+    V -- "fail: one revision" --> W
+    V -- "fails again" --> E[Escalate to a stronger route]
+    E --> W
+    V -- "pass" --> L[(Ledger: good / ok / bad)]
+    L -. "demotions" .-> O
+```
+
+1. **Roster.** Each route (one provider plus one model) has a family, a tier, a price, a
+   plain-language `use_for` and `avoid`, and the task types it is the default for. There are no
+   numeric capability scores.
+2. **Orchestrator brief.** For a job with a `workspace:` folder, a strong orchestrator route reads
+   the goal, the roster, a ledger summary and a listing of the folder. It splits the job into
+   subtasks and writes a brief for each (goal, context, done criteria), with a route, a mode
+   (`agent` or `call`) and a one-line reason. The plan is validated strictly before anything runs.
+3. **Agent worker in a working copy.** Each subtask runs as a tool-using agent on its route: it
+   lists, reads, searches and edits files and runs commands from the allow list in `policy.yaml`.
+   The run works on a copy of the workspace under `earnedroute-runs/RUN_ID/` unless you pass
+   `--in-place`. Files changed are found by comparing the folder before and after; the worker's
+   report is a claim, not evidence.
+4. **Verifying reviewer.** A route from a different family runs as an agent in its own throwaway
+   copy of the worker's folder, with read tools and allowed commands only. It gets the brief, the
+   detected file changes and the worker's report, runs the checks itself and returns a structured
+   verdict: met or not met, with evidence, for each done criterion. A pass with a criterion not met
+   counts as a fail. A verdict that cannot be parsed leaves the work unreviewed, not failed.
+5. **Revision and escalation.** A fail gives one revision on the same route with the reviewer's
+   findings, in the same folder. If the work still fails, the route is graded bad and the subtask
+   goes once to a stronger route (`escalate_to`, or the next tier that lists the task type), which
+   continues from the folder as it is.
+6. **Ledger and demotion.** Every verified result is graded good, ok or bad per route and task
+   type. A route with 3 bad outcomes in its last 4 on a task type is demoted for that task type
+   only, and the orchestrator is told.
+
+A plan is rejected if it names an unknown, disabled or unconfigured route, a route demoted for
+that task type (unless pinned), a route other than the pin for a pinned task type, an action that
+is neither `generate` nor declared in `policy.yaml`, an unknown task type or mode, missing or
+cyclic dependencies, or more subtasks than the cap (8 by default). Actions from a plan still go
+through the approval gate. The orchestrator gets the errors and one retry. If the second plan is
+also invalid, or no orchestrator route is available, the goal runs as one subtask on the
+deterministic fallback route for task type `reasoning` (or the job's `task_type`), with a run note
+and a `plan_fallback` audit event. The run fails only when no route can take that task type. Each
+accepted assignment and its reason goes to the audit trail. The orchestrator plans; it does not do
+the work itself.
+
+## Set up your own
 
 The full guide is [docs/setup.md](docs/setup.md). The package is not on PyPI, so install it from
 the git URL (Python 3.10 or later):
 
 ```
 pip install "git+https://github.com/sahindemirbas/earnedroute.git"
-earnedroute init --dir my-router      # roster.yaml, policy.yaml, job.yaml, .env.example, .gitignore
+earnedroute init --dir my-router      # roster, policy, sample jobs, a small workspace job
 cd my-router
-earnedroute run job.yaml --mock --yes # first run, no keys needed
-```
-
-`init` adds and enables live routes for every provider whose key is already set in the
-environment; with no key it writes a mock-only setup. It never writes a key value to a file. The
-sample job declares its subtasks, so the run output shows them assigned `by roster_default` (the
-deterministic fallback) rather than `by orchestrator` as in the goal-only example above.
-
-Then add your own models and go live:
-
-```
+earnedroute run workspace_job.yaml --mock --yes --budget 0.05   # agent mode, no keys needed
 export ANTHROPIC_API_KEY=...          # and/or GEMINI_API_KEY, OPENAI_API_KEY, OLLAMA_HOST
 earnedroute init --force              # re-detects keys; overwrites the files init wrote
-earnedroute roster --check            # validates your edits and explains problems
+earnedroute roster --check            # after editing roster.yaml: validates and explains problems
 earnedroute smoke                     # one tiny call per route: ok, failed (and why) or skipped
-earnedroute run job.yaml --budget 0.20
+earnedroute run workspace_job.yaml --budget 0.20 --max-iterations 40
 earnedroute ledger                    # outcomes per route and task type
 ```
 
-Config is read from the current folder, then `./config/`, then packaged mock-only defaults;
-runs, audit trail and ledger go to `earnedroute.db` unless you pass `--db`.
+`init` writes `roster.yaml`, `policy.yaml`, a single-call `job.yaml`, `workspace_job.yaml` with a
+tiny package under `workspace/` that has one failing test, `.env.example` and `.gitignore`. It
+adds and enables live routes for every provider whose key is already set in the environment; with
+no key it writes a mock-only setup. It never writes a key value to a file. In mock mode the
+scaffolded workspace job shows the flow, but the default mock agents make no edits, so nothing
+gets fixed until you run it on live routes.
 
-## How it works
+An agent run makes many model calls: every tool step of every worker and reviewer is one. Start
+with a small `--budget` and `--max-iterations`, and see the cost guidance in
+[docs/setup.md](docs/setup.md#cost-of-agent-runs).
 
-```mermaid
-flowchart LR
-    G[Job: goal or declared subtasks] --> A{Orchestrator route}
-    A -- "plan: task type, route, brief, reason" --> V[Strict validation]
-    V -- "invalid twice" --> F[Run stops with reasons]
-    V --> W[Worker route]
-    W --> C[Deterministic checks]
-    C --> R[Reviewer from another family]
-    R -- "FAIL: one fix round" --> W
-    R -- "still failing" --> E[Escalate once to a stronger route]
-    R --> L[(Ledger: good / ok / bad)]
-    E --> L
-    L -. "demotions" .-> A
+Config is read from the current folder, then `./config/`, then packaged mock-only defaults; runs,
+audit trail and ledger go to `earnedroute.db` unless you pass `--db`.
+
+## Single-call jobs
+
+A job without `workspace:` is the simple mode: each subtask is one model call that returns text,
+checked by deterministic checks and a one-line verdict from a reviewer of another family. A job
+with declared subtasks uses the route named on a subtask, or the deterministic fallback: a pin in
+`policy.yaml`, then the ledger (demoted routes are skipped), then the roster defaults in tier
+order. A goal-only job is planned by the orchestrator route:
+
+```
+earnedroute run examples/goal_only_job.yaml --mock --yes
 ```
 
-A job with only a goal is planned by the orchestrator route. A job with declared subtasks uses the
-route named on a subtask, or the deterministic fallback: a pin in `policy.yaml`, then the ledger
-(demoted routes are skipped), then the roster defaults in tier order. The orchestrator plans; it
-does not do the work itself.
+Real output of that command (mock mode, so the plan, text, costs and grades are simulated; your
+run id will differ):
 
-A plan is rejected if it names an unknown, disabled or unconfigured route, a route demoted for
-that task type (unless pinned), a route other than the pin for a pinned task type, an action that
-is neither `generate` nor declared in `policy.yaml`, an unknown task type, missing or cyclic
-dependencies, or more subtasks than the cap (8 by default). Actions from a plan still go through
-the approval gate. The orchestrator gets the errors and one retry. If the second plan is also
-invalid, or no orchestrator route is available, the goal runs as one subtask on the deterministic
-fallback route for task type `reasoning` (or the job's `task_type`), with a run note and a
-`plan_fallback` audit event. The run fails only when no route can take that task type. Each
-accepted assignment and its reason goes to the audit trail.
+<!-- output:goal-run:start -->
+```text
+Run a1b2c3d4e5f6  job: goal-only-briefing  mode: mock
+Note: mock mode, outputs, costs and latencies are simulated, not real model results.
+Status: completed
+Plan: assigned by orchestrator mock-large-a (done), 3 subtasks, planning cost 0.002892 USD
+
+Subtask      Type        Status         Route                Reviewer                   Grade        Cost USD
+-------------------------------------------------------------------------------------------------------------
+gather       extraction  done           mock-small-a         mock-small-b (passed)      good         0.000244
+analyse      reasoning   done           mock-large-b         mock-large-a (passed)      good         0.003237
+write        drafting    done           mock-small-a         mock-small-b (passed)      good         0.000306
+
+Assignments:
+  gather: mock-small-a, by orchestrator: roster default for extraction (simulated orchestrator)
+  analyse: mock-large-b, by orchestrator: roster default for reasoning (simulated orchestrator)
+  write: mock-small-a, by orchestrator: roster default for drafting (simulated orchestrator)
+
+Spent: 0.006679 USD of 0.050000 USD budget, budget left: 0.043321 USD
+Model calls: 7 (cap 30)
+Run id: a1b2c3d4e5f6
+Audit trail: earnedroute audit a1b2c3d4e5f6
+```
+<!-- output:goal-run:end -->
+
+The `job.yaml` that `init` writes declares its subtasks, so its run output shows them assigned
+`by roster_default` rather than `by orchestrator`.
 
 ## Roster format
 
@@ -214,11 +236,11 @@ that task type only. The orchestrator is told about demotions, a plan that uses 
 rejected, and the fallback skips it. A pin still wins. `earnedroute ledger --reset` (optionally
 with `--route` and `--task-type`) clears history after you change a prompt or a model version.
 
-`python examples/ledger_demo/run_demo.py` runs one small job four times in mock mode against one
-ledger. A scripted scenario makes the cheap route `mock-small-a` answer wrong whenever a brief asks
-for a Python function. It is rejected, escalated and graded bad three times, the rule demotes it
-for coding, and the fourth run sends coding elsewhere while `mock-small-a` keeps extraction and
-drafting. Real output:
+`python examples/ledger_demo/run_demo.py` runs one small single-call job four times in mock mode
+against one ledger. A scripted scenario makes the cheap route `mock-small-a` answer wrong whenever
+a brief asks for a Python function. It is rejected, escalated and graded bad three times, the rule
+demotes it for coding, and the fourth run sends coding elsewhere while `mock-small-a` keeps
+extraction and drafting. Real output:
 
 <!-- output:ledger-demo:start -->
 ```text
@@ -270,13 +292,15 @@ All outputs, grades and costs above are simulated by the mock provider.
 
 ## Verification and cross-family review
 
-A worker's own claim that it succeeded is never used as evidence. Deterministic checks declared on
-a subtask (tool steps and check functions) run first; a failed check counts as a rejection without
+A worker's own claim that it succeeded is never used as evidence. In agent mode the reviewer is
+itself an agent that runs the checks in its own copy and answers with a structured verdict per
+done criterion, as described above. In single-call mode, deterministic checks declared on a
+subtask (tool steps and check functions) run first; a failed check counts as a rejection without
 spending a review call. Then a route from a different `family` reviews the output and must answer
-with a `VERDICT: PASS` or `VERDICT: FAIL` line; a reply without one counts as a failed review. A
-failed review gets one fix round on the same route with the reviewer's notes. If no route from
-another family is available, the output is marked `unreviewed` and is not graded, rather than being
-reviewed by its own family.
+with a `VERDICT: PASS` or `VERDICT: FAIL` line; a reply without one counts as a failed review. In
+both modes a failed review gets one fix round on the same route with the reviewer's notes. If no
+route from another family is available, the output is marked `unreviewed` and is not graded,
+rather than being reviewed by its own family.
 
 A reply cut off at its `max_tokens` limit (every adapter reports this as `truncated`) is never
 reviewed or graded. The call is retried once on the same route with double the limit, capped by
@@ -288,16 +312,18 @@ and a cut-off plan is retried the same way before the one-subtask fallback.
 
 ## Budget, iteration cap, retry, failover and escalation
 
-- **Budget.** One breaker per run covers every call: planning, work, review, fixes and
-  escalations. Set it in the job file or with `--budget`. Before each call the estimated cost is
-  checked against what is left. If a call costs more than its estimate and spend passes the
-  budget, no further calls are made and the run records the overrun in a note and a
+- **Budget.** One breaker per run covers every call: planning, work, agent tool steps, review,
+  fixes and escalations. Set it in the job file or with `--budget`. Before each call the estimated
+  cost is checked against what is left. If a call costs more than its estimate and spend passes
+  the budget, no further calls are made and the run records the overrun in a note and a
   `budget_overrun` audit event.
-- **Output limits.** A subtask's `max_tokens` defaults to 1500. The orchestrator model sets a
-  limit per subtask in its plan (100 to 4000) sized to the expected output; a declared subtask can
-  set `max_tokens` in the job file. The planning call itself may use 3000 tokens.
-- **Iteration cap.** `max_iterations` in the job, or `--max-iterations`, caps model calls. Hitting
-  the budget or the cap stops the run with status `partial` and the finished subtasks, not a crash.
+- **Output limits.** A single-call subtask's `max_tokens` defaults to 1500. The orchestrator model
+  sets a limit per subtask in its plan (100 to 4000) sized to the expected output; a declared
+  subtask can set `max_tokens` in the job file. The planning call itself may use 3000 tokens. Each
+  agent call uses `agent.max_tokens` from `policy.yaml`.
+- **Iteration cap.** `max_iterations` in the job, or `--max-iterations`, caps model calls for the
+  run; `agent.max_steps` in `policy.yaml` caps the calls of one agent. Hitting the budget or a cap
+  stops the run with status `partial` and the finished subtasks, not a crash.
 - **Retry.** Rate limits, timeouts and server errors are retried up to 3 attempts with exponential
   backoff. A `Retry-After` hint of up to 8 seconds is honoured; a longer one fails over instead.
 - **Failover.** A rejected key, an unconfigured provider or exhausted retries move the call to the
@@ -310,14 +336,16 @@ and a cut-off plan is retried the same way before the one-subtask fallback.
 
 `policy.yaml` maps action types to `auto`, `needs_approval` or `forbidden`. Approval is asked on
 stdin, or given with `--yes` or denied with `--no-approve`; forbidden actions never run. The same
-file holds optional `pins` (task type to route) and `max_output_tokens`, the cap for the retry of
-a reply cut off at its limit.
+file holds optional `pins` (task type to route), `max_output_tokens`, the `commands` rules for
+agents (an allow list that runs without asking, a deny list that never runs, everything else asks
+first, shell syntax only with `allow_shell` and always with approval) and the `agent` limits.
 
 ## Audit trail
 
-Every plan, assignment with its reason, call attempt, check, review verdict, grade, demotion, escalation
-and approval decision is written to SQLite as it happens, so an interrupted run can still be read
-with `earnedroute audit RUN_ID` (add `--json` for machine-readable output).
+Every plan, assignment with its reason, call attempt, agent tool call, check, review verdict,
+grade, demotion, escalation and approval decision is written to SQLite as it happens, so an
+interrupted run can still be read with `earnedroute audit RUN_ID` (add `--json` for
+machine-readable output).
 
 ## Use as a library
 
@@ -339,10 +367,10 @@ with Memory("runs.db") as memory:
 
 ## Food & Beverage supplier review demo
 
-`examples/supplier_review/` checks synthetic supplier invoices and delivery notes against a price
-list. A deterministic tool step finds the anomalies, a worker summarises them and drafts supplier
-emails, a route from another family reviews both, and queuing the emails needs approval. Emails are
-written as local drafts only, never sent.
+`examples/supplier_review/` is a single-call job that checks synthetic supplier invoices and
+delivery notes against a price list. A deterministic tool step finds the anomalies, a worker
+summarises them and drafts supplier emails, a route from another family reviews both, and queuing
+the emails needs approval. Emails are written as local drafts only, never sent.
 
 ```
 python examples/supplier_review/run_demo.py --mock --yes
@@ -391,6 +419,8 @@ a pass or fail and a partial score. It supports `--suite`, `--repeats`, `--strat
 a `--max-cost` hard stop that still writes a partial report. Details are in
 [evals/README.md](evals/README.md).
 
+The eval suites exercise single-call mode only, so agent mode has no measured results.
+
 The smoke suite does not separate the models (in the live run below the cheapest route passed every
 task), so it supports no claim about which strategy is better. The hard suite did not separate them
 either: in a single trial on 2026-12-18 the cheapest route alone passed 23 of 24 hard tasks (24
@@ -428,7 +458,9 @@ APIs with `httpx`, without vendor SDKs. Keys come from `ANTHROPIC_API_KEY`, `OPE
 
 - The Anthropic and Gemini adapters were exercised against the real APIs on 2026-12-17 with the
   four models in `evals/roster_live.yaml`: `gemini-3.5-flash-lite`, `claude-haiku-5-5`,
-  `claude-sonnet-5-5` and `claude-opus-5-5`.
+  `claude-sonnet-5-5` and `claude-opus-5-5`, for plain text calls without tools.
+- Tool-calling request and response shapes are unit-tested against hand-written shapes, not yet
+  against the live APIs.
 - The OpenAI, OpenAI-compatible and Ollama adapters are tested only against hand-written request
   and response shapes.
 - `earnedroute init` key detection and `earnedroute smoke` diagnostics are tested with mocks only.
@@ -446,8 +478,8 @@ These come from running a multi-model agent setup daily for several months.
   fix-up time erased the saving. So each route has a written role, and a ledger of checked
   outcomes per route and task type demotes a route where it keeps failing.
 - A worker reporting "done, tests pass" is not evidence. I learned to check before accepting.
-  Here a model from a different family reviews each output, and accepted work should still be
-  verified independently.
+  Here a model from a different family checks each result, in agent mode by running the checks
+  itself, and accepted work should still be verified independently.
 - Some accounts are not entitled to models the config lists, and that only shows up at call
   time. A run should not stall on it. Availability needs a smoke test, and a failed model should
   hand over to the next one. That is what `earnedroute smoke` and failover are for.
@@ -457,30 +489,41 @@ These come from running a multi-model agent setup daily for several months.
   tokens counted against the limit a large model returned six lines of code. Both looked like model
   failures, and the ledger would have demoted good routes. Now a cut-off reply is detected, retried
   once with a larger limit, and never graded.
+- I gave the reviewer a read-only tool set and assumed it could not change the work it checked.
+  Trying it by hand showed otherwise: an allowed command such as `python` could still write files.
+  So the reviewer now works on its own throwaway copy of the worker's folder.
 
 ## Limitations
 
-- Workers in `earnedroute run` are single model calls. Tool steps are deterministic Python. A
-  tool-using agent worker exists as a separate command (`earnedroute agent`, tried with the mock
-  only so far) and is not yet wired into the orchestrator. Its `run_command` tool runs without a
-  shell, with a timeout and an environment without keys, but it is not a security sandbox.
+- File tools are confined to the workspace, but commands are not: an allowed command such as
+  `python` can read other files on the machine and use the network. `run_command` runs without a
+  shell, with a timeout and an environment without keys, but this is not a sandbox. Use a
+  container or a throwaway machine for untrusted work.
+- Workers run one at a time; there are no parallel workers.
+- Agent mode has only been exercised with the scripted mock provider so far, not with live models.
+- Provider tool-calling request shapes are unit-tested against hand-written shapes, not yet against
+  the live APIs.
+- In mock mode, agents without a script make no edits and the default mock reviewer passes them
+  without running a command, so a mock run of your own workspace job shows the flow, not a result.
 - Ledger grades come from automated checks and a reviewer model, which can be wrong in both
   directions. Demotion is a coarse rule over a short window.
 - The orchestrator's assignments are only as good as the roster texts it reads.
 - The budget cap is checked before each call from an estimate (prompt bytes / 3 input tokens plus
   the full `max_tokens` output), so the last call can overshoot the cap by at most one call's cost.
-- Workers receive only the first 6000 characters of each input document. A longer document is
-  truncated, and the run says so in a note and a `document_truncated` audit event.
+- Single-call workers receive only the first 6000 characters of each input document. A longer
+  document is truncated, and the run says so in a note and a `document_truncated` audit event.
 - The coding evaluation executes model-written code in a subprocess with a timeout. That is not a
   security sandbox.
 - The evaluation task sets are small and written by the repository owner with model assistance; they
-  are not a benchmark. The live hard suite has not been run yet.
+  are not a benchmark. The live hard suite has been run once, in a single trial of one strategy.
 
 ## Roadmap
 
-- Run the hard evaluation suite live with three repeats and publish the raw report.
+- Run agent mode on live routes and publish the run.
+- Run the hard evaluation suite live with three repeats and all strategies, and publish the raw
+  report.
 - Let a demoted route earn its way back through occasional probe assignments.
-- Tool-using workers behind the same budget, review and ledger.
+- Run independent subtasks in parallel workers.
 
 ## Licence
 

@@ -1,4 +1,5 @@
-"""earnedroute: a role roster, an orchestrator model that assigns work by role, and an outcome ledger
+"""earnedroute: a role roster, an orchestrator model that writes a brief per subtask, workers that run as
+tool-using agents (or single model calls), cross-family verifying review, and an outcome ledger
 that changes future routing."""
 
 __version__ = "0.2.0"

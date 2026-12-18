@@ -22,8 +22,10 @@ cd my-router
 earnedroute run job.yaml --mock --yes
 ```
 
-`init` writes `roster.yaml`, `policy.yaml`, a sample `job.yaml`, `.env.example` and a
-`.gitignore` that ignores `.env` and the SQLite database. It looks at the environment: for every
+`init` writes `roster.yaml`, `policy.yaml`, a sample single-call `job.yaml`, a small workspace job
+(`workspace_job.yaml` and a tiny package under `workspace/` with one failing test, see section 5),
+`.env.example` and a `.gitignore` that ignores `.env`, the SQLite database and `earnedroute-runs/`.
+It looks at the environment: for every
 provider whose key is set (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, ...) it adds and enables the
 matching routes. With no key you get a mock-only setup that runs at once. It never writes a key
 value to any file, and it does not overwrite existing files unless you pass `--force`.
@@ -124,7 +126,104 @@ grade it. It retries once on the same route with double the limit, up to `max_ou
 the limit, and the ledger is left alone, so a limit that was too small does not demote a good
 route.
 
-## 5. Check access, then the first live run
+## 5. Workspace jobs: agent workers
+
+A job with a `workspace:` folder runs its subtasks as tool-using agents. The smallest job gives
+only a goal; the orchestrator route reads a listing of the folder and writes a brief per subtask:
+
+```yaml
+name: menu-line-total-fix
+goal: >
+  The test suite of the menu package fails. Find the bug in the package code, fix it
+  without changing the tests, and make python3 -m pytest -q pass.
+task_type: coding        # used if the plan falls back to one subtask
+workspace: workspace     # relative to the job file
+budget_usd: 0.10
+max_iterations: 40
+```
+
+You can also declare the subtasks yourself. Each one may set `mode` (`agent`, the default in a
+workspace job, or `call` for one model call that returns text), a `context` and a `done` list:
+
+```yaml
+subtasks:
+  - id: fix_total
+    task_type: coding
+    mode: agent
+    prompt: Fix the line total in menu/prices.py without changing the tests.
+    context: menu/prices.py computes order line totals; tests/ holds the tests.
+    done:
+      - python3 -m pytest -q exits 0
+      - no file under tests/ was changed
+```
+
+Write done criteria the reviewer can check itself: a command and its expected result, a file that
+must or must not change, a value in an output file. The reviewer agent runs in its own throwaway
+copy of the worker's folder with read tools and allowed commands, gets the brief, the list of files
+the worker changed (found by comparing the folder before and after) and the worker's report, and
+returns met or not met with evidence for each criterion. A worker that fails review gets one
+revision with the findings; if that fails too, a stronger route continues from the same folder.
+
+### Working copy, `--in-place` and `--runs-dir`
+
+By default your folder is not changed. The run copies the workspace to
+`earnedroute-runs/RUN_ID/workspace` (version control folders, virtual environments and caches are
+left out), all subtasks work there one after another, and the run summary lists the files changed
+against the original. Review the copy and take what you want to keep.
+
+```
+earnedroute run workspace_job.yaml --budget 0.10                      # working copy
+earnedroute run workspace_job.yaml --budget 0.10 --runs-dir /tmp/runs   # copies made elsewhere
+earnedroute run workspace_job.yaml --budget 0.10 --in-place             # agents edit the folder itself
+earnedroute run job.yaml --workspace ./other-folder                     # override the job's workspace
+```
+
+Use `--in-place` only on a folder under version control, so you can see and undo what the agents
+did.
+
+### Commands and approval
+
+Agents run commands through the `run_command` tool, without a shell, with a timeout and with an
+environment that drops variables that look like secrets. The rules are in `policy.yaml`:
+
+```yaml
+commands:
+  allow: [python, python3, pytest, ruff, ls, cat, git status, git diff]  # run without asking
+  deny: [sudo, su, doas, dd, mkfs, shutdown, reboot, poweroff, halt]    # always refused
+  allow_shell: false   # if true, shell syntax (pipes, ;, >) is allowed, always with approval
+  timeout_s: 60
+  env_allow: []        # extra environment variables to pass through
+```
+
+Entries in `allow` are command prefixes matched on whole words. Any other command needs approval:
+you are asked on stdin, `--yes` approves and `--no-approve` refuses. The reviewer gets the same
+command rules but no file-writing tools. Keep the allow list short: every entry is a program that
+can do anything your user account can (see Limitations below).
+
+### Agent limits in `policy.yaml`
+
+```yaml
+agent:
+  max_steps: 20          # model calls per agent (worker or reviewer)
+  context_chars: 60000   # above this, older tool results in the history are shortened
+  max_tokens: 2048       # output limit of each agent model call
+```
+
+### Cost of agent runs
+
+An agent run makes many model calls: the plan, every step of every worker, every step of every
+reviewer, a revision and possibly an escalation. Each step resends the history so far, so input
+tokens grow with the number of steps. Three limits bound it, and the run stops with status
+`partial` at whichever comes first:
+
+- `--budget` (or `budget_usd` in the job): the USD cap for every call in the run.
+- `--max-iterations` (or `max_iterations` in the job): the cap on model calls for the run.
+- `agent.max_steps` in `policy.yaml`: the cap on model calls of one agent.
+
+Start with a small budget, for example `--budget 0.10 --max-iterations 30`, read the summary and
+`earnedroute audit RUN_ID`, and raise the limits once you know what a typical run of your job costs.
+
+## 6. Check access, then the first live run
 
 ```
 export ANTHROPIC_API_KEY=...   # or put keys in .env and load it in your shell
@@ -146,7 +245,7 @@ earnedroute run job.yaml --budget 0.20
 If anything in the policy needs approval you are asked on stdin; `--no-approve` rejects all such
 actions, `--yes` approves them.
 
-## 6. Read the ledger
+## 7. Read the ledger
 
 ```
 earnedroute ledger              # good, ok, bad and the last 4 outcomes per route and task type
@@ -158,11 +257,23 @@ earnedroute ledger --reset --route my-gateway-small --task-type coding
 Reset a route's history after you change its model version or the prompts, so old outcomes do
 not keep it demoted.
 
-## 7. Use it from Python
+## 8. Use it from Python
 
 See `examples/library_usage.py`: load a roster with `load_roster(find_config("roster"))`, build
 providers with `build_providers(roster)`, run a job with `Orchestrator(...).run(parse_job(...))`
 and read outcomes with `Ledger(memory).rows()`.
+
+## Limitations
+
+- File tools are confined to the workspace, but commands are not: an allowed command such as
+  `python` can read other files on the machine and use the network. This is not a sandbox. Use a
+  container or a throwaway machine for untrusted work.
+- Workers run one at a time; there are no parallel workers.
+- Agent mode has only been exercised with the scripted mock provider so far, not with live models.
+- Provider tool-calling request shapes are unit-tested against hand-written shapes, not yet against
+  the live APIs.
+- In mock mode, agents without a script make no edits and the default mock reviewer passes them
+  without running a command, so a mock run of your own workspace job shows the flow, not a result.
 
 ## What has not been verified
 

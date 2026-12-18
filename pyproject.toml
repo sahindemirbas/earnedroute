@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "earnedroute"
 version = "0.2.0"
-description = "Multi-model orchestration with a role roster, model-assigned routes, cross-family review and an outcome ledger."
+description = "Multi-model orchestration: a role roster, model-written briefs, tool-using agent workers, cross-family verifying review and an outcome ledger."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

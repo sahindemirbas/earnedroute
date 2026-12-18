@@ -1,4 +1,4 @@
-"""Command line interface: run, agent, roster, ledger, smoke, audit."""
+"""Command line interface: run, agent, roster, ledger, smoke, init, audit."""
 
 from __future__ import annotations
 
@@ -438,7 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"earnedroute {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    run = sub.add_parser("run", help="run a job file")
+    run = sub.add_parser("run", help="run a job file (agent workers if it has a workspace, else single calls)")
     run.add_argument("job", help="path to a job YAML file")
     run.add_argument("--mock", action="store_true", help="use the deterministic mock provider only")
     run.add_argument("--budget", type=float, help="run budget in USD (overrides the job file)")
@@ -499,7 +499,7 @@ def build_parser() -> argparse.ArgumentParser:
     smoke.add_argument("--mock", action="store_true", help="use the mock provider")
     smoke.set_defaults(func=_cmd_smoke)
 
-    init = sub.add_parser("init", help="write a working project folder (roster, policy, sample job)")
+    init = sub.add_parser("init", help="write a project folder (roster, policy, sample jobs, a workspace job)")
     init.add_argument("--dir", default=".", help="target folder (default: current folder)")
     init.add_argument("--force", action="store_true", help="overwrite existing files")
     init.add_argument("--mock-only", action="store_true", help="ignore keys in the environment")
