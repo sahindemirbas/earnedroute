@@ -24,3 +24,15 @@ jobs:
         run: python -m pytest -q
       - name: README output blocks are current
         run: python scripts/update_readme.py --check
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tooling
+        run: python -m pip install build
+      - name: Build sdist and wheel, install the wheel in a clean venv, run the CLI and a --mock smoke
+        run: bash scripts/package_check.sh
