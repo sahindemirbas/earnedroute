@@ -22,18 +22,36 @@ Options of `earnedroute dashboard`: `--db` (default `earnedroute.db` or `$EARNED
 
 The page polls the server every 5 seconds.
 
+To open a run directly, add its id to the address: `http://127.0.0.1:8788/dashboard#run=RUN_ID`. Clicking a run updates the address the same way, so the link can be copied.
+
+![Dashboard on the demo database](img/dashboard.png)
+
+A dark version follows the system setting: [dashboard-dark.png](img/dashboard-dark.png).
+
+## Demo data
+
+`scripts/dashboard_demo.py` builds a database with the interesting cases, all on the mock provider (no API keys, no network): a workspace job whose first route is rejected by the reviewer and escalated, with a high risk level and check receipts; a planned job that runs in parallel with a plan verification verdict; small jobs that add ledger evidence; proxy requests; a pending and an approved lesson.
+
+```
+python scripts/dashboard_demo.py demo
+earnedroute dashboard --db demo/dashboard-demo.db
+# then open http://127.0.0.1:8788/dashboard#run=fix-calc
+```
+
+The screenshots in `docs/img` come from this database.
+
 ## What it shows
 
-- Header: mode (mock or live; mock mode is marked "simulated, no real model calls"), budget spent and left, the number of runs and proxy requests. Under `serve` the budget is the server's own; under `earnedroute dashboard` it is the budget of the newest run.
+- Header: mode (mock or live; mock mode is marked "simulated, no real model calls") and cards for budget spent, budget left, the number of runs and proxy requests. Under `serve` the budget is the server's own; under `earnedroute dashboard` it is the budget of the newest run.
 - Runs: every run in the database, newest first, with status, number of subtasks, cost and duration.
-- Proxy requests: every request the proxy recorded, newest first, with status, the model the client asked for, the route used and why, escalation, tokens, cost and duration.
-- Run detail (click a run or a request): per subtask the route and why it was chosen (who assigned it, the reason, the difficulty bucket and its signals, the bucket evidence, the probe marker), the risk level and review depth, reviewers and verdicts, security review, escalations, checks, ledger grades, merge conflicts, cost and model calls. Then the plan verification verdicts, merge conflicts, check receipts and the full audit event timeline (the first 500 events).
-- Ledger: good, ok and bad counts per route and task type with a small bar, the recent grades, the demoted state, the evidence per difficulty bucket and the feedback labels.
+- Ledger, next to the runs: good, ok and bad counts per route and task type with a small bar and the demoted state. The evidence per difficulty bucket and the feedback labels are folded under it.
+- Run detail (click a run or a request): the run figures in a compact grid, then one card per subtask that reads left to right: the task type and difficulty, the route it was assigned to and why, the reviewer and its verdicts with the findings, the escalation chain of routes, and the cost. Small labels under the card show the risk level, the review depth, the checks, the probe marker, merge conflicts, ledger grades and approval, only when present. Then the plan verification verdicts, merge conflicts and check receipts as compact rows, and the audit event timeline (the first 500 events), folded by default, with each event's fields as labels.
+- Proxy requests: every request the proxy recorded, newest first, with status, the model the client asked for, the route used and why, escalation, tokens and cost.
 - Lessons: pending and approved lessons with how often each was seen, how often it was used and the outcomes when used.
 
-A section with no data shows a short note instead.
+A section with no data shows a short note instead. Wide tables scroll sideways inside their card on a narrow window.
 
-Token counts are shown for proxy requests. Job subtasks do not record token counts, so the run detail says so.
+Token counts are shown for proxy requests. Job subtasks do not record token counts.
 
 ## Receipts
 
