@@ -163,6 +163,9 @@ def check_resumable(state: RunState | None, run: dict[str, Any] | None, *, roste
     if run["status"] == "completed":
         raise ResumeRefused("the run completed; there is nothing to resume")
     warnings = []
+    if run["status"] == "running":  # no final record: the process was killed (SIGKILL, power loss, crash)
+        warnings.append("the earlier process did not finish cleanly (the run was still marked running); "
+                        "subtasks without a stored result restart from their beginning")
     changed = [name for name, old, new in (("roster", state.roster_hash, roster_hash),
                                             ("policy", state.policy_hash, policy_hash)) if old != new]
     if changed:

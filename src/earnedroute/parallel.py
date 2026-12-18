@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .budget import BudgetExceeded, IterationLimitReached
+from .providers.base import ToolCall
 from .workcopy import copy_tree, diff_snapshots, tracked_snapshot
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -109,7 +110,38 @@ def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
             base = tracked_snapshot(work.path)
             return IsolatedCopy(copy_tree(work.path, tmp / "workspace"), base)
 
+    # Route assignment (learned routing, the probe counter) happens in submission order, so a run gives the
+    # same assignments whatever the thread timing. A subtask that ends without assigning releases its turn.
+    submitted: list[str] = []
+    assigned: set[str] = set()
+    turn = threading.Condition()
+    plain_assign = orch._assign
+
+    def release_turn(sid: str) -> None:
+        with turn:
+            assigned.add(sid)
+            turn.notify_all()
+
+    def ordered_assign(run_id_: str, subtask: Subtask, *args: Any, **kwargs: Any) -> Any:
+        with turn:
+            if subtask.id in submitted:
+                before = submitted[:submitted.index(subtask.id)]
+                turn.wait_for(lambda: all(s in assigned for s in before))
+            try:
+                return plain_assign(run_id_, subtask, *args, **kwargs)
+            finally:
+                assigned.add(subtask.id)
+                turn.notify_all()
+
+    orch._assign = ordered_assign  # type: ignore[method-assign]
+
     def task(subtask: Subtask, iso: IsolatedCopy | None) -> None:
+        try:
+            run_task(subtask, iso)
+        finally:
+            release_turn(subtask.id)
+
+    def run_task(subtask: Subtask, iso: IsolatedCopy | None) -> None:
         res = results[subtask.id]
         if iso is None or work is None:
             orch._run_subtask(run_id, job, subtask, results, breaker, sub_demoted[subtask.id], sub_notes[subtask.id])
@@ -120,7 +152,13 @@ def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
             try:
                 orch._run_subtask(run_id, job, subtask, results, breaker, sub_demoted[subtask.id],
                                   sub_notes[subtask.id])
-            finally:
+            except BaseException:
+                # A stop (budget, interrupt) mid-subtask: its half-done files are dropped with the copy, so the
+                # run's working copy stays as the last finished subtask left it and resume can restart it.
+                _local.work = None
+                orch._audit(run_id, "isolated_copy_dropped", subtask.id, reason="the subtask did not finish")
+                raise
+            else:
                 _local.work = None
                 with merge_lock:
                     clash = _merge(work.path, iso)
@@ -130,51 +168,69 @@ def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
                                  "finished first; this subtask's changes were not merged")
                     orch._audit(run_id, "merge_conflict", subtask.id, files=clash)
                 else:
+                    merged.add(subtask.id)
                     orch._audit(run_id, "isolated_copy_merged", subtask.id)
         finally:
             shutil.rmtree(iso.path.parent, ignore_errors=True)
 
     breaker.reserve_in_flight = True
+    merged: set[str] = set()
     finished: set[str] = set()
     started: set[str] = set()
     running: dict[Future[None], str] = {}
     stop: BaseException | None = None
+    interrupted = False
     try:
         with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="earnedroute-subtask") as pool:
-            while True:
-                skipped = False
-                if stop is None and not breaker.tripped:
-                    for subtask in plan:
-                        if len(running) >= max_workers:
-                            break
-                        if subtask.id in started or not all(d in finished for d in subtask.depends_on):
-                            continue
-                        started.add(subtask.id)
-                        # Same hook as the sequential loop: a subtask reloaded on resume, or one whose
-                        # pre-check already passes, needs no worker. The pre-check runs commands in the
-                        # run's working copy, so no merge may happen while it runs.
-                        with merge_lock:
-                            skip = orch._before_subtask(run_id, plan, plan_source, subtask, results)
-                        if skip:
-                            finished.add(subtask.id)
-                            skipped = True
-                            continue
-                        running[pool.submit(task, subtask, isolate(subtask))] = subtask.id
-                if not running:
-                    if skipped:
-                        continue  # a skipped subtask may have unblocked its dependants
-                    break
-                done, _ = wait(running, return_when=FIRST_COMPLETED)
-                for future in sorted(done, key=lambda f: [s.id for s in plan].index(running[f])):
-                    sid = running.pop(future)
-                    exc = future.exception()
-                    if exc is None:
-                        finished.add(sid)
-                        orch._finish_subtask(run_id, results[sid])
-                    else:  # a budget or iteration stop (STOP_EXCEPTIONS) or a bug: start nothing new
-                        stop = stop or exc
+            try:
+                while True:
+                    skipped = False
+                    if stop is None and not breaker.tripped:
+                        for subtask in plan:
+                            if len(running) >= max_workers:
+                                break
+                            if subtask.id in started or not all(d in finished for d in subtask.depends_on):
+                                continue
+                            started.add(subtask.id)
+                            # Same hook as the sequential loop: a subtask reloaded on resume, or one whose
+                            # pre-check already passes, needs no worker. The pre-check runs commands in the
+                            # run's working copy, so no merge may happen while it runs.
+                            with merge_lock:
+                                skip = orch._before_subtask(run_id, plan, plan_source, subtask, results)
+                            if skip:
+                                finished.add(subtask.id)
+                                skipped = True
+                                continue
+                            with turn:
+                                submitted.append(subtask.id)
+                            running[pool.submit(task, subtask, isolate(subtask))] = subtask.id
+                    if not running:
+                        if skipped:
+                            continue  # a skipped subtask may have unblocked its dependants
+                        break
+                    done, _ = wait(running, return_when=FIRST_COMPLETED)
+                    for future in sorted(done, key=lambda f: [s.id for s in plan].index(running[f])):
+                        sid = running.pop(future)
+                        exc = future.exception()
+                        if exc is None:
+                            finished.add(sid)
+                            orch._finish_subtask(run_id, results[sid])
+                        else:  # a budget or iteration stop (STOP_EXCEPTIONS) or a bug: start nothing new
+                            stop = stop or exc
+            except KeyboardInterrupt:
+                # The pool waits for running subtasks on exit: make each stop at its next model call.
+                breaker.tripped = breaker.tripped or "the run was interrupted"
+                interrupted = True
+        if interrupted:  # record subtasks that ended while the pool shut down, then stop the run
+            order = [s.id for s in plan]
+            for future, sid in sorted(running.items(), key=lambda item: order.index(item[1])):
+                if future.exception() is None:
+                    finished.add(sid)
+                    orch._finish_subtask(run_id, results[sid])
+            raise KeyboardInterrupt
     finally:
         orch.on_event = on_event
+        del orch._assign  # back to the class method
         for subtask in plan:  # notes and demotions in declared order, so output is deterministic
             for note in sub_notes[subtask.id]:
                 notes.append(note)
@@ -183,3 +239,37 @@ def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
                 notes.append(f"subtask {subtask.id}: {results[subtask.id].error}")
     if stop is not None:
         raise stop
+    if work is not None:
+        _merge_checks(orch, run_id, plan, results, work.path, merged)
+
+
+def _merge_checks(orch: Orchestrator, run_id: str, plan: list[Subtask], results: dict[str, SubtaskResult],
+                  root: Path, merged: set[str]) -> None:
+    """Re-run, on the merged working copy, the commands that passed for subtasks reviewed in an isolated copy.
+
+    Their receipts hash the isolated copy, which is never the final tree once other subtasks merge too. The
+    merge checks are receipts of kind merge_check against the merged files (docs/parallel-and-sandbox.md).
+    """
+    from .receipts import PASSED, PendingCheck, record_commands
+    from .tools import build_toolset
+    from .workcopy import throwaway_copy
+
+    todo: list[tuple[str, str]] = []
+    for subtask in plan:
+        if subtask.id not in merged or results[subtask.id].status not in ("done", "unreviewed"):
+            continue
+        for receipt in orch.receipt_store.for_run(run_id, subtask.id):
+            key = (subtask.id, receipt.command)
+            if receipt.state == PASSED and receipt.kind == "review_command" and key not in todo:
+                todo.append(key)
+    for sid, command in todo:
+        pending: list[PendingCheck] = []
+        with throwaway_copy(root) as copy:
+            toolset = record_commands(build_toolset(copy, commands=orch.gate.policy.commands, gate=orch.gate,
+                                                    subtask_id=sid, read_only=True), copy, pending)
+            toolset.execute(ToolCall(f"merge-check-{sid}", "run_command", {"command": command}))
+        for receipt in orch._store_checks(run_id, sid, "merge_check", None, pending):
+            if receipt.state != PASSED:
+                orch._audit(run_id, "merge_check_failed", sid, command=command, state=receipt.state)
+                results[sid].review_notes = ((results[sid].review_notes or "") + f" After the merge, `{command}` "
+                                             f"was {receipt.state} on the combined files.").strip()
