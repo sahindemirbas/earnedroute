@@ -1,4 +1,4 @@
-"""Command line interface: run, agent, roster, ledger, smoke, init, audit."""
+"""Command line interface: run, agent, roster, ledger, smoke, init, audit, serve."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import signal
 import sqlite3
 import sys
 import uuid
@@ -433,6 +434,56 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    from .proxy import TOKEN_ENV, Proxy, ServeConfigError, is_local, load_serve_config, make_server
+
+    token = os.environ.get(TOKEN_ENV) or None
+    if not is_local(args.host) and not token:
+        print(f"error: binding to {args.host} needs an access token: set {TOKEN_ENV} (clients send it as "
+              "a Bearer token)", file=sys.stderr)
+        return EXIT_USAGE
+    if args.budget < 0:
+        print("error: --budget must not be negative", file=sys.stderr)
+        return EXIT_USAGE
+    policy_path = find_config("policy", args.policy)
+    roster = load_roster(find_config("roster", args.roster))
+    policy = load_policy(policy_path)
+    providers, skipped = build_providers(roster, mock=args.mock)
+    mode = "mock" if args.mock else "live"
+    if not providers:
+        hint = "; ".join(f"{k}: {v}" for k, v in skipped.items()) or "no enabled routes"
+        print(f"error: no route can run in {mode} mode ({hint})", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        proxy = Proxy(roster, providers, policy=policy, config=load_serve_config(policy_path), db_path=args.db,
+                      budget_usd=args.budget, mode=mode)
+        server = make_server(proxy, args.host, args.port, token=token, quiet=args.quiet)
+    except ServeConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    host, port = server.server_address[:2]
+    print(f"earnedroute serve: http://{host}:{port}/v1  mode: {mode}  budget: {args.budget:.6f} USD  "
+          f"verify: {proxy.config.verify}  auth: {'token' if token else 'none (local only)'}")
+    print(f"Run id: {proxy.run_id}  audit trail: earnedroute audit {proxy.run_id} --db {args.db}")
+    for name, why in skipped.items():
+        print(f"  skipped route {name}: {why}")
+    sys.stdout.flush()
+
+    def stop(signum, frame):  # SIGTERM stops the server cleanly, the same as Ctrl-C
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        proxy.finish()
+        print(f"Stopped. Spent {proxy.breaker.spent_usd:.6f} USD in {proxy.breaker.iterations} model calls.")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="earnedroute", description=__doc__)
     parser.add_argument("--version", action="version", version=f"earnedroute {__version__}")
@@ -512,6 +563,18 @@ def build_parser() -> argparse.ArgumentParser:
     audit.add_argument("--db", default=default_db())
     audit.add_argument("--json", action="store_true")
     audit.set_defaults(func=_cmd_audit)
+
+    serve = sub.add_parser("serve", help="local OpenAI-compatible proxy that routes each request (docs/proxy.md)")
+    serve.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1; any other "
+                       "needs EARNEDROUTE_SERVE_TOKEN)")
+    serve.add_argument("--port", type=int, default=8787, help="port (default 8787, 0 for any free port)")
+    serve.add_argument("--budget", type=float, default=1.0, help="server-wide budget in USD (default 1.0)")
+    serve.add_argument("--roster", help="role roster YAML (default: ./roster.yaml, ./config/, packaged)")
+    serve.add_argument("--policy", help="policy YAML with the optional serve section (default: discovery)")
+    serve.add_argument("--mock", action="store_true", help="use the deterministic mock provider only")
+    serve.add_argument("--db", default=default_db(), help="SQLite file for the audit log and the ledger")
+    serve.add_argument("--quiet", action="store_true", help="do not log one line per request to stderr")
+    serve.set_defaults(func=_cmd_serve)
     return parser
 
 
