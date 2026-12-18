@@ -1,0 +1,141 @@
+# Check receipts, check states, pre-check and resume
+
+This page covers four related features:
+
+- check receipts, which bind a passing check to the files it ran against
+- check outcome states, which keep "could not run" apart from "failed"
+- the pre-check, which skips a worker when the work is already done
+- `earnedroute resume`, which continues a run that stopped half way
+
+## Check receipts
+
+A receipt is written for every check that counts toward acceptance in a workspace job:
+
+- every command the reviewer agent runs with `run_command`
+- every pre-check command (see below)
+
+Each receipt records:
+
+- the command
+- the outcome state and the exit code (none when the command did not run)
+- the reason, when the check did not pass
+- a sha256 digest of the output (the output itself stays in the audit trail)
+- the start and end time
+- the route that ran it (the reviewer route, or none for a pre-check)
+- the tree hash of the working tree the command ran against
+
+The tree hash is a sha256 over the sorted relative paths and file contents of the folder. It skips the same folders that working copies skip (`.git`, `.venv`, `node_modules`, `__pycache__`, tool caches and so on). Empty folders do not count. Symlinks are hashed by their target text.
+
+Receipts are stored in the `check_receipts` table. The receipts of one run form a chain: each receipt carries the hash of the one before it. Each receipt hash is authenticated with an HMAC-SHA256 under a per-installation key.
+
+### The key file
+
+The key is created on first use, next to the database, as `<database>.receipts-key`. With the default database that is `earnedroute.db.receipts-key`. It is written with owner-only permissions (0600). It is never printed. `*.receipts-key` is in `.gitignore`. An in-memory database uses a key that lives only as long as the process.
+
+If the key file is lost, every existing receipt verifies as tampered, because the HMACs can no longer be checked.
+
+### Commands
+
+```
+earnedroute receipts <run_id> [--db PATH] [--json]
+earnedroute receipts <run_id> --verify [--workspace PATH] [--db PATH] [--json]
+```
+
+The first form lists the receipts. The second recomputes the chain and the HMACs. When a workspace is given, or the run has a known working copy, it also recomputes the tree hash. Each receipt is reported as:
+
+- `valid`: the record is intact and, when a tree was checked, the tree is the one the check ran against
+- `stale`: the record is intact but files changed since the check ran
+- `tampered`: a stored field does not match the receipt hash, the HMAC does not match, or the chain is broken (a receipt was removed, added or reordered)
+
+Exit codes: 0 when all receipts are valid, 3 when at least one is stale and none is tampered, 4 when at least one is tampered.
+
+### Example
+
+```
+$ earnedroute receipts r1
+Run r1: 1 check receipt(s)
+    1  s0  review_command  passed  exit 0  b-small  tree 3f2a9c0d41b7  $ python3 check.py
+
+$ earnedroute receipts r1 --verify
+Run r1: verifying 1 receipt(s) against earnedroute-runs/r1/workspace
+    1  valid    s0  passed  $ python3 check.py
+       record intact; the tree is the one that was checked
+```
+
+After someone edits `calc.py` in the working copy, the same command reports `stale` and exits 3.
+
+### Stale evidence in the run result
+
+At the end of a workspace run, the last passing receipt of the last accepted subtask is compared with the final working copy. `RunResult.evidence` is `current` when they match and `stale` when they do not. When it is stale, a note is added to the run result and an `evidence_stale` event to the audit trail: the final files were not the ones that were checked. `evidence` is empty when there is no passing receipt to compare.
+
+### What a receipt proves, and what it does not
+
+A valid receipt shows two things:
+
+- the local record of the check was not edited, removed or reordered after it was written, by someone who did not have the key
+- the files now in the workspace are byte for byte the files the check ran against (when the tree is checked)
+
+It does not show:
+
+- anything to a third party. The key lives on the same machine as the database. Anyone who can read the key can write new receipts that verify. This is integrity of a local record, not a signature.
+- that the command tested the right thing. A receipt says `python3 check.py` exited 0 on this tree, not that `check.py` is a good test.
+- that the output was what the digest suggests if the output is gone. Only the digest is stored in the receipt.
+- anything about files the tree hash skips (for example a changed `.venv`).
+
+## Check outcome states
+
+Every check has one of four states:
+
+- `passed`: the command ran and exited 0
+- `failed`: the command ran and exited with another code
+- `blocked`: policy or approval stopped it (command refused, denied, not approved)
+- `not_executed`: it could not run (program missing, timeout, environment error, unreadable result)
+
+The concrete reason is kept on the receipt and in the audit trail.
+
+Only `passed` and `failed` are evidence about the work. Before this change a reviewer whose commands were all refused or timed out still returned a verdict, and that verdict graded the worker route in the ledger. Now, when none of the reviewer's commands ran and at least one was stopped, the verdict is set aside: the subtask's `review_status` is `blocked` or `not_executed`, the subtask is `unreviewed`, no ledger outcome is recorded, and a `review_skipped` event says why. When at least one command did run, the reviewer's verdict counts as before. Reviews that ran no command at all are unchanged.
+
+## Pre-check
+
+Set `precheck: true` in the policy (default `false`). For a workspace subtask in agent mode whose done criteria are all command criteria (`` `cmd` exits 0 `` or `cmd exits 0`), earnedroute runs those commands once, on a throwaway copy of the working copy, before any worker is called.
+
+- All pass: the subtask gets status `precheck_passed`. No worker ran, no model was called, nothing was spent and no ledger outcome is recorded. Dependents may use it like a `done` subtask.
+- Any fails: the worker runs as usual.
+- Any is blocked or not executed: the reason is kept on the receipt, in the `precheck` audit event and in the subtask's review notes, and the worker runs as usual. A pre-check that could not run is never counted as a pass.
+
+Pre-check commands go through the same command policy as the reviewer's commands.
+
+## Resume
+
+```
+earnedroute resume <run_id> [--budget USD] [--max-iterations N]
+                   [--allow-config-change] [--accept-workspace-changes]
+                   [--mock] [--yes | --no-approve] [--roster PATH] [--policy PATH] [--db PATH] [--json]
+```
+
+At run start earnedroute stores the job, a hash of the roster and of the policy, the iteration cap and the working copy location (`run_state` table). After every finished subtask it stores the full subtask result and the tree hash of the working copy (`subtask_state` table). The plan, once made, is stored too, so a resumed run does not plan again.
+
+On resume:
+
+- subtasks that finished with `done`, `unreviewed` or `precheck_passed` are reloaded from the database and not run again
+- every other subtask runs, including one that was interrupted half way, which starts again from its beginning
+- the run keeps its run id, a `run_resumed` event is written and `RunResult.resumed` is true
+- spent money and model calls carry over. The budget is what the run had left; `--budget` adds that many dollars on top. `--max-iterations` adds that many calls to the cap.
+
+### Guards
+
+Resume refuses, with a message and exit code 2, when:
+
+- the run completed
+- the run is unknown, or was started by an older version that stored no run state
+- the roster or the policy changed since the run started. `--allow-config-change` continues with the current files and adds a note to the result.
+- the working copy of a workspace run is gone
+- the working copy's tree hash differs from the hash recorded after the last finished subtask. `--accept-workspace-changes` continues on the changed files and adds a note to the result.
+
+## Limitations
+
+- Receipts cover reviewer commands and pre-check commands. Worker commands and deterministic check functions of call-mode subtasks get no receipt.
+- The tree hash reads every file in the working copy, once per check. On large trees this costs time.
+- A crash between a subtask finishing and its state being saved means that subtask runs again on resume.
+- Resume compares hashes, not contents: it can tell that the roster changed, not what changed.
+- A run that was killed mid-way stays `running` in the database until it is resumed.

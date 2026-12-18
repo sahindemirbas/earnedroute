@@ -632,6 +632,10 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--db", default=default_db(), help="SQLite file for the audit log and the ledger")
     serve.add_argument("--quiet", action="store_true", help="do not log one line per request to stderr")
     serve.set_defaults(func=_cmd_serve)
+
+    from .cli_receipts import add_parsers  # receipts and resume (docs/receipts-and-resume.md)
+
+    add_parsers(sub, default_db())
     return parser
 
 

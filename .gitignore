@@ -18,3 +18,4 @@ evals/results_all.json
 earnedroute-runs/
 evals/public/.cache/
 evals/public/output/
+*.receipts-key

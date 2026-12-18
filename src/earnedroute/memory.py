@@ -108,7 +108,16 @@ class Memory:
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
         self._migrate()
+        self._add_receipt_tables()
         self.conn.commit()
+
+    def _add_receipt_tables(self) -> None:
+        """Check receipts and resume state (receipts.py, resume.py); created on open, so old files gain them."""
+        from .receipts import ensure_schema as receipts_schema
+        from .resume import ensure_schema as resume_schema
+
+        receipts_schema(self.conn)
+        resume_schema(self.conn)
 
     def _migrate(self) -> None:
         """Rename columns of databases written by version 0.1 (capability and model)."""
