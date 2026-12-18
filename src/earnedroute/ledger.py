@@ -50,12 +50,16 @@ class Ledger:
     def __init__(self, memory: Memory) -> None:
         self.memory = memory
 
-    def record(self, route: str, task_type: str, grade: str, *, run_id: str = "", subtask_id: str = "") -> bool:
-        """Store one outcome. Returns True if this outcome newly demoted the route."""
+    def record(self, route: str, task_type: str, grade: str, *, run_id: str = "", subtask_id: str = "",
+               difficulty: str | None = None) -> bool:
+        """Store one outcome. Returns True if this outcome newly demoted the route.
+
+        difficulty is the subtask's difficulty bucket (simple, medium, complex), used by learned routing.
+        """
         if grade not in GRADES:
             raise ValueError(f"grade must be one of {GRADES}")
         before = self.is_demoted(route, task_type)
-        self.memory.add_outcome(route, task_type, grade, run_id, subtask_id)
+        self.memory.add_outcome(route, task_type, grade, run_id, subtask_id, difficulty)
         return not before and self.is_demoted(route, task_type)
 
     def recent(self, route: str, task_type: str) -> list[str]:

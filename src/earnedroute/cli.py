@@ -81,6 +81,8 @@ def format_run_summary(result: RunResult, mode: str) -> str:
         lines.append(f"  {res.subtask_id}: {res.error or res.review_notes}")
     for item in result.demoted:
         lines.append(f"  demoted by the ledger rule during this run: {item}")
+    for item in result.probes:
+        lines.append(f"  probe assignment (graded like any outcome): {item}")
     if result.workspace is not None:
         lines.append("")
         lines.extend(format_workspace_summary(result))
@@ -340,6 +342,51 @@ def _cmd_ledger(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_feedback(args: argparse.Namespace) -> int:
+    from .learning import LABELS
+
+    with Memory(args.db) as memory:
+        if args.remove is not None:
+            removed = memory.delete_feedback(feedback_id=args.remove)
+            print(f"Removed {removed} feedback label(s).")
+            return EXIT_OK if removed else EXIT_USAGE
+        if args.list:
+            rows = memory.feedback()
+            if not rows:
+                print("No feedback labels recorded.")
+                return EXIT_OK
+            header = f"{'Id':>4}  {'Run':<14} {'Subtask':<12} {'Route':<22} {'Task type':<15} {'Bucket':<8} Label"
+            print(header)
+            print("-" * len(header))
+            for r in rows:
+                note = f"  ({r['note']})" if r["note"] else ""
+                print(f"{r['feedback_id']:>4}  {r['run_id']:<14} {r['subtask_id']:<12} {r['route']:<22} "
+                      f"{r['task_type']:<15} {r['difficulty'] or 'n/a':<8} {r['label']}{note}")
+            print("\nRemove a label with: earnedroute feedback --remove ID")
+            return EXIT_OK
+        if not (args.run_id and args.subtask_id and args.label):
+            print("error: give RUN_ID SUBTASK_ID LABEL, or --list, or --remove ID", file=sys.stderr)
+            return EXIT_USAGE
+        if args.label not in LABELS:
+            print(f"error: label must be one of {', '.join(LABELS)}", file=sys.stderr)
+            return EXIT_USAGE
+        row = next((s for s in memory.get_subtasks(args.run_id) if s["subtask_id"] == args.subtask_id), None)
+        if row is None or not row.get("route") or not row.get("task_type"):
+            print(f"error: no model subtask '{args.subtask_id}' in run '{args.run_id}' in {args.db}",
+                  file=sys.stderr)
+            return EXIT_USAGE
+        assigned = [e for e in memory.get_audit(args.run_id)
+                    if e.event == "assigned" and e.subtask_id == args.subtask_id]
+        difficulty = assigned[-1].data.get("difficulty") if assigned else None
+        fid = memory.add_feedback(args.run_id, args.subtask_id, row["route"], row["task_type"], difficulty,
+                                  args.label, args.note or "")
+    print(f"Feedback {fid}: {args.label} for {row['route']} on {row['task_type']}/{difficulty or 'n/a'} "
+          f"(run {args.run_id}, subtask {args.subtask_id}).")
+    if difficulty is None:
+        print("Note: this run has no difficulty bucket recorded, so the label does not affect routing.")
+    return EXIT_OK
+
+
 SMOKE_PROMPT = "Reply with the single word OK."
 
 
@@ -493,6 +540,16 @@ def build_parser() -> argparse.ArgumentParser:
     ledger.add_argument("--route", help="with --reset: only this route")
     ledger.add_argument("--task-type", help="with --reset: only this task type")
     ledger.set_defaults(func=_cmd_ledger)
+
+    feedback = sub.add_parser("feedback", help="label the route of a subtask: too-strong, just-right, too-weak")
+    feedback.add_argument("run_id", nargs="?")
+    feedback.add_argument("subtask_id", nargs="?")
+    feedback.add_argument("label", nargs="?", help="too-strong, just-right or too-weak")
+    feedback.add_argument("--note", help="free text kept with the label")
+    feedback.add_argument("--list", action="store_true", help="show stored labels")
+    feedback.add_argument("--remove", type=int, metavar="ID", help="delete one label by its id")
+    feedback.add_argument("--db", default=default_db())
+    feedback.set_defaults(func=_cmd_feedback)
 
     smoke = sub.add_parser("smoke", help="one tiny call per enabled route to check account access")
     smoke.add_argument("--roster")

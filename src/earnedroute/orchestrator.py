@@ -47,6 +47,8 @@ from .agent import (
 )
 from .approval import AUTO, ApprovalCallback, ApprovalGate, Policy, ProposedAction, deny_all
 from .budget import BudgetBreaker, BudgetExceeded, IterationLimitReached
+from .difficulty import estimate_subtask
+from .learning import Learner
 from .ledger import BAD, GOOD, OK, Ledger
 from .memory import Memory
 from .planner import (
@@ -137,6 +139,8 @@ class SubtaskResult:
     tool_calls: int = 0
     files_changed: list[str] = field(default_factory=list)
     review_criteria: list[dict[str, Any]] = field(default_factory=list)  # per done criterion: met, evidence
+    difficulty: str | None = None  # simple, medium or complex (difficulty.py)
+    probe: str | None = None  # route tried as a probe for this subtask (learning.py)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -162,6 +166,7 @@ class RunResult:
     workspace_source: str | None = None  # the job's folder
     in_place: bool = False
     changes: list[str] = field(default_factory=list)  # one line per changed file
+    probes: list[str] = field(default_factory=list)  # "subtask_id/route" probe assignments in this run
 
     @property
     def remaining_usd(self) -> float:
@@ -210,6 +215,8 @@ class Orchestrator:
         self.gate = ApprovalGate(policy, approval)
         self.selector = RouteSelector(roster, ledger=self.ledger, pins=policy.pins,
                                       available_providers=self.providers.keys())
+        self.learner = Learner(self.memory, policy.routing)
+        self.selector.learner = self.learner
         self.retry = retry or RetryPolicy()
         self.sleep = sleep
         self.rate_limiters = dict(rate_limiters or {})
@@ -352,6 +359,7 @@ class Orchestrator:
             workspace=None if work is None else str(work.path),
             workspace_source=None if work is None else str(work.source),
             in_place=bool(work and work.in_place), changes=changes,
+            probes=[f"{r.subtask_id}/{r.probe}" for r in results.values() if r.probe],
         )
         self.memory.finish_run(run_id, status, breaker.spent_usd, breaker.iterations, stop_reason)
         self._audit(run_id, "run_finished", status=status, stop_reason=stop_reason,
@@ -457,9 +465,15 @@ class Orchestrator:
         return [Subtask(id=FALLBACK_SUBTASK_ID, prompt=job.goal, task_type=task_type, done_criteria=done,
                         reason="orchestrator plan unavailable; deterministic roster choice")]
 
-    def _assign(self, run_id: str, subtask: Subtask, res: SubtaskResult, from_orchestrator: bool) -> Route:
+    def _assign(self, run_id: str, subtask: Subtask, res: SubtaskResult, from_orchestrator: bool,
+                documents: tuple[Document, ...] = ()) -> Route:
         """Pick the producing route and log the reason for the assignment."""
         route: Route | None = None
+        agent = self._work is not None and subtask.effective_mode(True) == AGENT_MODE
+        doc_chars = sum(len(d.content) for d in documents) if not subtask.depends_on else 0
+        difficulty = estimate_subtask(subtask, document_chars=doc_chars, agent=agent)
+        res.difficulty = difficulty.bucket
+        evidence: list[dict[str, Any]] = []
         if subtask.route is not None:
             problems = self.selector.assignment_errors(subtask.task_type, subtask.route)
             if not problems:
@@ -470,14 +484,19 @@ class Orchestrator:
                 self._audit(run_id, "assignment_overridden", subtask.id, requested=subtask.route,
                             problems=problems)
         if route is None:
-            route, source = self.selector.choose(subtask.task_type)
-            res.assigned_by = source
-            res.reason = {
-                "pin": f"pinned to {route.name} for {subtask.task_type} in policy.yaml",
-                "roster_default": f"roster default for {subtask.task_type} (fallback, tier {route.tier})",
-            }.get(source, f"no usable default for {subtask.task_type}; cheapest route not demoted")
+            if subtask.task_type not in self.roster.task_types:
+                self.selector.choose(subtask.task_type)  # raises NoRouteError with the usual message
+            decision = self.learner.decide(
+                self.selector, subtask.task_type, difficulty.bucket,
+                can_probe=lambda r: self.review_enabled and bool(self.selector.reviewers(r)))
+            route, res.assigned_by, res.reason = decision.route, decision.source, decision.reason
+            evidence = decision.evidence
+            if decision.probe:
+                res.probe = route.name
         self._audit(run_id, "assigned", subtask.id, task_type=subtask.task_type, route=route.name,
-                    assigned_by=res.assigned_by, reason=res.reason)
+                    assigned_by=res.assigned_by, reason=res.reason, difficulty=difficulty.bucket,
+                    difficulty_score=difficulty.score, difficulty_signals=list(difficulty.signals),
+                    probe=True if res.probe else None, evidence=evidence or None)
         return route
 
     def _run_subtask(
@@ -510,7 +529,8 @@ class Orchestrator:
             self._run_tool(run_id, job, subtask, gate.payload, inputs, res)
             return
         try:
-            route = self._assign(run_id, subtask, res, from_orchestrator=job.subtasks == ())
+            route = self._assign(run_id, subtask, res, from_orchestrator=job.subtasks == (),
+                                 documents=job.documents)
         except NoRouteError as exc:
             res.status = "failed"
             res.error = str(exc)
@@ -617,9 +637,10 @@ class Orchestrator:
     def _grade(self, run_id: str, route: Route, subtask: Subtask, res: SubtaskResult, grade: str,
                demoted: list[str]) -> None:
         res.grades[route.name] = grade
-        newly = self.ledger.record(route.name, subtask.task_type, grade, run_id=run_id, subtask_id=subtask.id)
+        newly = self.ledger.record(route.name, subtask.task_type, grade, run_id=run_id, subtask_id=subtask.id,
+                                   difficulty=res.difficulty)
         self._audit(run_id, "ledger_outcome", subtask.id, route=route.name, task_type=subtask.task_type,
-                    grade=grade)
+                    grade=grade, difficulty=res.difficulty, probe=True if res.probe == route.name else None)
         if newly:
             demoted.append(f"{route.name}/{subtask.task_type}")
             self._audit(run_id, "route_demoted", subtask.id, route=route.name, task_type=subtask.task_type,

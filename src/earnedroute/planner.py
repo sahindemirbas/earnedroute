@@ -297,6 +297,9 @@ def roster_lines(selector: RouteSelector) -> list[str]:
                      f"{route.input_cost_per_mtok:.2f}/{route.output_cost_per_mtok:.2f}")
         lines.append(f"  default for: {', '.join(route.default_for) or 'none'}")
         lines.append(f"  demoted for: {', '.join(demoted) or 'none'}")
+        learner = getattr(selector, "learner", None)
+        if learner is not None and learner.policy.learned:
+            lines.append(f"  successes/outcomes by task type/difficulty: {learner.evidence_line(route.name)}")
         lines.append(f"  use for: {route.use_for}")
         lines.append(f"  avoid: {route.avoid}")
     return lines
