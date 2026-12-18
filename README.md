@@ -336,15 +336,19 @@ Audit log for this demo: earnedroute audit a1b2c3d4e5f6 --db examples/supplier_r
 
 ## Evaluation
 
-`evals/run_eval.py` runs 17 small tasks (extraction, reasoning, drafting, review and five coding
-tasks checked by running the returned function against test cases) under three strategies: always
-the cheapest route, always the strongest route, and by role (the roster default for each task
-type). It supports `--repeats` and a `--max-cost` hard stop that still writes a partial report.
-Details are in [evals/README.md](evals/README.md).
+`evals/run_eval.py` runs a fixed task set under three strategies: always the cheapest route, always
+the strongest route, and by role (the roster default for each task type). There are two suites:
+`smoke` (17 small tasks, the default) checks the pipeline, and `hard` (24 tasks: coding 8, reasoning
+6, extraction 5, drafting 2, review 3) is meant to separate weaker from stronger models. Each run gets
+a pass or fail and a partial score. It supports `--suite`, `--repeats`, `--strategies`, `--limit` and
+a `--max-cost` hard stop that still writes a partial report. Details are in
+[evals/README.md](evals/README.md).
 
-The harness checks the pipeline end to end: routing, calls, scoring, cost and the report. This task
-set does not separate the models (in a first live run the cheapest route passed almost every task),
-so it supports no claim about which strategy is better. A reply cut off at its output limit is
+The smoke suite does not separate the models (in the live run below the cheapest route passed every
+task), so it supports no claim about which strategy is better. Live results for the hard suite are
+pending. The hard tasks were written by the repository owner with model assistance; any result will
+describe those tasks, prompts and model versions on that day, and `by role` tests the operator's
+roster defaults, which are assumptions. A reply cut off at its output limit is
 counted as truncated, not as a wrong answer.
 
 The table below is from mock mode. **It is simulated**: the mock passes or fails each task at the
@@ -354,7 +358,7 @@ is better.
 A live run on 2026-12-18 (four routes in `evals/roster_live.yaml`, 3 repeats, 153 calls) is in
 [evals/report_live.md](evals/report_live.md). Every strategy passed 51 of 51 runs, so the only
 difference it shows is cost on these tasks: 0.0034 USD always cheapest, 0.0820 USD by role,
-0.1573 USD always strongest. That confirms the task set is too easy to say anything about quality.
+0.1573 USD always strongest. That confirms the smoke set is too easy to say anything about quality.
 
 <!-- output:eval-table:start -->
 ```text
@@ -416,11 +420,12 @@ These come from running a multi-model agent setup daily for several months.
   truncated, and the run says so in a note and a `document_truncated` audit event.
 - The coding evaluation executes model-written code in a subprocess with a timeout. That is not a
   security sandbox.
-- The live evaluation has not been run yet, and 17 fixed tasks are not a benchmark.
+- The evaluation task sets are small and written by the repository owner with model assistance; they
+  are not a benchmark. The live hard suite has not been run yet.
 
 ## Roadmap
 
-- Run the live evaluation with three repeats and publish the raw report.
+- Run the hard evaluation suite live with three repeats and publish the raw report.
 - Let a demoted route earn its way back through occasional probe assignments.
 - Tool-using workers behind the same budget, review and ledger.
 
