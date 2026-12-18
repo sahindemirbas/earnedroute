@@ -42,10 +42,11 @@ What this shows, and what it does not:
   any strategy, so the review and escalation path was not exercised by live data, and its value is
   unproven here. All 21 accepted `cheap_first` runs had a passing check receipt on the final files,
   and there were no false accepts.
-- The one `cheap_first` failure (bowling) was not a wrong answer that review missed. The worker's
-  reply was cut off at the output limit, and the run stopped without review or escalation. The
-  one `cheapest` failure was a different task (paasio), which the same model solved under
-  `cheap_first`: run-to-run variance with a single repeat.
+- Neither failure was a wrong answer. Both were replies from `claude-haiku-5-5` cut off at the
+  output limit: bowling under `cheap_first` and paasio under `cheapest`. Each run stopped there,
+  without review or escalation, and the same model solved each task under the other strategy. So
+  the cheap model solved every task on which its reply was complete, and the two misses measure
+  an output limit in the harness configuration, not model quality.
 
 The whole live run cost about 4.47 USD. The raw rows, the report and the exact commands are in
 [evals/public/results/2026-12-18](evals/public/results/2026-12-18/README.md); the harness is
