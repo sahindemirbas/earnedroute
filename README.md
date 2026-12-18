@@ -413,7 +413,10 @@ These come from running a multi-model agent setup daily for several months.
 
 ## Limitations
 
-- Workers are single model calls, not tool-using agents. Tool steps are deterministic Python.
+- Workers in `earnedroute run` are single model calls. Tool steps are deterministic Python. A
+  tool-using agent worker exists as a separate command (`earnedroute agent`, tried with the mock
+  only so far) and is not yet wired into the orchestrator. Its `run_command` tool runs without a
+  shell, with a timeout and an environment without keys, but it is not a security sandbox.
 - Ledger grades come from automated checks and a reviewer model, which can be wrong in both
   directions. Demotion is a coarse rule over a short window.
 - The orchestrator's assignments are only as good as the roster texts it reads.

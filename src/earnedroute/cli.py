@@ -1,4 +1,4 @@
-"""Command line interface: run, roster, ledger, smoke, audit."""
+"""Command line interface: run, agent, roster, ledger, smoke, audit."""
 
 from __future__ import annotations
 
@@ -8,11 +8,14 @@ import json
 import os
 import sqlite3
 import sys
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
 from . import __version__
-from .approval import PolicyError, approve_all, deny_all, load_policy, make_stdin_approver
+from .agent import AgentResult, AgentRunner, Brief
+from .approval import ApprovalGate, PolicyError, approve_all, deny_all, load_policy, make_stdin_approver
+from .budget import BudgetBreaker
 from .config import find_config
 from .ledger import Ledger, format_ledger
 from .memory import Memory
@@ -22,6 +25,7 @@ from .providers import build_providers
 from .providers.base import AuthError, CompletionRequest, ProviderError, ProviderTimeout, RateLimitError
 from .roster import Roster, RosterError, check_roster, load_roster
 from .scaffold import init_project
+from .tools import Workspace, build_toolset
 
 EXIT_OK, EXIT_USAGE, EXIT_PARTIAL, EXIT_FAILED = 0, 2, 3, 4
 
@@ -97,12 +101,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         hint = "; ".join(f"{k}: {v}" for k, v in skipped.items()) or "no enabled routes"
         print(f"error: no route can run in {mode} mode ({hint})", file=sys.stderr)
         return EXIT_USAGE
-    if args.yes:
-        approval = approve_all
-    elif args.no_approve or not sys.stdin.isatty():
-        approval = deny_all
-    else:
-        approval = make_stdin_approver()
+    approval = _approval_for(args)
     with Memory(args.db) as memory:
         orch = Orchestrator(roster, providers, memory=memory, policy=policy, approval=approval)
         result = orch.run(job, budget_usd=args.budget, max_iterations=args.max_iterations, run_id=args.run_id)
@@ -111,6 +110,98 @@ def _cmd_run(args: argparse.Namespace) -> int:
     else:
         print(format_run_summary(result, mode))
     return {"completed": EXIT_OK, "partial": EXIT_PARTIAL}.get(result.status, EXIT_FAILED)
+
+
+def _approval_for(args: argparse.Namespace):
+    if args.yes:
+        return approve_all
+    if args.no_approve or not sys.stdin.isatty():
+        return deny_all
+    return make_stdin_approver()
+
+
+def _one_line(value: object, limit: int = 120) -> str:
+    text = " ".join(str(value).split())
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _print_agent_event(kind: str, data: dict) -> None:
+    if kind == "thought":
+        print(f"  model: {_one_line(data['text'])}")
+    elif kind == "tool_call":
+        print(f"[{data['step']}] {data['name']} {_one_line(json.dumps(data['arguments']))}")
+    elif kind == "tool_result":
+        first = data["text"].strip().splitlines()[0] if data["text"].strip() else ""
+        print(f"    {'ok' if data['ok'] else 'failed'}: {_one_line(first)}")
+    sys.stdout.flush()
+
+
+def format_agent_summary(result: AgentResult, run_id: str, mode: str, budget_usd: float) -> str:
+    lines = [""]
+    if result.simulated:
+        lines.append("Note: mock mode, the agent turns, costs and latencies are simulated.")
+    changed = result.files_changed
+    lines += [
+        f"Status: {result.status}",
+        f"Route: {result.route or 'n/a'}  mode: {mode}",
+        f"Steps: {result.steps}, model calls: {result.model_calls}, tool calls: {len(result.tool_calls)}",
+        f"Files added: {', '.join(changed.added) or 'none'}",
+        f"Files modified: {', '.join(changed.modified) or 'none'}",
+        f"Files deleted: {', '.join(changed.deleted) or 'none'}",
+        f"Spent: {result.cost_usd:.6f} USD of {budget_usd:.6f} USD budget "
+        f"({result.input_tokens} input, {result.output_tokens} output tokens)",
+    ]
+    if result.error:
+        lines.append(f"Stopped: {result.error}")
+    lines += ["", "Report:", result.report.strip() or "(no report)", "",
+              f"Audit trail: earnedroute audit {run_id}"]
+    return "\n".join(lines)
+
+
+def _cmd_agent(args: argparse.Namespace) -> int:
+    roster = load_roster(find_config("roster", args.roster))
+    policy = load_policy(find_config("policy", args.policy))
+    route = roster.get(args.route)
+    mode = "mock" if args.mock else "live"
+    if not Path(args.workspace).is_dir():
+        print(f"error: workspace '{args.workspace}' is not a folder", file=sys.stderr)
+        return EXIT_USAGE
+    if args.max_steps is not None and args.max_steps < 1:
+        print("error: --max-steps must be at least 1", file=sys.stderr)
+        return EXIT_USAGE
+    if args.budget < 0:
+        print("error: --budget must not be negative", file=sys.stderr)
+        return EXIT_USAGE
+    providers, skipped = build_providers(roster, mock=args.mock)
+    if route.provider_key not in providers:
+        why = skipped.get(route.name) or skipped.get(route.provider_key) or "route is disabled or not configured"
+        print(f"error: route '{route.name}' cannot run in {mode} mode ({why})", file=sys.stderr)
+        return EXIT_USAGE
+    limits = policy.agent
+    if args.max_steps is not None:
+        limits = type(limits)(max_steps=args.max_steps, context_chars=limits.context_chars,
+                              max_tokens=limits.max_tokens)
+    run_id = args.run_id or uuid.uuid4().hex[:12]
+    brief = Brief(goal=args.goal, context=args.context or "", done_criteria=tuple(args.done or ()))
+    gate = ApprovalGate(policy, _approval_for(args))
+    workspace = Workspace(args.workspace)
+    toolset = build_toolset(workspace, commands=policy.commands, gate=gate, subtask_id="agent",
+                            read_only=args.read_only)
+    breaker = BudgetBreaker(args.budget, args.max_iterations)
+    print(f"Agent run {run_id}  route: {route.name}  mode: {mode}  workspace: {args.workspace}")
+    with Memory(args.db) as memory:
+        memory.start_run(run_id, f"agent: {_one_line(args.goal, 60)}", args.budget, mode)
+        runner = AgentRunner(providers, policy=policy, audit=memory.audit)
+        result = runner.run([route], brief, toolset, breaker, run_id=run_id, limits=limits,
+                            on_event=None if args.json else _print_agent_event)
+        memory.finish_run(run_id, result.status, breaker.spent_usd, breaker.iterations, result.error)
+    if args.json:
+        print(json.dumps({"run_id": run_id, **result.to_dict()}, indent=2))
+    else:
+        print(format_agent_summary(result, run_id, mode, args.budget))
+    if result.completed:
+        return EXIT_OK
+    return EXIT_PARTIAL if result.status in ("step_limit", "truncated") else EXIT_FAILED
 
 
 def format_roster(roster: Roster, demotions: dict[str, set[str]] | None = None) -> str:
@@ -294,6 +385,29 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--json", action="store_true", help="print the result as JSON")
     run.add_argument("--run-id", help="use this run id instead of a random one")
     run.set_defaults(func=_cmd_run)
+
+    agent = sub.add_parser("agent", help="run one agent worker in a workspace folder (tools, then a report)")
+    agent.add_argument("--workspace", required=True, help="folder the agent may read, change and run commands in")
+    agent.add_argument("--route", required=True, help="route name from the roster")
+    agent.add_argument("--goal", required=True, help="what the agent should achieve")
+    agent.add_argument("--context", help="extra context for the brief")
+    agent.add_argument("--done", action="append", metavar="CRITERION",
+                       help="a done criterion (repeat for several)")
+    agent.add_argument("--mock", action="store_true", help="use the deterministic mock provider only")
+    agent.add_argument("--budget", type=float, default=0.10, help="budget in USD (default 0.10)")
+    agent.add_argument("--max-steps", type=int, help="cap on agent model calls (default: policy agent.max_steps)")
+    agent.add_argument("--max-iterations", type=int, help="cap on model call attempts, retries included")
+    agent.add_argument("--read-only", action="store_true",
+                       help="only list_dir, read_file, search and allow-listed commands")
+    agent_group = agent.add_mutually_exclusive_group()
+    agent_group.add_argument("--yes", action="store_true", help="approve every command that needs approval")
+    agent_group.add_argument("--no-approve", action="store_true", help="deny every command that needs approval")
+    agent.add_argument("--roster", help="role roster YAML (default: ./roster.yaml, ./config/, packaged)")
+    agent.add_argument("--policy", help="action policy YAML (default: ./policy.yaml, ./config/, packaged)")
+    agent.add_argument("--db", default=default_db(), help="SQLite file for memory and audit log")
+    agent.add_argument("--json", action="store_true", help="print the result as JSON")
+    agent.add_argument("--run-id", help="use this run id instead of a random one")
+    agent.set_defaults(func=_cmd_agent)
 
     roster = sub.add_parser("roster", help="show the role roster, with ledger demotions marked")
     roster.add_argument("--roster")
