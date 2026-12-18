@@ -69,7 +69,7 @@ from .planner import (
 )
 from .providers.base import CompletionRequest, Provider
 from .providers.mock import MockProvider
-from .receipts import PASSED, VALID, PendingCheck, quoted_criterion_command
+from .receipts import PASSED, VALID, PendingCheck, path_digests, quoted_criterion_command
 from .resilience import AllModelsFailed, CallOutcome, RateLimiter, ResilientCaller, RetryPolicy
 from .review import (
     AGENT_REVIEW_GOAL,
@@ -999,10 +999,15 @@ class Orchestrator(RunHooks):
             self._audit(run_id, "review_skipped", subtask.id, reason=res.review_notes)
             return None
         criteria = brief.done_criteria or (f"The goal is met: {' '.join(brief.goal.split())}",)
+        context = build_agent_review_context(Brief(brief.goal, brief.context, criteria).render(), res.output,
+                                             res.files_changed)
+        if subtask.reviewer_files:
+            context += ("\n\nReviewer-only files, present in your copy and never shown to the worker: "
+                        f"{', '.join(sorted(subtask.reviewer_files))}. Where the worker had a file at the same "
+                        "path, yours replaces it in your copy.")
         review_brief = Brief(
             goal=AGENT_REVIEW_GOAL,
-            context=build_agent_review_context(Brief(brief.goal, brief.context, criteria).render(), res.output,
-                                               res.files_changed),
+            context=context,
             done_criteria=criteria, closing=REVIEW_CLOSING,
         )
         result, verdict = self._run_review(run_id, subtask, reviewers, review_brief, criteria, res, breaker)
@@ -1051,9 +1056,12 @@ class Orchestrator(RunHooks):
         assert self._work is not None
         before = tracked_snapshot(self._work.path)
         pending: list[PendingCheck] = []
-        with throwaway_copy(self._work.path) as copy:
+        # Reviewer-only files go into the throwaway copy; receipts count the worker's version of those paths.
+        replace = path_digests(self._work.path, subtask.reviewer_files) if subtask.reviewer_files else None
+        with throwaway_copy(self._work.path, overlay=subtask.reviewer_files) as copy:
             toolset = self._review_toolset(build_toolset(copy, commands=self.gate.policy.commands, gate=self.gate,
-                                                         subtask_id=subtask.id, read_only=True), copy, pending)
+                                                         subtask_id=subtask.id, read_only=True), copy, pending,
+                                           replace)
             result = self.review_runner.run(reviewers[:2], review_brief, toolset, breaker, run_id=run_id,
                                             subtask_id=subtask.id, limits=self.gate.policy.agent,
                                             on_event=self._agent_events(subtask.id, "reviewer"))

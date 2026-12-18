@@ -72,7 +72,27 @@ At the end of a workspace run, the last passing receipt of the last accepted sub
 
 In a parallel run, a subtask's reviewer checks the subtask's own copy. After the merge, earnedroute runs each passing review command once more on a copy of the merged files and records a `merge_check` receipt. `--verify` counts the earlier receipt as `valid` when that re-run passed on the files now on disk. This costs command time only, no model calls. See [Checks after the merge](parallel-and-sandbox.md#checks-after-the-merge).
 
-### What a receipt proves, and what it does not
+### Reviewer-only files
+
+A subtask can carry files that only the reviewer gets, for example acceptance tests the worker must not see. In a job file:
+
+```yaml
+subtasks:
+  - id: solve
+    prompt: Implement the parser described in SPEC.md.
+    done:
+      - "`python3 -m pytest -q acceptance_test.py` exits 0"
+    reviewer_files:
+      - {path: hidden/acceptance_test.py, name: acceptance_test.py}   # read relative to the job file
+      - {name: data/expected.json, content: "{}"}                     # or given inline
+```
+
+`name` is the path inside the workspace. It must be relative, must not leave the workspace and must not lie in a skipped folder such as `.git`. The rules:
+
+- The files are written into the reviewer's throwaway copy only (the agent review, the pre-check and, in a parallel run, the merge check). They are never in the worker's copy and never merged back into the working copy or the source folder.
+- If the worker created a file at the same path, the reviewer-only file replaces it in the reviewer's copy. The worker's file stays in the working copy, untouched.
+- The receipt's tree hash counts each reviewer-only path as the worker's version of that path: the worker's file if there is one, and nothing if there is not. So the hash of a check run in the reviewer's copy equals the hash of the worker's tree, and `--verify` reports `valid` on the final files when they are unchanged. The receipt does not bind the content of the reviewer-only file itself; that content is fixed by the job.
+- The content is part of the job, so it is stored with the run state for resume, in the same database as the receipts.
 
 A valid receipt shows two things:
 
@@ -85,6 +105,7 @@ It does not show:
 - that the command tested the right thing. A receipt says `python3 check.py` exited 0 on this tree, not that `check.py` is a good test.
 - that the output was what the digest suggests if the output is gone. Only the digest is stored in the receipt.
 - anything about files the tree hash skips (for example a changed `.venv`).
+- anything about the content of reviewer-only files. The tree hash counts the worker's version of those paths (see above).
 
 ## Check outcome states
 

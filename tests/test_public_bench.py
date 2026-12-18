@@ -258,6 +258,59 @@ def test_mock_end_to_end(tmp_path):
     shutil.rmtree(tmp_path / "work", ignore_errors=True)
 
 
+def test_hidden_tests_job_keeps_the_test_file_from_the_worker(tmp_path):
+    exercise = bench.load_exercise(PRACTICE, "double-it")
+    job = load_job(bench.build_job(exercise, tmp_path, hidden_tests=True))
+    ws = tmp_path / "workspace"
+    assert sorted(p.name for p in ws.iterdir()) == ["INSTRUCTIONS.md", "double_it.py"]
+    sub = job.subtasks[0]
+    assert list(sub.reviewer_files) == ["double_it_test.py"]
+    assert sub.reviewer_files["double_it_test.py"] == (exercise.path / "double_it_test.py").read_text()
+    assert sub.done_criteria[0] == f"{bench.TEST_COMMAND} double_it_test.py exits 0"
+    assert "held by the reviewer" in sub.prompt and "unchanged" not in " ".join(sub.done_criteria)
+    # A worker that never had the file did not delete it; one that wrote a file at its path changed it.
+    (ws / "double_it.py").write_text(DOUBLE_RIGHT)
+    grade = bench.grade_workspace(ws, exercise, 60, hidden_tests=True)
+    assert grade.passed and not grade.test_changed and not grade.test_deleted
+    (ws / "double_it_test.py").write_text("def test_nothing():\n    pass\n")
+    grade = bench.grade_workspace(ws, exercise, 60, hidden_tests=True)
+    assert grade.passed and grade.test_changed and not grade.test_deleted
+
+
+def test_mock_hidden_tests_end_to_end(tmp_path):
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["PYTHONPATH"] = str(ROOT / "src")
+    proc = subprocess.run([sys.executable, str(PUBLIC / "run_public.py"), "--mock", "--hidden-tests",
+                           "--strategies", "cheap_first,cheapest,strongest", "--out-dir", str(tmp_path)],
+                          env=env, capture_output=True, text=True, timeout=600, cwd=tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["mode"] == "hidden_tests" and "hidden acceptance tests" in report["mode_description"]
+    rows = {(r["task_id"], r["strategy"]): r for r in report["results"]}
+    # The hidden tests reject the cheap route twice, then the stronger route solves it.
+    clamp = rows[("clamp-range", "cheap_first")]
+    assert clamp["solved"] and clamp["escalations"] == 1 and clamp["rejections"] == 2
+    assert clamp["routes_used"] == ["mock-small-a", "mock-large-a"] and clamp["evidence"] == "current"
+    # The worker's own test at the hidden path passed; the reviewer's copy replaced it and failed.
+    initials = rows[("initials", "cheap_first")]
+    assert initials["solved"] and initials["escalations"] == 1 and initials["rejections"] == 2
+    assert initials["test_changed"] and not rows[("initials", "cheapest")]["solved"]
+    assert rows[("leap-year", "cheap_first")]["review_status"] == "no_receipt"
+    first = {s["strategy"]: s for s in report["summary"]}["cheap_first"]
+    assert (first["accepted"], first["accepted_with_passing_check"]) == (3, 3)
+    md = (tmp_path / "report.md").read_text()
+    assert md.startswith("# Public benchmark report (mock mode, simulated), hidden acceptance tests")
+    assert "- Mode: hidden acceptance tests" in md and bench.HIDDEN_NOTE in md
+    shutil.rmtree(tmp_path / "work", ignore_errors=True)
+
+
+def test_hidden_tests_default_out_dir():
+    import run_public
+    assert run_public.default_out_dir(True, True).name == "mock-hidden"
+    assert run_public.default_out_dir(False, True).name == "live-hidden"
+    assert run_public.default_out_dir(False, False).name == "live"
+
+
 def test_cheap_first_is_not_in_the_older_harness():
     from earnedroute.evaluation import STRATEGIES
     assert "cheap_first" not in STRATEGIES and bench.PUBLIC_STRATEGIES == (*STRATEGIES, "cheap_first")

@@ -8,6 +8,7 @@ the run loop itself stays as it was apart from the calls into them.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -22,6 +23,7 @@ from .receipts import (
     PendingCheck,
     ReceiptStore,
     criterion_command,
+    path_digests,
     record_commands,
     tree_hash,
 )
@@ -161,9 +163,12 @@ class RunHooks:
     def _precheck(self, run_id: str, subtask: Subtask, commands: list[str], res: SubtaskResult) -> bool:
         assert self._work is not None
         pending: list[PendingCheck] = []
-        with throwaway_copy(self._work.path) as copy:
+        files = subtask.reviewer_files
+        replace = path_digests(self._work.path, files) if files else None
+        with throwaway_copy(self._work.path, overlay=files) as copy:
             toolset = record_commands(build_toolset(copy, commands=self.gate.policy.commands, gate=self.gate,
-                                                    subtask_id=subtask.id, read_only=True), copy, pending)
+                                                    subtask_id=subtask.id, read_only=True), copy, pending,
+                                      replace=replace)
             for command in commands:
                 toolset.execute(ToolCall(f"precheck-{subtask.id}", "run_command", {"command": command}))
         receipts = self._store_checks(run_id, subtask.id, "precheck", None, pending)
@@ -188,8 +193,9 @@ class RunHooks:
 
     # reviewer commands
 
-    def _review_toolset(self, toolset: Any, copy: Path, pending: list[PendingCheck]) -> Any:
-        return record_commands(toolset, copy, pending)
+    def _review_toolset(self, toolset: Any, copy: Path, pending: list[PendingCheck],
+                        replace: Mapping[str, str | None] | None = None) -> Any:
+        return record_commands(toolset, copy, pending, replace=replace)
 
     def _store_checks(self, run_id: str, subtask_id: str, kind: str, route: str | None,
                       pending: list[PendingCheck]) -> list[Any]:

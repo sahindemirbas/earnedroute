@@ -7,7 +7,8 @@ original. `in_place=True` works in the folder itself.
 The reviewer agent gets its own throwaway copy of the worker's folder. The
 read-only tool set removes the write tools, but an allowed command (python, for
 example) can still write files, so the copy is what keeps the reviewer from
-changing the work it checks.
+changing the work it checks. Reviewer-only files (Subtask.reviewer_files, such as
+acceptance tests the worker must not see) are written into that copy only.
 """
 
 from __future__ import annotations
@@ -69,11 +70,35 @@ def workspace_listing(root: str | Path, limit: int = LISTING_MAX_ENTRIES) -> str
     return "\n".join(files)
 
 
+def check_reviewer_path(rel: str) -> str:
+    """A reviewer-only file path: relative, inside the workspace, not in a skipped folder. Returns it in posix form."""
+    path = Path(rel)
+    if not rel or path.is_absolute() or ".." in path.parts or set(path.parts) & COPY_SKIP_DIRS:
+        raise ValueError(f"reviewer-only file '{rel}' must be a relative path inside the workspace")
+    return path.as_posix()
+
+
 @contextmanager
-def throwaway_copy(source: str | Path, prefix: str = "earnedroute-review-") -> Iterator[Path]:
-    """A temporary copy of `source` that is deleted afterwards."""
+def throwaway_copy(source: str | Path, prefix: str = "earnedroute-review-",
+                   overlay: Mapping[str, str] | None = None) -> Iterator[Path]:
+    """A temporary copy of `source` that is deleted afterwards.
+
+    `overlay` maps relative paths to text written into the copy after copying (reviewer-only files). A file
+    the worker created at the same path is overwritten in the copy; the source folder is never touched.
+    """
     with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
-        yield copy_tree(source, Path(tmp) / "workspace")
+        copy = copy_tree(source, Path(tmp) / "workspace")
+        for rel, content in (overlay or {}).items():
+            dest = copy / check_reviewer_path(rel)
+            if dest.is_symlink() or dest.is_file():
+                dest.unlink()
+            elif dest.is_dir():
+                shutil.rmtree(dest)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if not dest.parent.resolve().is_relative_to(copy):
+                raise ValueError(f"reviewer-only file '{rel}': a folder on its path leads outside the copy")
+            dest.write_text(content, encoding="utf-8")
+        yield copy
 
 
 def _line_counts(old: Path | None, new: Path | None) -> str:

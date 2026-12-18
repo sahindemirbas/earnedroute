@@ -250,10 +250,11 @@ def _merge_checks(orch: Orchestrator, run_id: str, plan: list[Subtask], results:
     Their receipts hash the isolated copy, which is never the final tree once other subtasks merge too. The
     merge checks are receipts of kind merge_check against the merged files (docs/parallel-and-sandbox.md).
     """
-    from .receipts import PASSED, PendingCheck, record_commands
+    from .receipts import PASSED, PendingCheck, path_digests, record_commands
     from .tools import build_toolset
     from .workcopy import throwaway_copy
 
+    by_id = {s.id: s for s in plan}
     todo: list[tuple[str, str]] = []
     for subtask in plan:
         if subtask.id not in merged or results[subtask.id].status not in ("done", "unreviewed"):
@@ -264,9 +265,11 @@ def _merge_checks(orch: Orchestrator, run_id: str, plan: list[Subtask], results:
                 todo.append(key)
     for sid, command in todo:
         pending: list[PendingCheck] = []
-        with throwaway_copy(root) as copy:
+        files = by_id[sid].reviewer_files  # the subtask's reviewer-only files take part in the re-run as well
+        replace = path_digests(root, files) if files else None
+        with throwaway_copy(root, overlay=files) as copy:
             toolset = record_commands(build_toolset(copy, commands=orch.gate.policy.commands, gate=orch.gate,
-                                                    subtask_id=sid, read_only=True), copy, pending)
+                                                    subtask_id=sid, read_only=True), copy, pending, replace=replace)
             toolset.execute(ToolCall(f"merge-check-{sid}", "run_command", {"command": command}))
         for receipt in orch._store_checks(run_id, sid, "merge_check", None, pending):
             if receipt.state != PASSED:

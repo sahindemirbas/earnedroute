@@ -39,7 +39,7 @@ import secrets
 import sqlite3
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -86,39 +86,57 @@ _EPHEMERAL_KEYS: weakref.WeakKeyDictionary[Any, bytes] = weakref.WeakKeyDictiona
 # ---------------------------------------------------------------- tree hash
 
 
-def tree_hash(root: str | Path) -> str:
+def _file_digest(path: Path) -> str:
+    if path.is_symlink():
+        return "link:" + os.readlink(path)
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 16), b""):
+                h.update(chunk)
+    except OSError as exc:
+        return f"unreadable:{exc.__class__.__name__}"
+    return h.hexdigest()
+
+
+def tree_hash(root: str | Path, replace: Mapping[str, str | None] | None = None) -> str:
     """sha256 over sorted relative paths and file contents, skipping what working copies skip.
 
     Symlinks are hashed by their target text, not followed. Empty folders do not count.
+    `replace` maps relative paths to the digest to count instead of what is on disk (None leaves the path
+    out). Reviewer copies use it for reviewer-only files, so that a check receipt hashes the worker's tree
+    (path_digests; docs/receipts-and-resume.md).
     """
     root = Path(root)
-    entries: list[tuple[str, str]] = []
+    entries: dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames[:] = sorted(d for d in dirnames if d not in COPY_SKIP_DIRS)
         base = Path(dirpath)
         for name in filenames:
             path = base / name
-            rel = path.relative_to(root).as_posix()
-            if path.is_symlink():
-                digest = "link:" + os.readlink(path)
-            else:
-                h = hashlib.sha256()
-                try:
-                    with open(path, "rb") as handle:
-                        for chunk in iter(lambda: handle.read(1 << 16), b""):
-                            h.update(chunk)
-                except OSError as exc:
-                    digest = f"unreadable:{exc.__class__.__name__}"
-                else:
-                    digest = h.hexdigest()
-            entries.append((rel, digest))
+            entries[path.relative_to(root).as_posix()] = _file_digest(path)
         for name in dirnames:
             if (base / name).is_symlink():
-                entries.append(((base / name).relative_to(root).as_posix(), "link:" + os.readlink(base / name)))
+                entries[(base / name).relative_to(root).as_posix()] = "link:" + os.readlink(base / name)
+    for rel, digest in (replace or {}).items():
+        if digest is None:
+            entries.pop(rel, None)
+        else:
+            entries[rel] = digest
     outer = hashlib.sha256()
-    for rel, digest in sorted(entries):
+    for rel, digest in sorted(entries.items()):
         outer.update(rel.encode("utf-8", "surrogateescape") + b"\0" + digest.encode() + b"\n")
     return outer.hexdigest()
+
+
+def path_digests(root: str | Path, paths: Iterable[str]) -> dict[str, str | None]:
+    """The digest tree_hash counts for each relative path under root, or None when no file is there."""
+    root = Path(root)
+    out: dict[str, str | None] = {}
+    for rel in paths:
+        path = root / rel
+        out[Path(rel).as_posix()] = _file_digest(path) if path.is_symlink() or path.is_file() else None
+    return out
 
 
 # ---------------------------------------------------------------- key
@@ -316,8 +334,11 @@ class PendingCheck:
 
 
 def record_commands(toolset: ToolSet, root: str | Path, pending: list[PendingCheck],
-                    clock: Callable[[], float] = time.time) -> ToolSet:
-    """Wrap run_command of a tool set so that every call is collected in `pending` with its state."""
+                    clock: Callable[[], float] = time.time,
+                    replace: Mapping[str, str | None] | None = None) -> ToolSet:
+    """Wrap run_command of a tool set so that every call is collected in `pending` with its state.
+
+    `replace` goes to tree_hash: reviewer-only files count as the worker's version of their path."""
     tool = toolset.tools.get("run_command")
     if tool is None:
         return toolset
@@ -325,7 +346,7 @@ def record_commands(toolset: ToolSet, root: str | Path, pending: list[PendingChe
 
     def handler(args: dict[str, Any]) -> str:
         command = str(args.get("command", ""))
-        tree = tree_hash(root)
+        tree = tree_hash(root, replace)
         start = clock()
         try:
             text = inner(args)

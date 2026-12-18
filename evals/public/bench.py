@@ -225,38 +225,66 @@ def load_exercise(practice_dir: str | Path, slug: str) -> Exercise:
     return Exercise(slug, path, tuple(files["solution"]), tuple(files["test"]), text)
 
 
+HIDDEN_TESTS_DIR = "hidden-tests"  # next to job.yaml, outside the workspace: read into the job, never copied in
+
+
+def hidden_test_command(exercise: Exercise) -> str:
+    return f"{TEST_COMMAND} {' '.join(exercise.test_files)}"
+
+
 def build_job(exercise: Exercise, target: str | Path, *, budget_usd: float = 0.50,
-              max_iterations: int = 40) -> Path:
+              max_iterations: int = 40, hidden_tests: bool = False) -> Path:
     """Write an earnedroute workspace job for one exercise; returns the job.yaml path.
 
     The workspace holds the stub, the test file and the instructions. The reference solution
-    (.meta/) is never copied."""
+    (.meta/) is never copied. With hidden_tests the test file is left out of the workspace and
+    given to the reviewer only (the subtask's reviewer_files); the done criterion runs it."""
     target = Path(target)
     workspace = target / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
-    for name in exercise.solution_files + exercise.test_files:
+    for name in exercise.solution_files + (() if hidden_tests else exercise.test_files):
         dest = workspace / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(exercise.path / name, dest)
     (workspace / "INSTRUCTIONS.md").write_text(exercise.instructions + "\n", encoding="utf-8")
     tests = ", ".join(exercise.test_files)
     sols = ", ".join(exercise.solution_files)
-    goal = (f"Solve the exercise '{exercise.slug}' described in INSTRUCTIONS.md by editing {sols}. "
-            f"The tests in {tests} must pass. Do not change {tests}.\n\n{exercise.instructions}")
+    subtask: dict[str, Any] = {"id": "solve", "task_type": "coding", "mode": "agent"}
+    if hidden_tests:
+        for name in exercise.test_files:
+            dest = target / HIDDEN_TESTS_DIR / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(exercise.path / name, dest)
+        goal = (f"Solve the exercise '{exercise.slug}' described in INSTRUCTIONS.md by editing {sols}. "
+                f"The acceptance tests ({tests}) are held by the reviewer and are not in your workspace; "
+                "implement from the instructions. You may write and run your own tests, but put them in a file "
+                f"with another name: a file you create at {tests} is replaced by the reviewer's copy when the "
+                f"acceptance tests run.\n\n{exercise.instructions}")
+        subtask.update({
+            "prompt": goal,
+            "context": f"Solution file: {sols}. Instructions: INSTRUCTIONS.md. Acceptance tests: held by the "
+                       f"reviewer ({tests}), not in the workspace.",
+            "done": [f"{hidden_test_command(exercise)} exits 0",
+                     f"the acceptance tests {tests} are the reviewer's copy, which the worker cannot see or edit, "
+                     "and no pytest configuration file the worker added (" + ", ".join(PYTEST_CONFIG_FILES)
+                     + ") changes which tests run or how they are judged"],
+            "reviewer_files": [{"path": f"{HIDDEN_TESTS_DIR}/{name}", "name": name} for name in exercise.test_files],
+        })
+    else:
+        goal = (f"Solve the exercise '{exercise.slug}' described in INSTRUCTIONS.md by editing {sols}. "
+                f"The tests in {tests} must pass. Do not change {tests}.\n\n{exercise.instructions}")
+        subtask.update({
+            "prompt": goal,
+            "context": f"Solution file: {sols}. Test file: {tests}. Instructions: INSTRUCTIONS.md.",
+            "done": [f"{TEST_COMMAND} exits 0"] + [f"the test file {t} is unchanged" for t in exercise.test_files],
+        })
     job = {
         "name": f"polyglot-python-{exercise.slug}",
         "goal": goal,
         "workspace": "workspace",
         "budget_usd": budget_usd,
         "max_iterations": max_iterations,
-        "subtasks": [{
-            "id": "solve",
-            "task_type": "coding",
-            "mode": "agent",
-            "prompt": goal,
-            "context": f"Solution file: {sols}. Test file: {tests}. Instructions: INSTRUCTIONS.md.",
-            "done": [f"{TEST_COMMAND} exits 0"] + [f"the test file {t} is unchanged" for t in exercise.test_files],
-        }],
+        "subtasks": [subtask],
     }
     path = target / "job.yaml"
     path.write_text(yaml.safe_dump(job, sort_keys=False, allow_unicode=True), encoding="utf-8")
@@ -307,13 +335,19 @@ def run_tests(folder: Path, test_files: Iterable[str], timeout_s: float) -> tupl
     return code, last
 
 
-def grade_workspace(final_workspace: str | Path, exercise: Exercise, timeout_s: float = GRADE_TIMEOUT_S) -> Grade:
-    """Grade by the original tests: copy the final workspace, restore the test files, run pytest."""
+def grade_workspace(final_workspace: str | Path, exercise: Exercise, timeout_s: float = GRADE_TIMEOUT_S, *,
+                    hidden_tests: bool = False) -> Grade:
+    """Grade by the original tests: copy the final workspace, restore the test files, run pytest.
+
+    With hidden_tests the worker never had the test file, so a missing file is not a deletion; a file the
+    worker created at the test path counts as a changed test file (grading replaces it all the same)."""
     final = Path(final_workspace)
     changed = deleted = False
     for name in exercise.test_files:
         current = final / name
-        if not current.is_file():
+        if hidden_tests:
+            changed = changed or current.is_file() or current.is_symlink()
+        elif not current.is_file():
             changed = deleted = True
         elif current.read_bytes() != (exercise.path / name).read_bytes():
             changed = True
@@ -328,6 +362,8 @@ def grade_workspace(final_workspace: str | Path, exercise: Exercise, timeout_s: 
         for name in exercise.test_files:
             dest = folder / name
             dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.is_symlink():
+                dest.unlink()
             shutil.copy2(exercise.path / name, dest)
         code, summary = run_tests(folder, exercise.test_files, timeout_s)
     return Grade(code == 0, summary, code, changed, deleted, removed)
@@ -434,11 +470,11 @@ def load_results(path: str | Path) -> list[BenchResult]:
 
 def run_one(task_id: str, exercise: Exercise, strategy: str, repeat: int, roster: Roster,
             providers: Mapping[str, Provider], policy: Policy, work_dir: Path, *,
-            budget_usd: float, grade_timeout_s: float = GRADE_TIMEOUT_S) -> BenchResult:
+            budget_usd: float, grade_timeout_s: float = GRADE_TIMEOUT_S, hidden_tests: bool = False) -> BenchResult:
     run_dir = work_dir / f"{task_id}__{strategy}__r{repeat}"
     if run_dir.exists():
         shutil.rmtree(run_dir)
-    job = load_job(build_job(exercise, run_dir / "job", budget_usd=budget_usd))
+    job = load_job(build_job(exercise, run_dir / "job", budget_usd=budget_usd, hidden_tests=hidden_tests))
     job, full = strategy_job(job, strategy, roster, providers)
     policy = strategy_policy(policy, strategy)
     counts = {"rejections": 0, "escalations": 0}
@@ -473,7 +509,7 @@ def run_one(task_id: str, exercise: Exercise, strategy: str, repeat: int, roster
         return BenchResult(task_id, strategy, repeat, None, routes, "error", False, "not graded", False, False,
                            "not_run", counts["rejections"], counts["escalations"], 0.0, latency, error)
     sub = result.subtasks[0] if result.subtasks else None
-    grade = grade_workspace(result.workspace, exercise, grade_timeout_s)
+    grade = grade_workspace(result.workspace, exercise, grade_timeout_s, hidden_tests=hidden_tests)
     summary = grade.summary + (f" (removed agent-added {', '.join(grade.removed_config)})"
                                if grade.removed_config else "")
     checks = [c for c in (sub.checks if sub else []) if c.get("kind") == "review_command"]
@@ -500,13 +536,14 @@ def run_benchmark(task_ids: list[str], practice_dir: str | Path, roster: Roster,
                   providers_for: Callable[[str], Mapping[str, Provider]], policy: Policy, *,
                   results_path: str | Path, work_dir: str | Path, strategies: Iterable[str] = PUBLIC_STRATEGIES,
                   repeats: int = 1, max_cost_usd: float | None = None, task_budget_usd: float = 0.50,
-                  grade_timeout_s: float = GRADE_TIMEOUT_S,
+                  grade_timeout_s: float = GRADE_TIMEOUT_S, hidden_tests: bool = False,
                   progress: Callable[[str], None] | None = None) -> BenchRun:
     """Run every task under every strategy `repeats` times, appending each finished run to results_path.
 
     Runs already in results_path are not repeated. max_cost_usd is checked before every run against
     the cost of all runs in the file (this session and earlier ones). The report covers the strategies
-    asked for and every strategy already in the file, so a later session can add a strategy."""
+    asked for and every strategy already in the file, so a later session can add a strategy.
+    hidden_tests keeps the test file out of the worker's workspace and gives it to the reviewer only."""
     strategies = tuple(strategies)
     unknown = [s for s in strategies if s not in PUBLIC_STRATEGIES]
     if unknown or not strategies:
@@ -532,7 +569,8 @@ def run_benchmark(task_ids: list[str], practice_dir: str | Path, roster: Roster,
                     run.stopped = f"stopped at the cost limit of {max_cost_usd:.4f} USD (spent {spent:.4f})"
                     return run
                 res = run_one(task_id, exercises[task_id], strategy, repeat, roster, providers_for(task_id),
-                              policy, work_dir, budget_usd=task_budget_usd, grade_timeout_s=grade_timeout_s)
+                              policy, work_dir, budget_usd=task_budget_usd, grade_timeout_s=grade_timeout_s,
+                              hidden_tests=hidden_tests)
                 with open(results_path, "a", encoding="utf-8") as handle:
                     handle.write(json.dumps(asdict(res)) + "\n")
                 run.results.append(res)
@@ -734,10 +772,28 @@ def reading(run: BenchRun, *, simulated: bool) -> str:
     return " ".join(out)
 
 
+MODE_VISIBLE = "visible tests: the test file is in the worker's workspace"
+MODE_HIDDEN = ("hidden acceptance tests: the test file is not in the worker's workspace; only the reviewer's "
+               "throwaway copy has it")
+HIDDEN_NOTE = (
+    "In this mode the review strategies have information the single-model strategies lack: the reviewer "
+    "holds acceptance tests the worker cannot see, as a CI server holds tests a developer may not have run. "
+    "The single-model strategies (cheapest, strongest) run without a reviewer, so they work from the "
+    "instructions alone and nothing runs the acceptance tests until grading. That asymmetry is what this mode "
+    "measures: what a checker holding tests the worker cannot see adds. It is not a like-for-like comparison of "
+    "the models.")
+
+
+def mode_line(hidden_tests: bool) -> str:
+    return MODE_HIDDEN if hidden_tests else MODE_VISIBLE
+
+
 def render_report(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], roster: Roster | None = None,
-                  source: str = "", date: str | None = None) -> str:
+                  source: str = "", date: str | None = None, hidden_tests: bool = False) -> str:
     date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     title = "Public benchmark report (mock mode, simulated)" if simulated else "Public benchmark report (live)"
+    if hidden_tests:
+        title += ", hidden acceptance tests"
     lines = [f"# {title}", ""]
     if simulated:
         lines += [f"**{MOCK_BANNER}**", ""]
@@ -746,6 +802,7 @@ def render_report(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], ros
     tasks_run = sorted({r.task_id for r in run.results if r.task_id in run.task_ids})
     lines += [
         f"- Benchmark: {pin['repo']} at {pin['sha']}, Python exercises{source}",
+        f"- Mode: {mode_line(hidden_tests)}",
         f"- Date: {date}",
         f"- Sample size: {len(run.task_ids)} tasks ({len(tasks_run)} with at least one finished run)",
         f"- Repeats: {run.repeats}",
@@ -753,12 +810,16 @@ def render_report(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], ros
     ]
     for strategy in run.strategies:
         lines.append(f"- Routes used by {strategy}: {_routes_line(strategy, run.results, roster)}")
+    if hidden_tests:
+        lines += ["", HIDDEN_NOTE]
     lines += ["", "## Summary", "", summary_table(run), "",
               "Solved means the original tests passed in the harness's own run. Rejections count failed "
               "reviewer verdicts. A false accept is a run whose final review passed but whose grading failed; a "
               "false reject is a run whose final review failed but whose grading passed. Both are n/a for the "
               "single-model strategies, which run without review. Test changed counts runs where the agent "
-              "modified or deleted the test file; grading always uses the original file. Errors counts runs that "
+              + ("created a file at the hidden test file's path" if hidden_tests
+                 else "modified or deleted the test file")
+              + "; grading always uses the original file. Errors counts runs that "
               "ended with an error message (a crash, or a reply cut off at the output limit), graded or not.", "",
               "## Review, escalation and check receipts", "", review_table(run), "",
               "Final route is the route the subtask ended on. Reviewer cost share is the part of the cost spent on "
@@ -787,10 +848,20 @@ def render_report(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], ros
         lines.append(f"| {task} | " + " | ".join(cells) + " |")
     lines += ["", "## Method", ""]
     lines += [f"- {s}: {STRATEGY_LABELS[s]}." for s in run.strategies]
+    if hidden_tests:
+        lines.append(
+            "- Each run is an earnedroute workspace job built from one exercise. The workspace holds the stub and "
+            "the instructions but not the test file; the test file is a reviewer-only file of the subtask, written "
+            "into the reviewer's throwaway copy only. The done criteria are that the test command on that file "
+            "exits 0 and that the run used the reviewer's copy with no pytest configuration file added by the "
+            "worker. Test changed counts runs where the worker created a file at the test file's path. The "
+            "reference solution is never copied into the workspace.")
+    else:
+        lines.append(
+            "- Each run is an earnedroute workspace job built from one exercise: the instructions are the goal, "
+            "the done criteria are that the test command exits 0 and the test file is unchanged. The reference "
+            "solution is never copied into the workspace.")
     lines += [
-        "- Each run is an earnedroute workspace job built from one exercise: the instructions are the goal, the "
-        "done criteria are that the test command exits 0 and the test file is unchanged. The reference "
-        "solution is never copied into the workspace.",
         "- Grading: the harness copies the final workspace, restores the original test file, removes pytest "
         "configuration files the agent added, and runs pytest with a timeout. Only this decides solved.",
         "- Every run starts with an empty ledger, so earlier runs do not change routing in later ones.",
@@ -799,10 +870,12 @@ def render_report(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], ros
     return "\n".join(lines)
 
 
-def report_dict(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], date: str | None = None) -> dict[str, Any]:
+def report_dict(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], date: str | None = None,
+                hidden_tests: bool = False) -> dict[str, Any]:
     strategies = [s for s in run.strategies if any(r.strategy == s for r in run.results)]
     return {
         "simulated": simulated, "notice": MOCK_BANNER if simulated else SCOPE_NOTE,
+        "mode": "hidden_tests" if hidden_tests else "visible_tests", "mode_description": mode_line(hidden_tests),
         "benchmark": dict(pin), "date": date or datetime.now(timezone.utc).strftime("%Y-%m-%d"),
         "task_ids": run.task_ids, "repeats": run.repeats, "strategies": list(run.strategies),
         "stopped": run.stopped,
@@ -816,12 +889,13 @@ def report_dict(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], date:
 
 
 def write_report(run: BenchRun, out_dir: str | Path, *, simulated: bool, pin: Mapping[str, Any],
-                 roster: Roster | None = None, source: str = "", date: str | None = None) -> tuple[Path, Path]:
+                 roster: Roster | None = None, source: str = "", date: str | None = None,
+                 hidden_tests: bool = False) -> tuple[Path, Path]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     md, js = out / "report.md", out / "report.json"
-    md.write_text(render_report(run, simulated=simulated, pin=pin, roster=roster, source=source, date=date),
-                  encoding="utf-8")
-    js.write_text(json.dumps(report_dict(run, simulated=simulated, pin=pin, date=date), indent=2) + "\n",
-                  encoding="utf-8")
+    md.write_text(render_report(run, simulated=simulated, pin=pin, roster=roster, source=source, date=date,
+                                hidden_tests=hidden_tests), encoding="utf-8")
+    js.write_text(json.dumps(report_dict(run, simulated=simulated, pin=pin, date=date, hidden_tests=hidden_tests),
+                             indent=2) + "\n", encoding="utf-8")
     return md, js

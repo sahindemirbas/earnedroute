@@ -136,7 +136,46 @@ A rerun with the same output folder skips what is already there, so an interrupt
 can be resumed by running the same command again. `--fresh` starts over. Commands outside the
 policy's allow list are refused without asking, because the run is unattended. Output goes to
 `evals/public/output/mock/` or `evals/public/output/live/` (git-ignored), so simulated and live
-numbers never share a file.
+numbers never share a file. With `--hidden-tests` the folders are `output/mock-hidden/` and
+`output/live-hidden/`.
+
+## Hidden acceptance tests
+
+```
+PYTHONPATH=src python evals/public/run_public.py --mock --hidden-tests
+PYTHONPATH=src python evals/public/run_public.py --roster evals/roster_live.yaml --hidden-tests \
+    --strategies cheap_first,cheapest,strongest --max-cost 7.00
+```
+
+In the live run of 2026-12-18 the cheap model alone solved 21 of 22 tasks, because the worker can
+read and run the exercise's test file. It fixes its own failures before any review, so review and
+escalation never fire. `--hidden-tests` changes that one thing:
+
+- the test file is not in the worker's workspace. The worker gets the stub and the instructions,
+  and its brief says the acceptance tests are held by the reviewer. It may write and run its own
+  tests, in a file with another name.
+- the test file is a reviewer-only file of the subtask (see
+  [Reviewer-only files](../../docs/receipts-and-resume.md#reviewer-only-files)). It is written into
+  the reviewer's throwaway copy only, and the done criterion is the test command on that file. If
+  the worker created a file at the same path, the reviewer's copy replaces it there.
+- the second criterion is no longer "the test file is unchanged", since the worker cannot edit it,
+  but that the tests are the reviewer's copy and no pytest configuration file the worker added
+  changes how they run.
+- grading is unchanged: the harness restores the original test file into a copy of the final
+  workspace and runs pytest. Test changed now counts runs where the worker created a file at the
+  test file's path; grading replaces it all the same.
+
+This mode gives the review strategies information that the single-model strategies lack.
+`cheapest` and `strongest` run with no reviewer, so they work from the instructions alone and
+nothing runs the acceptance tests before grading. That asymmetry is the point: the mode measures
+what a checker holding tests the worker cannot see adds, the way CI holds tests a developer may
+not have run. It is not a like-for-like comparison of the models, and the report says so.
+
+In the mock the hidden tests reject the cheap route twice on `clamp-range` and `initials` (on
+`initials` the worker's own test at the hidden path passes on a partial solution), and earnedroute
+escalates to the route that solves them. Those numbers are simulated.
+
+Live results: not yet recorded.
 
 ## Reading the report
 

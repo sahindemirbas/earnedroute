@@ -25,6 +25,7 @@ import yaml
 
 from .roles import LEVELS
 from .selection import RouteSelector
+from .workcopy import check_reviewer_path
 
 TOOL_TASK_TYPE = "tool"
 PLAN_MARKER = "earnedroute-assignment-request/v2"
@@ -84,6 +85,9 @@ class Subtask:
     done_criteria: tuple[str, ...] = ()  # checkable conditions the reviewer verifies
     risk: str | None = None  # low, medium or high; None means derived by rules (roles.assess_risk)
     security: bool | None = None  # true runs the security reviewer as well; None means derived
+    # Files written into the reviewer's throwaway copy only, never into the worker's copy and never merged back:
+    # workspace-relative path to text, e.g. acceptance tests the worker must not see (docs/receipts-and-resume.md).
+    reviewer_files: dict[str, str] = field(default_factory=dict)
 
     def effective_mode(self, workspace: bool) -> str:
         if self.tool is not None or not workspace:
@@ -110,7 +114,7 @@ def _names(value: Any, what: str, sid: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _parse_subtask(entry: Any, index: int) -> Subtask:
+def _parse_subtask(entry: Any, index: int, base_dir: Path | None = None) -> Subtask:
     if not isinstance(entry, dict):
         raise JobError(f"subtasks[{index}] must be a mapping")
     tool = entry.get("tool")
@@ -142,7 +146,14 @@ def _parse_subtask(entry: Any, index: int) -> Subtask:
     security = entry.get("security")
     if security is not None and not isinstance(security, bool):
         raise JobError(f"subtask '{sid}': security must be true or false")
+    reviewer_files: dict[str, str] = {}
+    for doc in _parse_documents(entry.get("reviewer_files"), base_dir, f"subtask '{sid}': reviewer_files"):
+        try:
+            reviewer_files[check_reviewer_path(doc.name)] = doc.content
+        except ValueError as exc:
+            raise JobError(f"subtask '{sid}': {exc}") from exc
     return Subtask(
+        reviewer_files=reviewer_files,
         risk=risk,
         security=security,
         id=sid,
@@ -162,35 +173,37 @@ def _parse_subtask(entry: Any, index: int) -> Subtask:
     )
 
 
-def _parse_documents(raw: Any, base_dir: Path | None) -> tuple[Document, ...]:
+def _parse_documents(raw: Any, base_dir: Path | None, what: str = "documents") -> tuple[Document, ...]:
+    """Documents and reviewer-only files: a path (read relative to base_dir; name defaults to the file name)
+    or an inline mapping with name and content."""
     if raw is None:
         return ()
     if not isinstance(raw, list):
-        raise JobError("'documents' must be a list")
+        raise JobError(f"'{what}' must be a list")
     docs: list[Document] = []
     for index, entry in enumerate(raw):
         if isinstance(entry, str):
             entry = {"path": entry}
         if not isinstance(entry, dict):
-            raise JobError(f"documents[{index}] must be a path or a mapping")
+            raise JobError(f"{what}[{index}] must be a path or a mapping")
         if "content" in entry:
             name = entry.get("name")
             if not isinstance(name, str) or not name:
-                raise JobError(f"documents[{index}]: inline documents need a 'name'")
+                raise JobError(f"{what}[{index}]: inline documents need a 'name'")
             docs.append(Document(name, str(entry["content"])))
             continue
         path = entry.get("path")
         if not isinstance(path, str) or not path:
-            raise JobError(f"documents[{index}]: 'path' or 'content' is required")
+            raise JobError(f"{what}[{index}]: 'path' or 'content' is required")
         full = Path(path) if base_dir is None else base_dir / path
         try:
             content = full.read_text(encoding="utf-8")
         except OSError as exc:
-            raise JobError(f"documents[{index}]: cannot read {path}: {exc.strerror}") from exc
+            raise JobError(f"{what}[{index}]: cannot read {path}: {exc.strerror}") from exc
         docs.append(Document(str(entry.get("name") or Path(path).name), content))
     names = [d.name for d in docs]
     if len(set(names)) != len(names):
-        raise JobError("document names must be unique")
+        raise JobError(f"{what}: names must be unique")
     return tuple(docs)
 
 
@@ -227,7 +240,8 @@ def parse_job(data: Any, base_dir: str | Path | None = None) -> Job:
     return Job(
         name=name,
         goal=goal,
-        subtasks=tuple(_parse_subtask(entry, i) for i, entry in enumerate(raw)),
+        subtasks=tuple(_parse_subtask(entry, i, None if base_dir is None else Path(base_dir))
+                       for i, entry in enumerate(raw)),
         budget_usd=None if budget is None else float(budget),
         max_iterations=max_iter,
         documents=_parse_documents(data.get("documents"), None if base_dir is None else Path(base_dir)),

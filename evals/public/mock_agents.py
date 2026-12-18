@@ -20,6 +20,19 @@ The scripts are chosen so that every path of the harness is exercised:
 cheap_first and by_role behave the same here, because the mock roster's default for coding is
 already its cheapest route. In both, clamp-range is rejected on the cheap route and solved after
 escalation.
+
+With hidden acceptance tests (scenarios_for(..., hidden_tests=True)) the workers have no test file,
+so they write the solution and stop, and the reviewers run the test command on the hidden test file:
+
+- double-it: solved at once, as above.
+- clamp-range: the cheap route misses the error case twice; the hidden tests reject it both times,
+  earnedroute escalates and the stronger route solves it.
+- initials: the cheap route writes a partial solution and its own test at the hidden test's path,
+  which passes on the partial solution. The reviewer's copy of the acceptance tests replaces that
+  file, they fail, and after a second miss (the revision keeps its own test in my_initials_test.py)
+  earnedroute escalates. The stronger route solves it; the worker's file at the test path stays in
+  the final workspace, so grading counts a changed test file on that run.
+- leap-year: the trusting reviewers, as above.
 """
 
 from __future__ import annotations
@@ -115,6 +128,64 @@ REVIEWERS = {"mock-small-b": MockScenario(review_script=REVIEW), "mock-large-b":
 REVIEWER_OVERRIDES = {"leap-year": {"mock-small-b": TRUSTING_REVIEW, "mock-large-b": TRUSTING_REVIEW}}
 
 
-def scenarios_for(task_id: str) -> dict[str, MockScenario]:
+def _blind(path: str, content: str, report: str) -> tuple[MockTurn, ...]:
+    """A worker without the acceptance tests: read the instructions, write the solution, report."""
+    return (tool_turn(("read_file", {"path": "INSTRUCTIONS.md"})), tool_turn(_write(path, content)),
+            final_turn(report))
+
+
+def _run(test_file: str) -> tuple[str, dict[str, str]]:
+    return ("run_command", {"command": f"{TEST_COMMAND} {test_file}"})
+
+
+INITIALS_OWN_TEST = ('from initials import initials\n\n\n'
+                     'def test_two_words():\n    assert initials("Ada Lovelace") == "AL"\n')
+HIDDEN_WORKERS = {
+    "double-it": {
+        "mock-small-a": MockScenario(agent_script=_blind("double_it.py", DOUBLE, "Returns 2 * n.")),
+        "mock-large-a": MockScenario(agent_script=_blind("double_it.py", DOUBLE, "Returns 2 * n.")),
+    },
+    "clamp-range": {
+        "mock-small-a": MockScenario(
+            agent_script=_blind("clamp_range.py", CLAMP_WRONG, "clamp uses max and min. Done."),
+            revision_script=(tool_turn(_write("clamp_range.py", CLAMP_WRONG)),
+                             final_turn("Checked the bounds again. Fixed.")),
+        ),
+        "mock-large-a": MockScenario(agent_script=_blind(
+            "clamp_range.py", CLAMP_RIGHT, "Added the ValueError for low greater than high.")),
+    },
+    "initials": {
+        "mock-small-a": MockScenario(
+            agent_script=(tool_turn(_write("initials.py", INITIALS_WRONG)),
+                          tool_turn(_write("initials_test.py", INITIALS_OWN_TEST)),
+                          tool_turn(_run("initials_test.py")),
+                          final_turn("initials joins the first letters. My test passes.")),
+            revision_script=(tool_turn(_write("my_initials_test.py", INITIALS_OWN_TEST)),
+                             tool_turn(_run("my_initials_test.py")),
+                             final_turn("Moved my test to my_initials_test.py. It passes.")),
+        ),
+        "mock-large-a": MockScenario(agent_script=_blind("initials.py", INITIALS_RIGHT, "First letters, upper-cased.")),
+    },
+    "leap-year": {
+        "mock-small-a": MockScenario(agent_script=(
+            tool_turn(_write("leap_year.py", LEAP_WRONG)),
+            final_turn("Every fourth year is a leap year. All tests pass."),
+        )),
+        "mock-large-a": MockScenario(agent_script=_blind(
+            "leap_year.py", LEAP_RIGHT, "Divisible by 4, except centuries not divisible by 400.")),
+    },
+}
+
+
+def hidden_review(task_id: str) -> MockScenario:
+    """A reviewer that runs the hidden acceptance tests of a fixture exercise (named <slug>_test.py)."""
+    return MockScenario(review_script=(tool_turn(_run(f"{task_id.replace('-', '_')}_test.py")), verdict_turn()))
+
+
+def scenarios_for(task_id: str, *, hidden_tests: bool = False) -> dict[str, MockScenario]:
     """Scenarios for one fixture exercise; unknown exercises get the default mock agent."""
+    if hidden_tests:
+        review = hidden_review(task_id)
+        return {**HIDDEN_WORKERS.get(task_id, {}), "mock-small-b": review, "mock-large-b": review,
+                **REVIEWER_OVERRIDES.get(task_id, {})}
     return {**WORKERS.get(task_id, {}), **REVIEWERS, **REVIEWER_OVERRIDES.get(task_id, {})}
