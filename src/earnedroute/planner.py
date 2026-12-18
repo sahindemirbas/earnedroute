@@ -27,7 +27,12 @@ from .selection import RouteSelector
 
 TOOL_TASK_TYPE = "tool"
 PLAN_MARKER = "earnedroute-assignment-request/v2"
-PLAN_FIELDS = ("id", "task_type", "route", "brief", "reason", "depends_on", "action", "max_tokens")
+PLAN_FIELDS = ("id", "task_type", "route", "brief", "reason", "depends_on", "action", "max_tokens", "mode")
+BRIEF_FIELDS = ("goal", "context", "done_criteria")
+AGENT_MODE = "agent"  # the worker is a tool-using agent in the job's workspace
+CALL_MODE = "call"  # the worker is one model call that returns text
+MODES = (AGENT_MODE, CALL_MODE)
+MAX_DONE_CRITERIA = 8
 DEFAULT_SUBTASK_MAX_TOKENS = 1500  # output limit of a subtask that does not set one
 PLAN_MIN_MAX_TOKENS = 100  # range the orchestrator model may choose per subtask
 PLAN_MAX_MAX_TOKENS = 4000
@@ -72,6 +77,14 @@ class Subtask:
     route: str | None = None  # assigned or declared route; None means use the fallback
     reason: str = ""  # one-line reason for the assignment
     checks: tuple[str, ...] = ()  # deterministic check functions run before the model review
+    mode: str | None = None  # agent or call; None means agent in a workspace job, call otherwise
+    context: str = ""  # brief context for agent workers
+    done_criteria: tuple[str, ...] = ()  # checkable conditions the reviewer verifies
+
+    def effective_mode(self, workspace: bool) -> str:
+        if self.tool is not None or not workspace:
+            return CALL_MODE
+        return self.mode or AGENT_MODE
 
 
 @dataclass(frozen=True)
@@ -83,6 +96,7 @@ class Job:
     max_iterations: int | None = None
     documents: tuple[Document, ...] = ()
     task_type: str | None = None  # goal-only jobs: task type for the fallback single subtask
+    workspace: str | None = None  # folder agent workers work in; None keeps the single-call path
 
 
 def _names(value: Any, what: str, sid: str) -> tuple[str, ...]:
@@ -112,9 +126,18 @@ def _parse_subtask(entry: Any, index: int) -> Subtask:
     route = entry.get("route")
     if route is not None and (not isinstance(route, str) or not route):
         raise JobError(f"subtask '{sid}': route must be a route name")
+    mode = entry.get("mode")
+    if mode is not None and mode not in MODES:
+        raise JobError(f"subtask '{sid}': mode must be one of {', '.join(MODES)}")
+    context = entry.get("context", "")
+    if not isinstance(context, str):
+        raise JobError(f"subtask '{sid}': context must be text")
     return Subtask(
         id=sid,
         prompt=str(entry.get("prompt", "")),
+        mode=mode,
+        context=context,
+        done_criteria=_names(entry.get("done"), "done", sid),
         task_type=str(entry.get("task_type", TOOL_TASK_TYPE if tool else "")),
         depends_on=_names(entry.get("depends_on"), "depends_on", sid),
         action=str(entry.get("action", "tool" if tool else "generate")),
@@ -183,6 +206,12 @@ def parse_job(data: Any, base_dir: str | Path | None = None) -> Job:
     task_type = data.get("task_type")
     if task_type is not None and (not isinstance(task_type, str) or not task_type):
         raise JobError("task_type must be a task type name")
+    workspace = data.get("workspace")
+    if workspace is not None:
+        if not isinstance(workspace, str) or not workspace.strip():
+            raise JobError("workspace must be a folder path")
+        if base_dir is not None and not Path(workspace).is_absolute():
+            workspace = str(Path(base_dir) / workspace)
     return Job(
         name=name,
         goal=goal,
@@ -191,6 +220,7 @@ def parse_job(data: Any, base_dir: str | Path | None = None) -> Job:
         max_iterations=max_iter,
         documents=_parse_documents(data.get("documents"), None if base_dir is None else Path(base_dir)),
         task_type=task_type,
+        workspace=workspace,
     )
 
 
@@ -273,7 +303,8 @@ def roster_lines(selector: RouteSelector) -> list[str]:
 
 
 def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int,
-                            allowed_actions: Iterable[str] = ("generate",)) -> str:
+                            allowed_actions: Iterable[str] = ("generate",),
+                            workspace_listing: str | None = None) -> str:
     task_types = list(selector.roster.task_types)
     actions = sorted(set(allowed_actions) | {"generate"})
     lines = [
@@ -297,6 +328,21 @@ def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int
         f"{PLAN_MAX_MAX_TOKENS}). Allowed range {PLAN_MIN_MAX_TOKENS} to {PLAN_MAX_MAX_TOKENS}; omit it to use "
         f"{DEFAULT_SUBTASK_MAX_TOKENS}. A reply cut off at the limit is not used.",
     ]
+    if workspace_listing is not None:
+        lines[1:5] = [
+            "You are the orchestrator. Do not do the work yourself. Split the goal into a short sequence of",
+            "subtasks and assign each one to a route from the roster below. Workers with mode 'agent' are",
+            "tool-using agents: they work in a shared workspace folder (one after another, in dependency",
+            "order) and can list, read, search and change files and run allowed commands. Mode 'call' is one",
+            "model call that returns text and sees no files; use it only for cheap text steps.",
+            "Each brief is an object: goal (what to do), context (what the worker needs to know: files,",
+            "conventions), done_criteria (one to " + str(MAX_DONE_CRITERIA) + " conditions a reviewer can check by",
+            "reading files or running a command, for example 'python3 -m unittest exits 0').",
+        ]
+        lines[lines.index("Return only a JSON object of this form, with no text before or after it:") + 1] = (
+            '{"subtasks": [{"id": "fix_bug", "task_type": "coding", "route": "route-name", "mode": "agent", '
+            '"brief": {"goal": "...", "context": "...", "done_criteria": ["..."]}, "reason": "one line", '
+            '"depends_on": []}]}')
     if selector.pins:
         lines.append("Pinned by the user (use these): "
                      + ", ".join(f"{t} = {r}" for t, r in sorted(selector.pins.items())))
@@ -311,6 +357,8 @@ def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int
                      "characters of each):")
         for doc in job.documents:
             lines.append(f"[{doc.name}]\n{doc.content[:DOCUMENT_PREVIEW_CHARS]}")
+    if workspace_listing is not None:
+        lines += ["", "Workspace listing:", workspace_listing]
     return "\n".join(lines)
 
 
@@ -362,8 +410,30 @@ def extract_json_object(text: str) -> Any:
     return value
 
 
+def _parse_brief(brief: Any, where: str, errors: list[str]) -> tuple[str, str, tuple[str, ...]]:
+    """A workspace plan brief: an object with goal, context and done_criteria."""
+    if not isinstance(brief, dict):
+        errors.append(f"{where}: brief must be an object with goal, context and done_criteria")
+        return "", "", ()
+    unknown = sorted(set(brief) - set(BRIEF_FIELDS))
+    if unknown:
+        errors.append(f"{where}: unknown brief fields {unknown}")
+    goal, context, done = brief.get("goal"), brief.get("context", ""), brief.get("done_criteria")
+    if not isinstance(goal, str) or not goal.strip():
+        errors.append(f"{where}: brief.goal must be a non-empty string")
+        goal = ""
+    if not isinstance(context, str):
+        errors.append(f"{where}: brief.context must be a string")
+        context = ""
+    if (not isinstance(done, list) or not done or len(done) > MAX_DONE_CRITERIA
+            or not all(isinstance(c, str) and c.strip() for c in done)):
+        errors.append(f"{where}: brief.done_criteria must be a list of 1 to {MAX_DONE_CRITERIA} non-empty strings")
+        done = []
+    return goal, context, tuple(" ".join(c.split()) for c in done)
+
+
 def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int,
-                     allowed_actions: Iterable[str] = ("generate",)) -> list[Subtask]:
+                     allowed_actions: Iterable[str] = ("generate",), workspace: bool = False) -> list[Subtask]:
     """Strictly validate the orchestrator's JSON plan and return it in dependency order.
 
     Actions are limited to `allowed_actions` (generate plus the actions declared
@@ -392,8 +462,16 @@ def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int,
         if not isinstance(sid, str) or not _ID_RE.match(sid):
             errors.append(f"{where}: id must be a short identifier")
             sid = f"invalid_{index}"
+        context, done = "", ()
+        mode = entry.get("mode", AGENT_MODE if workspace else CALL_MODE)
+        if mode not in MODES or (mode == AGENT_MODE and not workspace):
+            allowed_modes = MODES if workspace else (CALL_MODE,)
+            errors.append(f"{where}: mode must be one of {list(allowed_modes)}")
+            mode = CALL_MODE
         brief = entry.get("brief")
-        if not isinstance(brief, str) or not brief.strip():
+        if workspace:
+            brief, context, done = _parse_brief(brief, where, errors)
+        elif not isinstance(brief, str) or not brief.strip():
             errors.append(f"{where}: brief must be a non-empty string")
             brief = ""
         reason = entry.get("reason")
@@ -424,7 +502,8 @@ def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int,
             max_tokens = DEFAULT_SUBTASK_MAX_TOKENS
         subtasks.append(Subtask(id=sid, prompt=brief, task_type=str(task_type), depends_on=tuple(deps),
                                 action=action, route=str(route), reason=" ".join(str(reason).split()),
-                                max_tokens=max_tokens))
+                                max_tokens=max_tokens, mode=mode if workspace else None,
+                                context=context, done_criteria=done))
     if errors:
         raise PlanValidationError("; ".join(errors))
     try:
@@ -451,6 +530,7 @@ class AssignmentPlanner:
         max_attempts: int = 2,
         on_rejected: Callable[[int, str, str], None] | None = None,
         allowed_actions: Iterable[str] = ("generate",),
+        workspace_listing: str | None = None,
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
@@ -460,17 +540,21 @@ class AssignmentPlanner:
         self.max_attempts = max_attempts
         self.on_rejected = on_rejected
         self.allowed_actions = tuple(sorted(set(allowed_actions) | {"generate"}))
+        self.workspace_listing = workspace_listing
 
     def plan(self, job: Job) -> list[Subtask]:
         if not job.goal.strip():
             raise PlanningError("the orchestrator model needs a goal")
-        original = build_assignment_prompt(job, self.selector, self.max_subtasks, self.allowed_actions)
+        original = build_assignment_prompt(job, self.selector, self.max_subtasks, self.allowed_actions,
+                                           self.workspace_listing)
+        workspace = self.workspace_listing is not None
         prompt = original
         last_error = ""
         for attempt in range(1, self.max_attempts + 1):
             reply = self.complete(prompt)
             try:
-                return parse_assignment(reply, self.selector, self.max_subtasks, self.allowed_actions)
+                return parse_assignment(reply, self.selector, self.max_subtasks, self.allowed_actions,
+                                        workspace=workspace)
             except PlanValidationError as exc:
                 last_error = str(exc)
                 if self.on_rejected is not None:

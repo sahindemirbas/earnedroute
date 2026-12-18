@@ -11,6 +11,13 @@ One subtask goes through these steps:
    stronger route for the same task type.
 6. Record the grade (good, ok, bad) in the outcome ledger.
 
+In a job with a workspace, subtasks run as agent workers (AgentRunner) one at a
+time in dependency order, in a working copy of the folder unless in_place is
+set. The reviewer of an agent subtask is itself an agent from another family,
+with the read-only tool set, on its own throwaway copy of the worker's folder,
+and must return a structured verdict. A worker that hits its step limit is not
+graded, the same as a cut-off reply.
+
 A reply cut off at max_tokens is never reviewed or graded: the call is retried
 once on the same route with double the limit (capped by the policy's
 max_output_tokens). If it is still cut off the subtask ends as `truncated`
@@ -25,13 +32,25 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
+from .agent import (
+    BUDGET_EXHAUSTED,
+    COMPLETED,
+    ITERATION_LIMIT,
+    STEP_LIMIT,
+    TRUNCATED,
+    AgentResult,
+    AgentRunner,
+    Brief,
+)
 from .approval import AUTO, ApprovalCallback, ApprovalGate, Policy, ProposedAction, deny_all
 from .budget import BudgetBreaker, BudgetExceeded, IterationLimitReached
 from .ledger import BAD, GOOD, OK, Ledger
 from .memory import Memory
 from .planner import (
+    AGENT_MODE,
     DOCUMENT_CONTEXT_CHARS,
     AssignmentPlanner,
     Document,
@@ -44,9 +63,20 @@ from .planner import (
 from .providers.base import CompletionRequest, Provider
 from .providers.mock import MockProvider
 from .resilience import AllModelsFailed, CallOutcome, RateLimiter, ResilientCaller, RetryPolicy
-from .review import build_review_prompt, build_revision_prompt, parse_verdict
+from .review import (
+    AGENT_REVIEW_GOAL,
+    AGENT_REVIEW_SYSTEM_PROMPT,
+    build_agent_review_context,
+    build_agent_revision_context,
+    build_review_prompt,
+    build_revision_prompt,
+    parse_agent_verdict,
+    parse_verdict,
+)
 from .roster import Roster, Route
 from .selection import NoRouteError, RouteSelector, estimate_tokens
+from .tools import build_toolset
+from .workcopy import WorkingCopy, throwaway_copy, tracked_snapshot, workspace_listing
 
 DEFAULT_BUDGET_USD = 1.0
 DEFAULT_MAX_ITERATIONS = 50
@@ -55,6 +85,13 @@ PLAN_SUBTASK_ID = "_plan"
 FALLBACK_TASK_TYPE = "reasoning"
 FALLBACK_SUBTASK_ID = "goal"
 DEFAULT_SYSTEM_PROMPT = "You are one step in a multi-step job. Answer the task directly and concisely."
+
+DEFAULT_RUNS_DIR = "earnedroute-runs"  # working copies of workspace jobs go here
+PRIOR_REPORT_CHARS = 1200  # of each earlier subtask's report in an agent brief
+PRIOR_CONTEXT_CHARS = 6000  # of all earlier results together
+PRIOR_FILES = 30
+REVIEW_CLOSING = "Check the work with the tools, then reply with only the JSON verdict."
+EventFn = Callable[[str, dict[str, Any]], None]
 
 # Statuses whose output dependents may use.
 USABLE_STATUSES = frozenset({"done", "unreviewed"})
@@ -94,6 +131,12 @@ class SubtaskResult:
     cost_usd: float = 0.0
     calls: int = 0
     error: str | None = None
+    mode: str = "call"  # call or agent
+    goal: str = ""  # the brief's goal (agent subtasks)
+    steps: int = 0  # agent model turns, worker only
+    tool_calls: int = 0
+    files_changed: list[str] = field(default_factory=list)
+    review_criteria: list[dict[str, Any]] = field(default_factory=list)  # per done criterion: met, evidence
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -115,6 +158,10 @@ class RunResult:
     plan_source: str = "declared"  # declared or orchestrator
     planning: SubtaskResult | None = None
     demoted: list[str] = field(default_factory=list)  # "route/task_type" demoted during this run
+    workspace: str | None = None  # folder the agents worked in (the working copy unless in_place)
+    workspace_source: str | None = None  # the job's folder
+    in_place: bool = False
+    changes: list[str] = field(default_factory=list)  # one line per changed file
 
     @property
     def remaining_usd(self) -> float:
@@ -151,6 +198,8 @@ class Orchestrator:
         tools: Mapping[str, ToolFn] | None = None,
         checks: Mapping[str, CheckFn] | None = None,
         max_plan_subtasks: int = 8,
+        runs_dir: str | Path = DEFAULT_RUNS_DIR,
+        on_event: EventFn | None = None,
     ) -> None:
         self.roster = roster
         self.providers = dict(providers)
@@ -171,6 +220,13 @@ class Orchestrator:
         self.tools = dict(tools or {})
         self.checks = dict(checks or {})
         self.max_plan_subtasks = max_plan_subtasks
+        self.runs_dir = Path(runs_dir)
+        self.on_event = on_event
+        runner_args = dict(policy=policy, retry=self.retry, sleep=sleep, rate_limiters=self.rate_limiters,
+                           audit=self.memory.audit)
+        self.agent_runner = AgentRunner(self.providers, **runner_args)
+        self.review_runner = AgentRunner(self.providers, system_prompt=AGENT_REVIEW_SYSTEM_PROMPT, **runner_args)
+        self._work: WorkingCopy | None = None  # set for the duration of a workspace run
 
     @property
     def simulated(self) -> bool:
@@ -183,7 +239,11 @@ class Orchestrator:
         budget_usd: float | None = None,
         max_iterations: int | None = None,
         run_id: str | None = None,
+        workspace: str | Path | None = None,
+        in_place: bool = False,
     ) -> RunResult:
+        """Run a job. `workspace` overrides job.workspace; with a workspace, subtasks run as agents
+        in a working copy under runs_dir (or in the folder itself when in_place is true)."""
         declared = bool(job.subtasks)
         plan = Planner(self.roster.task_types).plan(job) if declared else []
         self._check_plan(plan)
@@ -197,11 +257,25 @@ class Orchestrator:
         planning: SubtaskResult | None = None
         notes: list[str] = []
         demoted: list[str] = []
+        source = workspace if workspace is not None else job.workspace
+        self._work = None
+        if source is not None:
+            try:
+                self._work = WorkingCopy.prepare(source, in_place=in_place, runs_dir=self.runs_dir, run_id=run_id)
+            except (ValueError, OSError) as exc:
+                raise JobError(f"workspace: {exc}") from exc
+            if in_place:
+                notes.append(f"in-place run: agents changed files in {self._work.path} directly")
+            else:
+                notes.append(f"working copy: {self._work.path}; the original folder {self._work.source} "
+                             "was not changed")
 
         self.memory.start_run(run_id, job.name, budget, mode)
         self._audit(run_id, "run_started", job=job.name, mode=mode, budget_usd=budget, max_iterations=cap,
                     plan_source=plan_source, plan=[s.id for s in plan] or None,
-                    documents=[d.name for d in job.documents] or None)
+                    documents=[d.name for d in job.documents] or None,
+                    workspace=None if self._work is None else str(self._work.path),
+                    workspace_source=None if self._work is None else str(self._work.source))
         stop_reason: str | None = None
         for doc in job.documents:
             if len(doc.content) > DOCUMENT_CONTEXT_CHARS:
@@ -220,7 +294,7 @@ class Orchestrator:
                 results = {s.id: SubtaskResult(s.id, s.task_type) for s in plan}
             for subtask in plan:
                 self._run_subtask(run_id, job, subtask, results, breaker, demoted, notes)
-                if results[subtask.id].status == "truncated":
+                if results[subtask.id].status in ("truncated", "step_limit"):
                     notes.append(f"subtask {subtask.id}: {results[subtask.id].error}")
                 self._finish_subtask(run_id, results[subtask.id])
         except BudgetExceeded as exc:
@@ -266,11 +340,18 @@ class Orchestrator:
             status = "failed"
         if self.simulated:
             notes.insert(0, "mock mode: outputs, costs and latencies are simulated")
+        work, self._work = self._work, None
+        changes = work.summary_lines() if work is not None else []
+        if work is not None:
+            self._audit(run_id, "workspace_changes", files=changes, workspace=str(work.path))
         result = RunResult(
             run_id=run_id, job_name=job.name, status=status, stop_reason=stop_reason,
             subtasks=list(results.values()), budget_usd=budget, spent_usd=breaker.spent_usd,
             iterations=breaker.iterations, max_iterations=cap, simulated=self.simulated, notes=notes,
             plan_source=plan_source, planning=planning, demoted=demoted,
+            workspace=None if work is None else str(work.path),
+            workspace_source=None if work is None else str(work.source),
+            in_place=bool(work and work.in_place), changes=changes,
         )
         self.memory.finish_run(run_id, status, breaker.spent_usd, breaker.iterations, stop_reason)
         self._audit(run_id, "run_finished", status=status, stop_reason=stop_reason,
@@ -291,6 +372,11 @@ class Orchestrator:
 
     def _audit(self, run_id: str, event: str, subtask_id: str | None = None, **data: Any) -> None:
         self.memory.audit(run_id, event, subtask_id, **data)
+
+    def _emit(self, kind: str, **data: Any) -> None:
+        """Live progress for workspace runs (the CLI prints these). Single-call runs stay quiet."""
+        if self.on_event is not None and self._work is not None:
+            self.on_event(kind, data)
 
     def _finish_subtask(self, run_id: str, res: SubtaskResult) -> None:
         self.memory.record_subtask(run_id, res.to_dict())
@@ -334,15 +420,21 @@ class Orchestrator:
         def rejected(attempt: int, error: str, reply: str) -> None:
             self._audit(run_id, "plan_rejected", PLAN_SUBTASK_ID, attempt=attempt, error=error, reply=reply[:500])
 
+        listing = workspace_listing(self._work.path) if self._work is not None else None
         planner = AssignmentPlanner(complete, self.selector, max_subtasks=self.max_plan_subtasks,
-                                    on_rejected=rejected, allowed_actions=self.gate.policy.actions)
+                                    on_rejected=rejected, allowed_actions=self.gate.policy.actions,
+                                    workspace_listing=listing)
         plan = planner.plan(job)
         res.status = "done"
         res.output = json.dumps([s.id for s in plan])
         self._audit(run_id, "plan_accepted", PLAN_SUBTASK_ID, orchestrator=route.name, subtasks=[
             {"id": s.id, "task_type": s.task_type, "route": s.route, "depends_on": list(s.depends_on),
-             "action": s.action} for s in plan
+             "action": s.action, "mode": s.mode, "goal": s.prompt[:300] if s.mode else None,
+             "done_criteria": list(s.done_criteria) or None} for s in plan
         ])
+        for s in plan:
+            self._emit("planned", subtask_id=s.id, task_type=s.task_type, route=s.route, mode=s.mode,
+                       goal=s.prompt, done_criteria=list(s.done_criteria), reason=s.reason)
         return plan
 
     def _fallback_plan(self, run_id: str, job: Job, planning: SubtaskResult, exc: PlanningError,
@@ -361,7 +453,8 @@ class Orchestrator:
         notes.append(f"the orchestrator plan fell back to one '{task_type}' subtask on {route.name}: {exc}")
         self._audit(run_id, "plan_fallback", PLAN_SUBTASK_ID, reason=str(exc), task_type=task_type,
                     route=route.name)
-        return [Subtask(id=FALLBACK_SUBTASK_ID, prompt=job.goal, task_type=task_type,
+        done = (f"The goal is met: {' '.join(job.goal.split())}",) if self._work is not None else ()
+        return [Subtask(id=FALLBACK_SUBTASK_ID, prompt=job.goal, task_type=task_type, done_criteria=done,
                         reason="orchestrator plan unavailable; deterministic roster choice")]
 
     def _assign(self, run_id: str, subtask: Subtask, res: SubtaskResult, from_orchestrator: bool) -> Route:
@@ -423,11 +516,28 @@ class Orchestrator:
             res.error = str(exc)
             self._audit(run_id, "no_route", subtask.id, reason=str(exc))
             return
-        task_prompt = str(gate.payload.get("prompt", subtask.prompt)) + self._context(
-            subtask, results, job.documents
-        )
+        attempt: Callable[..., str | None]
+        if self._work is not None and subtask.effective_mode(True) == AGENT_MODE:
+            res.mode = AGENT_MODE
+            brief = self._brief(subtask, str(gate.payload.get("prompt", subtask.prompt)), results, job.documents)
+            res.goal = brief.goal
 
-        verdict = self._attempt(run_id, subtask, route, task_prompt, res, breaker, demoted=demoted)
+            def attempt(target: Route, final: bool = False) -> str | None:
+                return self._agent_attempt(run_id, subtask, target, brief, res, breaker, demoted=demoted,
+                                           final=final)
+        else:
+            task_prompt = str(gate.payload.get("prompt", subtask.prompt)) + self._context(
+                subtask, results, job.documents
+            )
+            res.goal = " ".join(str(gate.payload.get("prompt", subtask.prompt)).split())[:200]
+
+            def attempt(target: Route, final: bool = False) -> str | None:
+                return self._attempt(run_id, subtask, target, task_prompt, res, breaker, demoted=demoted,
+                                     final=final)
+        self._emit("subtask_started", subtask_id=subtask.id, task_type=subtask.task_type, route=route.name,
+                   mode=res.mode, goal=res.goal, reason=res.reason)
+
+        verdict = attempt(route)
         if verdict != BAD:
             return
         # After a same-tier failover the failed output came from res.route, not the assigned route.
@@ -442,7 +552,8 @@ class Orchestrator:
         res.escalated_from = failed.name
         self._audit(run_id, "escalated", subtask.id, from_route=failed.name, to_route=target.name,
                     reason=f"{failed.name} failed verification for {subtask.task_type}")
-        self._attempt(run_id, subtask, target, task_prompt, res, breaker, demoted=demoted, final=True)
+        self._emit("escalated", subtask_id=subtask.id, from_route=failed.name, to_route=target.name)
+        attempt(target, final=True)
 
     def _attempt(
         self, run_id: str, subtask: Subtask, route: Route, task_prompt: str, res: SubtaskResult,
@@ -559,6 +670,197 @@ class Orchestrator:
         self._audit(run_id, "review", subtask.id, reviewer=outcome.route.name,
                     reviewer_family=outcome.route.family, producer_family=producer.family,
                     verdict=res.review_status, notes=verdict.notes)
+        return verdict.passed
+
+    # agent subtasks
+
+    def _brief(self, subtask: Subtask, goal: str, results: Mapping[str, SubtaskResult],
+               documents: tuple[Document, ...]) -> Brief:
+        """The worker's brief: the plan's goal and context plus bounded results of earlier subtasks."""
+        parts = [subtask.context.strip()] if subtask.context.strip() else []
+        if documents and not subtask.depends_on:
+            parts.append("Input documents:\n" + "\n\n".join(
+                f"[{d.name}]\n{d.content[:DOCUMENT_CONTEXT_CHARS]}" for d in documents))
+        earlier = []
+        for res in results.values():
+            if res.subtask_id == subtask.id or res.status not in USABLE_STATUSES:
+                continue
+            files = ", ".join(res.files_changed[:PRIOR_FILES]) or "none"
+            if len(res.files_changed) > PRIOR_FILES:
+                files += f" and {len(res.files_changed) - PRIOR_FILES} more"
+            earlier.append(f"[{res.subtask_id}] {res.mode} step, {res.status}\nFiles changed: {files}\n"
+                           f"Report: {res.output[:PRIOR_REPORT_CHARS]}")
+        if earlier:
+            block = "\n\n".join(earlier)
+            if len(block) > PRIOR_CONTEXT_CHARS:
+                block = block[:PRIOR_CONTEXT_CHARS] + "\n[earlier results cut here]"
+            parts.append("Results of earlier subtasks (their changes are in the workspace):\n" + block)
+        return Brief(goal=goal, context="\n\n".join(parts), done_criteria=subtask.done_criteria)
+
+    def _agent_events(self, subtask_id: str, role: str) -> Callable[[str, dict[str, Any]], None]:
+        pending: dict[str, Any] = {}
+
+        def on_event(kind: str, data: dict[str, Any]) -> None:
+            if kind == "tool_call":
+                pending.update(data)
+            elif kind == "tool_result":
+                text = str(data.get("text", ""))
+                lines = [ln for ln in text.splitlines() if ln.strip()]
+                head = lines[1] if lines and lines[0].startswith("$ ") and len(lines) > 1 else (lines or [""])[0]
+                self._emit("tool", subtask_id=subtask_id, role=role, step=data.get("step"),
+                           name=data.get("name"), arguments=pending.get("arguments", {}), ok=data.get("ok"),
+                           result=head[:120])
+        return on_event
+
+    @staticmethod
+    def _absorb(res: SubtaskResult, result: AgentResult, worker: bool) -> None:
+        res.cost_usd += result.cost_usd
+        res.calls += result.model_calls
+        if worker:
+            res.steps += result.steps
+            res.tool_calls += len(result.tool_calls)
+            res.output = result.report
+            res.files_changed = sorted(set(res.files_changed) | set(result.files_changed.all))
+
+    @staticmethod
+    def _raise_on_limits(result: AgentResult) -> None:
+        if result.status == BUDGET_EXHAUSTED:
+            raise BudgetExceeded(result.error or "budget exhausted during an agent subtask")
+        if result.status == ITERATION_LIMIT:
+            raise IterationLimitReached(result.error or "iteration cap reached during an agent subtask")
+
+    def _agent_attempt(
+        self, run_id: str, subtask: Subtask, route: Route, brief: Brief, res: SubtaskResult,
+        breaker: BudgetBreaker, *, demoted: list[str] | None = None, final: bool = False,
+    ) -> str | None:
+        """Agent version of _attempt: work, review in a throwaway copy, one revision in the same folder."""
+        assert self._work is not None
+        chain = [route] + [r for r in self.selector.candidates(subtask.task_type, exclude=[route.name])
+                           if r.tier == route.tier][:1]
+        res.route = route.name
+        res.reviewer, res.review_status, res.review_notes, res.review_criteria = None, "not_reviewed", "", []
+        current = brief
+        grade: str | None = BAD
+        for revision in range(self.max_revisions + 1):
+            self._audit(run_id, "routed", subtask.id, revision=revision, chain=[r.name for r in chain],
+                        mode=AGENT_MODE)
+            if revision:
+                self._emit("revision", subtask_id=subtask.id, route=res.route, revision=revision)
+            toolset = build_toolset(self._work.path, commands=self.gate.policy.commands, gate=self.gate,
+                                    subtask_id=subtask.id)
+            result = self.agent_runner.run(chain, current, toolset, breaker, run_id=run_id, subtask_id=subtask.id,
+                                           limits=self.gate.policy.agent,
+                                           on_event=self._agent_events(subtask.id, "worker"))
+            self._absorb(res, result, worker=True)
+            self._raise_on_limits(result)
+            res.route = result.route or res.route
+            producer = self.roster.get(res.route)
+            res.error = None
+            if result.status == TRUNCATED:
+                res.status = "truncated"
+                res.error = (f"agent reply cut off at the output limit on {producer.name}; raise agent.max_tokens "
+                             "in policy.yaml and run again (not graded)")
+                grade = None
+                break
+            if result.status == STEP_LIMIT:
+                res.status = "step_limit"
+                res.error = (f"{result.error} on {producer.name}; raise agent.max_steps in policy.yaml or split the "
+                             "task (not graded: a limit was reached, not a quality problem shown)")
+                grade = None
+                break
+            if result.status != COMPLETED:
+                res.status = "failed"
+                res.error = result.error
+                grade = BAD
+                break
+            self._emit("worker_report", subtask_id=subtask.id, route=producer.name, report=result.report,
+                       files=list(result.files_changed.all))
+            passed = self._agent_review(run_id, subtask, producer, brief, res, breaker)
+            if passed is None:
+                res.status = "unreviewed"
+                grade = None
+                break
+            if passed:
+                res.status = "done"
+                grade = GOOD if revision == 0 else OK
+                break
+            res.status = "review_failed"
+            if revision == self.max_revisions:
+                grade = BAD
+                break
+            current = Brief(brief.goal, build_agent_revision_context(brief.context, res.review_notes),
+                            brief.done_criteria)
+            self._audit(run_id, "revision", subtask.id, route=producer.name, notes=res.review_notes)
+        if grade is not None and (final or grade in (GOOD, OK)):
+            self._grade(run_id, self.roster.get(res.route), subtask, res, grade, demoted or [])
+        return grade
+
+    def _agent_review(
+        self, run_id: str, subtask: Subtask, producer: Route, brief: Brief, res: SubtaskResult,
+        breaker: BudgetBreaker,
+    ) -> bool | None:
+        """A reviewer agent from another family checks the work in its own throwaway copy.
+
+        Returns None (unreviewed) when no reviewer is available, the reviewer
+        stops early, or its verdict cannot be parsed.
+        """
+        assert self._work is not None
+        if not self.review_enabled:
+            res.review_status = "disabled"
+            return None
+        reviewers = self.selector.reviewers(producer)
+        if not reviewers:
+            res.review_status = "no_other_family"
+            res.review_notes = (f"no reviewer available from a family other than '{producer.family}'; "
+                                "the work was not reviewed (self-review is not used)")
+            self._audit(run_id, "review_skipped", subtask.id, reason=res.review_notes)
+            return None
+        criteria = brief.done_criteria or (f"The goal is met: {' '.join(brief.goal.split())}",)
+        review_brief = Brief(
+            goal=AGENT_REVIEW_GOAL,
+            context=build_agent_review_context(Brief(brief.goal, brief.context, criteria).render(), res.output,
+                                               res.files_changed),
+            done_criteria=criteria, closing=REVIEW_CLOSING,
+        )
+        before = tracked_snapshot(self._work.path)
+        with throwaway_copy(self._work.path) as copy:
+            toolset = build_toolset(copy, commands=self.gate.policy.commands, gate=self.gate,
+                                    subtask_id=subtask.id, read_only=True)
+            result = self.review_runner.run(reviewers[:2], review_brief, toolset, breaker, run_id=run_id,
+                                            subtask_id=subtask.id, limits=self.gate.policy.agent,
+                                            on_event=self._agent_events(subtask.id, "reviewer"))
+        if tracked_snapshot(self._work.path) != before:
+            # Only possible if a command wrote outside its own folder by absolute path.
+            self._audit(run_id, "reviewer_touched_workspace", subtask.id)
+        self._absorb(res, result, worker=False)
+        self._raise_on_limits(result)
+        res.reviewer = result.route or reviewers[0].name
+        if result.status != COMPLETED:
+            res.review_status = {TRUNCATED: "reviewer_truncated", STEP_LIMIT: "reviewer_step_limit"}.get(
+                result.status, "reviewer_failed")
+            res.review_notes = f"the reviewer agent stopped early ({result.status}: {result.error}); not reviewed"
+            self._audit(run_id, "review_skipped", subtask.id, reviewer=res.reviewer, reason=res.review_notes)
+            self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
+                       criteria=[], findings=[res.review_notes])
+            return None
+        verdict = parse_agent_verdict(result.report, criteria)
+        if not verdict.parsed:
+            res.review_status = "unparseable_verdict"
+            res.review_notes = f"the reviewer's verdict could not be parsed ({verdict.error}); not reviewed"
+            self._audit(run_id, "review_skipped", subtask.id, reviewer=res.reviewer, reason=res.review_notes,
+                        reply=result.report[:500])
+            self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
+                       criteria=[], findings=[res.review_notes])
+            return None
+        reviewer = self.roster.get(res.reviewer)
+        res.review_status = "passed" if verdict.passed else "failed"
+        res.review_notes = verdict.notes()
+        res.review_criteria = [asdict(c) for c in verdict.criteria]
+        self._audit(run_id, "review", subtask.id, mode=AGENT_MODE, reviewer=reviewer.name,
+                    reviewer_family=reviewer.family, producer_family=producer.family, verdict=res.review_status,
+                    criteria=res.review_criteria, findings=list(verdict.findings), steps=result.steps)
+        self._emit("verdict", subtask_id=subtask.id, reviewer=reviewer.name, status=res.review_status,
+                   criteria=res.review_criteria, findings=list(verdict.findings))
         return verdict.passed
 
     def _run_tool(

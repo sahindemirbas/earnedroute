@@ -74,12 +74,16 @@ def format_run_summary(result: RunResult, mode: str) -> str:
         if res.assigned_by and res.assigned_by != "tool":
             esc = f" (escalated from {res.escalated_from})" if res.escalated_from else ""
             lines.append(f"  {res.subtask_id}: {res.route}{esc}, by {res.assigned_by}: {res.reason}")
-    flagged = ("no_other_family", "failed", "reviewer_truncated")
+    flagged = ("no_other_family", "failed", "reviewer_truncated", "unparseable_verdict", "reviewer_step_limit",
+               "reviewer_failed")
     details = [r for r in result.subtasks if r.error or r.review_status in flagged]
     for res in details:
         lines.append(f"  {res.subtask_id}: {res.error or res.review_notes}")
     for item in result.demoted:
         lines.append(f"  demoted by the ledger rule during this run: {item}")
+    if result.workspace is not None:
+        lines.append("")
+        lines.extend(format_workspace_summary(result))
     lines.append("")
     lines.append(
         f"Spent: {result.spent_usd:.6f} USD of {result.budget_usd:.6f} USD budget, "
@@ -89,6 +93,59 @@ def format_run_summary(result: RunResult, mode: str) -> str:
     lines.append(f"Run id: {result.run_id}")
     lines.append(f"Audit trail: earnedroute audit {result.run_id}")
     return "\n".join(lines)
+
+
+def format_workspace_summary(result: RunResult) -> list[str]:
+    """Files changed and where they are, for a workspace run."""
+    lines = [f"Files changed ({len(result.changes)}):"]
+    lines += [f"  {line}" for line in result.changes] or ["  none"]
+    if result.in_place:
+        lines.append(f"Worked in place: {result.workspace} (your files were changed directly)")
+    else:
+        lines.append(f"Working copy: {result.workspace}")
+        lines.append(f"Your folder {result.workspace_source} was not changed. Review the copy, then copy back "
+                     "what you want to keep (or run again with --in-place).")
+    return lines
+
+
+def _short_args(name: str, arguments: dict) -> str:
+    if name == "run_command":
+        return str(arguments.get("command", ""))
+    if "path" in arguments:
+        extra = f" {_one_line(arguments.get('pattern', ''), 40)}" if "pattern" in arguments else ""
+        return f"{arguments['path']}{extra}"
+    return _one_line(json.dumps(arguments), 60)
+
+
+def print_run_event(kind: str, data: dict) -> None:
+    """Live progress lines for workspace runs, one line per tool call."""
+    sid = data.get("subtask_id", "")
+    if kind == "planned":
+        print(f"plan  {sid}: {data.get('task_type')} on {data.get('route')} ({data.get('mode')}): "
+              f"{_one_line(data.get('goal', ''), 90)}")
+        for criterion in data.get("done_criteria") or []:
+            print(f"        done when: {_one_line(criterion, 100)}")
+    elif kind == "subtask_started":
+        print(f"\n[{sid}] {data.get('task_type')} on {data.get('route')}, {data.get('mode')} mode")
+        print(f"  goal: {_one_line(data.get('goal', ''), 110)}")
+    elif kind == "tool":
+        status = "ok" if data.get("ok") else "error"
+        print(f"  {data.get('role'):<8} {data.get('step'):>2} {data.get('name'):<15} "
+              f"{_one_line(_short_args(str(data.get('name')), data.get('arguments') or {}), 50)}  "
+              f"[{status}] {_one_line(data.get('result', ''), 60)}")
+    elif kind == "worker_report":
+        print(f"  report from {data.get('route')}: {_one_line(data.get('report', ''), 100)}")
+    elif kind == "verdict":
+        print(f"  verdict from {data.get('reviewer')}: {data.get('status')}")
+        for c in data.get("criteria") or []:
+            print(f"    [{'met' if c.get('met') else 'not met'}] {_one_line(c.get('criterion', ''), 60)}")
+            print(f"      evidence: {_one_line(c.get('evidence', ''), 100)}")
+        for finding in data.get("findings") or []:
+            print(f"    finding: {_one_line(finding, 100)}")
+    elif kind == "revision":
+        print(f"  revision {data.get('revision')} on {data.get('route')} with the reviewer's findings")
+    elif kind == "escalated":
+        print(f"  escalated from {data.get('from_route')} to {data.get('to_route')}")
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -103,8 +160,17 @@ def _cmd_run(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     approval = _approval_for(args)
     with Memory(args.db) as memory:
-        orch = Orchestrator(roster, providers, memory=memory, policy=policy, approval=approval)
-        result = orch.run(job, budget_usd=args.budget, max_iterations=args.max_iterations, run_id=args.run_id)
+        orch = Orchestrator(roster, providers, memory=memory, policy=policy, approval=approval,
+                            runs_dir=args.runs_dir, on_event=None if args.json else print_run_event)
+        workspace = args.workspace or job.workspace
+        if workspace is not None and not args.json:
+            where = ("in place: agents will change the files in this folder" if args.in_place else
+                     f"on a working copy under {args.runs_dir}/; your folder is not changed")
+            print(f"Workspace job: {workspace}, running {where}")
+        result = orch.run(job, budget_usd=args.budget, max_iterations=args.max_iterations, run_id=args.run_id,
+                          workspace=args.workspace, in_place=args.in_place)
+        if workspace is not None and not args.json:
+            print()
     if args.json:
         print(json.dumps(result.to_dict(), indent=2))
     else:
@@ -384,6 +450,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--db", default=default_db(), help="SQLite file for memory and audit log")
     run.add_argument("--json", action="store_true", help="print the result as JSON")
     run.add_argument("--run-id", help="use this run id instead of a random one")
+    run.add_argument("--workspace", help="folder agent workers work in (overrides the job's workspace)")
+    run.add_argument("--in-place", action="store_true",
+                     help="let agents change the workspace folder itself instead of a working copy")
+    run.add_argument("--runs-dir", default="earnedroute-runs", help="where working copies are made")
     run.set_defaults(func=_cmd_run)
 
     agent = sub.add_parser("agent", help="run one agent worker in a workspace folder (tools, then a report)")

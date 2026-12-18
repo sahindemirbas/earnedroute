@@ -61,6 +61,7 @@ class Brief:
     goal: str
     context: str = ""
     done_criteria: tuple[str, ...] = ()
+    closing: str = "Work in the workspace with the tools, then reply with your final report."
 
     def render(self) -> str:
         parts = [f"Goal:\n{self.goal.strip()}"]
@@ -68,7 +69,7 @@ class Brief:
             parts.append(f"Context:\n{self.context.strip()}")
         if self.done_criteria:
             parts.append("Done when:\n" + "\n".join(f"- {c}" for c in self.done_criteria))
-        parts.append("Work in the workspace with the tools, then reply with your final report.")
+        parts.append(self.closing)
         return "\n\n".join(parts)
 
 

@@ -21,19 +21,21 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from ..planner import PLAN_MARKER
-from ..review import REVIEW_OPENING_LINE
+from ..review import AGENT_REVIEW_GOAL, REVIEW_OPENING_LINE
 from .base import (
     STOP_END,
     STOP_MAX_TOKENS,
     STOP_TOOL_USE,
     CompletionRequest,
     CompletionResponse,
+    Message,
     Provider,
     ProviderError,
     ProviderTimeout,
@@ -50,6 +52,7 @@ class MockTurn:
 
     calls: tuple[tuple[str, dict[str, Any]], ...] = ()
     text: str = ""
+    auto_verdict: bool = False  # reviewer turn: build the JSON verdict from the last command's real result
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> MockTurn:
@@ -66,6 +69,55 @@ def final_turn(text: str) -> MockTurn:
     return MockTurn(text=text)
 
 
+def verdict_turn() -> MockTurn:
+    """Final reviewer turn whose verdict follows the real exit code of the last command it ran."""
+    return MockTurn(auto_verdict=True)
+
+
+REVISION_MARKER = "A reviewer checked your previous attempt"
+_EXIT_RE = re.compile(r"^exit code (-?\d+)", re.MULTILINE)
+
+
+def _done_criteria(brief: str) -> list[str]:
+    criteria, inside = [], False
+    for line in brief.splitlines():
+        if line.strip() == "Done when:":
+            inside = True
+        elif inside and line.startswith("- "):
+            criteria.append(line[2:].strip())
+        elif inside:
+            break
+    return criteria
+
+
+def auto_verdict(conversation: list[Message]) -> str:
+    """The verdict a careful reviewer would give from the last command result in the conversation."""
+    criteria = _done_criteria(conversation[0].content if conversation else "") or ["the goal is met"]
+    command, output = "", ""
+    for message in conversation:
+        if message.role == "assistant":
+            for call in message.tool_calls:
+                if call.name == "run_command":
+                    command = str(call.arguments.get("command", ""))
+        elif message.role == "tool" and message.name == "run_command":
+            output = message.content
+    if not command:
+        evidence, passed, findings = "listed the workspace; the simulated reviewer ran no command", True, []
+    else:
+        match = _EXIT_RE.search(output)
+        code = int(match.group(1)) if match else None
+        lines = [ln.strip() for ln in output.splitlines()[2:] if ln.strip()]
+        summary = lines[-1] if lines else "no output"
+        failures = [ln for ln in lines if ln.startswith(("FAIL:", "ERROR:", "AssertionError"))][:3]
+        passed = code == 0
+        evidence = f"ran {command}: exit code {code}, {summary}"
+        findings = [] if passed else [f"{command} still fails: " + "; ".join(failures or [summary])]
+    verdict = {"verdict": "pass" if passed else "fail",
+               "criteria": [{"criterion": c, "met": passed, "evidence": evidence} for c in criteria],
+               "findings": findings}
+    return json.dumps(verdict)
+
+
 @dataclass(frozen=True)
 class MockScenario:
     """Failure script for one mock model. Counts are consumed in this order."""
@@ -80,6 +132,9 @@ class MockScenario:
     wrong_answer_when: str | None = None  # always answer wrong when the prompt contains this phrase
     retry_after: float | None = 1.0
     agent_script: tuple[MockTurn, ...] | None = None  # turns played when the request offers tools
+    revision_script: tuple[MockTurn, ...] | None = None  # worker turns after a reviewer rejected the work
+    review_script: tuple[MockTurn, ...] | None = None  # turns played as a reviewer agent
+    plan_reply: str | None = None  # fixed reply to an orchestrator planning request
 
 
 def _digest(*parts: str) -> int:
@@ -139,6 +194,15 @@ def mock_plan(prompt: str) -> str:
                 return name, f"no default for {task_type}; first route not demoted (simulated orchestrator)"
         return (roster[0][0] if roster else "none"), "no usable route"
 
+    if "\nWorkspace listing:" in prompt:
+        types = [t.strip() for t in _line_value(prompt, "Task types:").split(",") if t.strip()]
+        task_type = "coding" if "coding" in types or not types else types[0]
+        route, reason = assign(task_type)
+        return json.dumps({"subtasks": [{
+            "id": "work", "task_type": task_type, "route": route, "mode": "agent", "reason": reason,
+            "depends_on": [], "brief": {
+                "goal": goal, "context": "Simulated orchestrator: the workspace listing is in the request.",
+                "done_criteria": [f"The goal is met in the workspace files: {goal}"]}}]})
     steps = [
         ("gather", "extraction", [], f"List the facts and figures needed for this goal: {goal}"),
         ("analyse", "reasoning", ["gather"], f"Analyse the gathered facts for this goal: {goal}"),
@@ -190,10 +254,12 @@ class MockProvider(Provider):
         h = _digest(model, request.system or "", request.prompt if request.messages is None else flat)
         if request.tools:
             turn = sum(1 for m in conversation if m.role == "assistant")
-            text, calls = self._agent_turn(model, scenario, turn)
+            text, calls = self._agent_turn(model, scenario, turn, conversation)
         elif PLAN_MARKER in request.prompt:
             if scenario is not None and self._take(model, "invalid_plan", scenario.invalid_plan_times):
                 text = "Here is the plan you asked for: {subtasks: [gather, analyse"
+            elif scenario is not None and scenario.plan_reply is not None:
+                text = scenario.plan_reply
             else:
                 text = mock_plan(request.prompt)
         elif _is_review_prompt(request.prompt):
@@ -241,14 +307,24 @@ class MockProvider(Provider):
         )
 
     @staticmethod
-    def _agent_turn(model: str, scenario: MockScenario | None, turn: int) -> tuple[str, tuple[ToolCall, ...]]:
+    def _agent_turn(model: str, scenario: MockScenario | None, turn: int,
+                    conversation: list[Message]) -> tuple[str, tuple[ToolCall, ...]]:
+        first = conversation[0].content if conversation else ""
         script = scenario.agent_script if scenario is not None else None
+        if AGENT_REVIEW_GOAL in first:
+            script = scenario.review_script if scenario is not None else None
+            if script is None:
+                script = (tool_turn(("list_dir", {"path": "."})), verdict_turn())
+        elif REVISION_MARKER in first and scenario is not None and scenario.revision_script is not None:
+            script = scenario.revision_script
         if script is None:
             script = (tool_turn(("list_dir", {"path": "."})),
                       final_turn("Listed the workspace. No changes made (default mock agent, no script given)."))
         if turn >= len(script):
             return f"[simulated agent report from {model}] Script finished; stopping.", ()
         step = script[turn]
+        if step.auto_verdict:
+            return auto_verdict(conversation), ()
         calls = tuple(ToolCall(id=f"mock-{turn}-{i}", name=name, arguments=dict(args))
                       for i, (name, args) in enumerate(step.calls))
         text = step.text if calls else f"[simulated agent report from {model}] {step.text}"
