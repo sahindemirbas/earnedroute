@@ -8,7 +8,10 @@ checks:
 - type: contains_all
   expected:
   - Valfiore
-  - '7.50'
+- type: contains_any
+  expected:
+  - '7.5'
+  - '7,5'
 - type: max_words
   limit: 30
 reference: Valfiore Dairy invoice INV-VF-2041 is 7.50 EUR above the agreed price list because of the ricotta

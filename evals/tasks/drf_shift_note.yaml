@@ -11,7 +11,10 @@ checks:
   - butter
   - L0305A
   - allergen
+- type: contains_any
+  expected:
   - supplier
+  - vendor
 - type: max_words
   limit: 80
 reference: 'Handover: the butter delivery was 2 kg short. Mozzarella lot L0305A has no allergen sheet,

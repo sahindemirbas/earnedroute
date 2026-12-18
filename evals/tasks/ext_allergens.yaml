@@ -3,6 +3,8 @@ id: ext_allergens
 task_type: extraction
 max_tokens: 800
 input: 'Return JSON {"allergens": [...]} listing the allergens declared as ingredients in this product sheet, lower case.
+  Name each allergen by its allergen group in the singular (the name in brackets when one is given, so
+  "soy flour (soy)" gives "soy"), not by the ingredient.
   A "may contain traces" warning is a precautionary label, not an ingredient: do not include it.
 
 

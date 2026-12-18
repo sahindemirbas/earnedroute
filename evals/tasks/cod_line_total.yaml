@@ -3,7 +3,7 @@ id: cod_line_total
 task_type: coding
 max_tokens: 1500
 input: Write a Python function line_total(quantity, unit_price) that returns quantity times unit_price rounded to
-  two decimals. Return only the code.
+  two decimals. Reply with only the Python code.
 checks:
 - type: python_function
   function: line_total

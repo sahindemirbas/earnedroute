@@ -9,8 +9,20 @@ checks:
   expected:
   - INV-VF-2041
   - VF-RIC-1
+# Any wording of the agreed price and of the request for a correction is accepted.
+- type: contains_any
+  expected:
   - '2.10'
-  - corrected invoice
+  - '2,10'
+- type: contains_any
+  expected:
+  - correct
+  - revised
+  - revision
+  - amend
+  - credit note
+  - reissue
+  - re-issue
 - type: max_words
   limit: 120
 reference: 'Dear Valfiore Dairy team,

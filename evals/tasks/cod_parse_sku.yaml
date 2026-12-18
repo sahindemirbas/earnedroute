@@ -3,8 +3,9 @@ id: cod_parse_sku
 task_type: coding
 max_tokens: 1500
 input: Write a Python function parse_sku(line) that returns the product code at the start of a delivery line such
-  as "FB-1042 oat milk 1L, 24 units". A code is two upper case letters, a hyphen and four digits. Return None when
-  the line does not start with a code. Return only the code.
+  as "FB-1042 oat milk 1L, 24 units". A code is two upper case letters, a hyphen and four digits. Leading
+  whitespace is ignored, so "  NM-0877 flour" returns "NM-0877". Return None when the line, after any leading
+  whitespace, does not start with a code (lower case letters do not count). Reply with only the Python code.
 checks:
 - type: python_function
   function: parse_sku

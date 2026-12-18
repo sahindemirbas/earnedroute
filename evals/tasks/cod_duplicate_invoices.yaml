@@ -3,8 +3,8 @@ id: cod_duplicate_invoices
 task_type: coding
 max_tokens: 1500
 input: Write a Python function duplicate_numbers(invoice_numbers) that returns a sorted list of the invoice numbers
-  that occur more than once, comparing them case-insensitively and ignoring surrounding spaces, each returned once
-  in upper case. Return only the code.
+  that occur more than once, comparing them case-insensitively and ignoring surrounding spaces. Return each
+  duplicate once, stripped and in upper case, and sort the list of those upper case values. Reply with only the Python code.
 checks:
 - type: python_function
   function: duplicate_numbers

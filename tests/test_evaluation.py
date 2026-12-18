@@ -148,6 +148,17 @@ def test_truncated_reply_is_recorded_not_scored():
     assert report.to_dict()["summary"][0]["truncated"] == 2
 
 
+def test_fixed_tasks_accept_the_answers_live_models_gave():
+    by_id = {t.id: t for t in load_tasks(TASKS)}
+    email = ("Dear Valfiore Dairy team, on invoice INV-VF-2041 the ricotta VF-RIC-1 is charged at 2.35 EUR "
+             "instead of the agreed 2.10 EUR. Could you please issue a corrected version? Kind regards")
+    assert score_output(by_id["drf_dispute_email"], email)[0]
+    assert not score_output(by_id["drf_dispute_email"], email.replace("issue a corrected version", "check it"))[0]
+    sku = by_id["cod_parse_sku"]
+    assert "Leading whitespace is ignored" in " ".join(sku.input.split())
+    assert any(case[0] == ["  NM-0877 flour"] for case in sku.checks[0]["cases"])
+
+
 def test_task_max_tokens_leave_room_for_reasoning_models():
     for task in load_tasks(TASKS):
         assert task.max_tokens >= (1500 if task.task_type == "coding" else 800), task.id

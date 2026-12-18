@@ -8,8 +8,9 @@
   the orchestrator falls back to)
 
 Each task is one model call scored by programmatic checks: expected JSON fields, expected flagged
-items, required phrases, word limits, or, for the five coding tasks, running the returned Python
-function against test cases. JSON is parsed from the first object in the reply, also when it is
+items, required phrases (`contains_all`), one of several accepted phrasings (`contains_any`, so a
+correct answer is not failed for its wording), word limits, or, for the five coding tasks, running
+the returned Python function against test cases. JSON is parsed from the first object in the reply, also when it is
 wrapped in a markdown code fence. Tests make sure every reference answer passes its own checks.
 
 ```
@@ -23,6 +24,11 @@ since single runs of a model are noisy). `--max-cost USD` stops the run when the
 limit and still writes a report marked partial. Raw model outputs are saved under `evals/output/`,
 which is gitignored. The number of planned calls is printed before the run starts: tasks times
 strategies times repeats (17 x 3 x 3 = 153 for the live command above).
+
+Each task sets its own `max_tokens` (1500 for coding, 800 to 1000 for the rest), with room for
+models that count reasoning tokens against the limit. A reply cut off at that limit is recorded as
+`truncated: true`, shown in its own column and left out of the pass rate; it says the limit was too
+small, not that the answer was wrong.
 
 ## Coding tasks execute model-written code
 

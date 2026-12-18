@@ -9,8 +9,8 @@
       "strategy": "cheapest",
       "runs": 17,
       "passed": 10,
-      "cost_usd": 0.0015606,
-      "latency_ms": 11826.0,
+      "cost_usd": 0.0016424,
+      "latency_ms": 9715.0,
       "truncated": 0,
       "failed": 7,
       "success_rate": 0.5882
@@ -19,8 +19,8 @@
       "strategy": "strongest",
       "runs": 17,
       "passed": 16,
-      "cost_usd": 0.024825,
-      "latency_ms": 9684.0,
+      "cost_usd": 0.025872,
+      "latency_ms": 10602.0,
       "truncated": 0,
       "failed": 1,
       "success_rate": 0.9412
@@ -29,8 +29,8 @@
       "strategy": "by_role",
       "runs": 17,
       "passed": 12,
-      "cost_usd": 0.0070444999999999995,
-      "latency_ms": 12042.0,
+      "cost_usd": 0.0071262999999999995,
+      "latency_ms": 9931.0,
       "truncated": 0,
       "failed": 5,
       "success_rate": 0.7059
@@ -43,8 +43,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": true,
-      "cost_usd": 5.72e-05,
-      "latency_ms": 987.0,
+      "cost_usd": 8.840000000000001e-05,
+      "latency_ms": 468.0,
       "reasons": [],
       "output_file": "mock/cod_duplicate_invoices__cheapest__mock-small-a__r1.txt",
       "truncated": false
@@ -55,8 +55,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": true,
-      "cost_usd": 6.720000000000001e-05,
-      "latency_ms": 769.0,
+      "cost_usd": 5.2600000000000005e-05,
+      "latency_ms": 748.0,
       "reasons": [],
       "output_file": "mock/cod_expiry_days__cheapest__mock-small-a__r1.txt",
       "truncated": false
@@ -67,8 +67,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": true,
-      "cost_usd": 0.00011059999999999999,
-      "latency_ms": 1020.0,
+      "cost_usd": 0.0001312,
+      "latency_ms": 433.0,
       "reasons": [],
       "output_file": "mock/cod_line_total__cheapest__mock-small-a__r1.txt",
       "truncated": false
@@ -79,8 +79,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": true,
-      "cost_usd": 0.0001326,
-      "latency_ms": 791.0,
+      "cost_usd": 7.840000000000001e-05,
+      "latency_ms": 757.0,
       "reasons": [],
       "output_file": "mock/cod_parse_sku__cheapest__mock-small-a__r1.txt",
       "truncated": false
@@ -91,8 +91,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": false,
-      "cost_usd": 0.00011480000000000001,
-      "latency_ms": 974.0,
+      "cost_usd": 0.00014020000000000002,
+      "latency_ms": 271.0,
       "reasons": [
         "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
       ],
@@ -120,7 +120,8 @@
       "cost_usd": 5.54e-05,
       "latency_ms": 183.0,
       "reasons": [
-        "contains_all: missing ['Valfiore', '7.50']"
+        "contains_all: missing ['Valfiore']",
+        "contains_any: none of ['7.5', '7,5']"
       ],
       "output_file": "mock/drf_one_line_summary__cheapest__mock-small-a__r1.txt",
       "truncated": false
@@ -134,7 +135,8 @@
       "cost_usd": 8.5e-05,
       "latency_ms": 1034.0,
       "reasons": [
-        "contains_all: missing ['butter', 'L0305A', 'allergen', 'supplier']"
+        "contains_all: missing ['butter', 'L0305A', 'allergen']",
+        "contains_any: none of ['supplier', 'vendor']"
       ],
       "output_file": "mock/drf_shift_note__cheapest__mock-small-a__r1.txt",
       "truncated": false
@@ -145,8 +147,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": true,
-      "cost_usd": 6.340000000000001e-05,
-      "latency_ms": 656.0,
+      "cost_usd": 0.00013680000000000002,
+      "latency_ms": 409.0,
       "reasons": [],
       "output_file": "mock/ext_allergens__cheapest__mock-small-a__r1.txt",
       "truncated": false
@@ -261,8 +263,8 @@
       "repeat": 1,
       "route": "mock-large-a",
       "passed": true,
-      "cost_usd": 0.001482,
-      "latency_ms": 520.0,
+      "cost_usd": 0.001314,
+      "latency_ms": 770.0,
       "reasons": [],
       "output_file": "mock/cod_duplicate_invoices__strongest__mock-large-a__r1.txt",
       "truncated": false
@@ -273,8 +275,8 @@
       "repeat": 1,
       "route": "mock-large-a",
       "passed": true,
-      "cost_usd": 0.001848,
-      "latency_ms": 493.0,
+      "cost_usd": 0.002121,
+      "latency_ms": 156.0,
       "reasons": [],
       "output_file": "mock/cod_expiry_days__strongest__mock-large-a__r1.txt",
       "truncated": false
@@ -285,8 +287,8 @@
       "repeat": 1,
       "route": "mock-large-a",
       "passed": true,
-      "cost_usd": 0.001503,
-      "latency_ms": 289.0,
+      "cost_usd": 0.001884,
+      "latency_ms": 957.0,
       "reasons": [],
       "output_file": "mock/cod_line_total__strongest__mock-large-a__r1.txt",
       "truncated": false
@@ -297,8 +299,8 @@
       "repeat": 1,
       "route": "mock-large-a",
       "passed": true,
-      "cost_usd": 0.001245,
-      "latency_ms": 917.0,
+      "cost_usd": 0.00156,
+      "latency_ms": 297.0,
       "reasons": [],
       "output_file": "mock/cod_parse_sku__strongest__mock-large-a__r1.txt",
       "truncated": false
@@ -309,8 +311,8 @@
       "repeat": 1,
       "route": "mock-large-a",
       "passed": true,
-      "cost_usd": 0.00099,
-      "latency_ms": 191.0,
+      "cost_usd": 0.001059,
+      "latency_ms": 624.0,
       "reasons": [],
       "output_file": "mock/cod_vat_split__strongest__mock-large-a__r1.txt",
       "truncated": false
@@ -357,8 +359,8 @@
       "repeat": 1,
       "route": "mock-large-a",
       "passed": true,
-      "cost_usd": 0.001659,
-      "latency_ms": 380.0,
+      "cost_usd": 0.001836,
+      "latency_ms": 904.0,
       "reasons": [],
       "output_file": "mock/ext_allergens__strongest__mock-large-a__r1.txt",
       "truncated": false
@@ -467,8 +469,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": false,
-      "cost_usd": 5.72e-05,
-      "latency_ms": 987.0,
+      "cost_usd": 8.840000000000001e-05,
+      "latency_ms": 468.0,
       "reasons": [
         "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
       ],
@@ -481,8 +483,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": true,
-      "cost_usd": 6.720000000000001e-05,
-      "latency_ms": 769.0,
+      "cost_usd": 5.2600000000000005e-05,
+      "latency_ms": 748.0,
       "reasons": [],
       "output_file": "mock/cod_expiry_days__by_role__mock-small-a__r1.txt",
       "truncated": false
@@ -493,8 +495,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": false,
-      "cost_usd": 0.00011059999999999999,
-      "latency_ms": 1020.0,
+      "cost_usd": 0.0001312,
+      "latency_ms": 433.0,
       "reasons": [
         "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
       ],
@@ -507,8 +509,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": false,
-      "cost_usd": 0.0001326,
-      "latency_ms": 791.0,
+      "cost_usd": 7.840000000000001e-05,
+      "latency_ms": 757.0,
       "reasons": [
         "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
       ],
@@ -521,8 +523,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": false,
-      "cost_usd": 0.00011480000000000001,
-      "latency_ms": 974.0,
+      "cost_usd": 0.00014020000000000002,
+      "latency_ms": 271.0,
       "reasons": [
         "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
       ],
@@ -571,8 +573,8 @@
       "repeat": 1,
       "route": "mock-small-a",
       "passed": true,
-      "cost_usd": 6.340000000000001e-05,
-      "latency_ms": 656.0,
+      "cost_usd": 0.00013680000000000002,
+      "latency_ms": 409.0,
       "reasons": [],
       "output_file": "mock/ext_allergens__by_role__mock-small-a__r1.txt",
       "truncated": false
