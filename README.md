@@ -55,6 +55,53 @@ Audit trail: earnedroute audit a1b2c3d4e5f6
 The mock path is tested end to end, and CI checks that every output block here matches a fresh
 run. For what is verified against real APIs, see [Live providers](#live-providers).
 
+## Agent demo
+
+```
+python examples/agent_demo/run_demo.py
+```
+
+<!-- output:agent-demo:start -->
+```text
+plan  fix_invoice: coding on mock-small-a (agent): Fix the bug in the pantry package that makes the test suite fail, without changing the ...
+        done when: python3 -m pytest -q exits 0
+        done when: no file under tests/ was changed
+
+[fix_invoice] coding on mock-small-a, agent mode
+  goal: Fix the bug in the pantry package that makes the test suite fail, without changing the tests.
+  worker    1 read_file       pantry/invoice.py  [ok] pantry/invoice.py: lines 1-18 of 18
+  worker    2 replace_in_file pantry/invoice.py  [ok] replaced 1 occurrence in pantry/invoice.py
+  report from mock-small-a: [simulated agent report from mock-small-a] The total was off by a rounding step; rounded to one d...
+  reviewer  1 read_file       pantry/invoice.py  [ok] pantry/invoice.py: lines 1-18 of 18
+  reviewer  2 run_command     python3 -m pytest -q -p no:cacheprovider  [ok] exit code 1 (allowed by policy)
+  verdict from mock-small-b: failed
+    [not met] python3 -m pytest -q exits 0
+      evidence: ran python3 -m pytest -q -p no:cacheprovider: exit code 1, 1 failed, 2 passed
+    [met] no file under tests/ was changed
+      evidence: detected file changes: pantry/invoice.py; none under tests/
+    finding: python3 -m pytest -q -p no:cacheprovider still fails: FAILED tests/test_pantry.py::test_total_wit...
+  ... revision 1 on mock-small-a, rejected again with the same evidence ...
+  escalated from mock-small-a to mock-large-a
+  ... mock-large-a fixes the bug and runs the tests ...
+  reviewer  2 run_command     python3 -m pytest -q -p no:cacheprovider  [ok] exit code 0 (allowed by policy)
+  verdict from mock-small-b: passed
+    [met] python3 -m pytest -q exits 0
+      evidence: ran python3 -m pytest -q -p no:cacheprovider: exit code 0, 3 passed
+    [met] no file under tests/ was changed
+      evidence: detected file changes: pantry/invoice.py; none under tests/
+
+Subtask      Type        Status         Route                Reviewer                   Grade        Cost
+-------------------------------------------------------------------------------------------------------------
+fix_invoice  coding      done           mock-large-a         mock-small-b (passed)      bad/good     (simulated)
+
+Ledger after the run:
+Route                  Task type        Good   Ok  Bad  Last 4               Status
+-----------------------------------------------------------------------------------
+mock-large-a           coding              1    0    0  good                 active
+mock-small-a           coding              0    0    1  bad                  active
+```
+<!-- output:agent-demo:end -->
+
 ## Quickstart
 
 The full guide is [docs/setup.md](docs/setup.md). The package is not on PyPI, so install it from

@@ -11,7 +11,9 @@ copy. The flow:
 2. The cheap coding route (mock-small-a) makes a plausible but wrong fix and
    reports success.
 3. The reviewer agent (mock-small-b, another family) runs pytest, sees the
-   failure and rejects the work with the evidence.
+   failure and rejects the work with the evidence. It checks the criterion
+   'no file under tests/ was changed' against the file changes the orchestrator
+   detected by comparing the folder before and after.
 4. The revision fails again, so the subtask escalates to mock-large-a, which
    fixes the bug. The reviewer runs the tests again and passes it.
 5. The ledger records bad for mock-small-a and good for mock-large-a on coding.

@@ -24,7 +24,7 @@ from .planner import JobError, load_job
 from .providers import build_providers
 from .providers.base import AuthError, CompletionRequest, ProviderError, ProviderTimeout, RateLimitError
 from .roster import Roster, RosterError, check_roster, load_roster
-from .scaffold import init_project
+from .scaffold import WORKSPACE_COMMAND, init_project
 from .tools import Workspace, build_toolset
 
 EXIT_OK, EXIT_USAGE, EXIT_PARTIAL, EXIT_FAILED = 0, 2, 3, 4
@@ -402,6 +402,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
     here = report.directory.resolve() == Path.cwd().resolve()
     prefix = "" if here else f"cd {report.directory} && "
     print(f"Next: {prefix}earnedroute run job.yaml --mock --yes")
+    print(f"Workspace job (agent workers, mock mode): {prefix}{WORKSPACE_COMMAND}")
     return EXIT_OK
 
 

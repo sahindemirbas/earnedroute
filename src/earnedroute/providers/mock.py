@@ -90,9 +90,45 @@ def _done_criteria(brief: str) -> list[str]:
     return criteria
 
 
+_UNCHANGED_RE = re.compile(r"no file under (\S+?)/? (?:was|is|were) changed", re.IGNORECASE)
+_CHANGED_HEADER = "Files the worker changed"
+
+
+def _changed_files(brief: str) -> list[str]:
+    """The detected file changes listed in the review brief (one '- path' line each)."""
+    files, inside = [], False
+    for line in brief.splitlines():
+        if line.startswith(_CHANGED_HEADER):
+            inside = True
+        elif inside and line.startswith("- "):
+            files.append(line[2:].strip())
+        elif inside:
+            break
+    return [f for f in files if not f.startswith("... and ")]
+
+
+def _unchanged_check(criterion: str, changed: list[str]) -> tuple[bool, str] | None:
+    """Check a 'no file under DIR/ was changed' criterion against the detected file changes."""
+    match = _UNCHANGED_RE.search(criterion)
+    if not match:
+        return None
+    prefix = match.group(1).strip("/") + "/"
+    hits = [f for f in changed if f.startswith(prefix)]
+    listed = ", ".join(changed) or "none"
+    if hits:
+        return False, f"detected file changes: {listed}; changed under {prefix}: {', '.join(hits)}"
+    return True, f"detected file changes: {listed}; none under {prefix}"
+
+
 def auto_verdict(conversation: list[Message]) -> str:
-    """The verdict a careful reviewer would give from the last command result in the conversation."""
-    criteria = _done_criteria(conversation[0].content if conversation else "") or ["the goal is met"]
+    """The verdict a careful reviewer would give from the last command result in the conversation.
+
+    A criterion of the form 'no file under DIR/ was changed' is checked against
+    the detected file changes the review brief lists, not against the command.
+    """
+    brief = conversation[0].content if conversation else ""
+    criteria = _done_criteria(brief) or ["the goal is met"]
+    changed = _changed_files(brief)
     command, output = "", ""
     for message in conversation:
         if message.role == "assistant":
@@ -112,9 +148,18 @@ def auto_verdict(conversation: list[Message]) -> str:
         passed = code == 0
         evidence = f"ran {command}: exit code {code}, {summary}"
         findings = [] if passed else [f"{command} still fails: " + "; ".join(failures or [summary])]
-    verdict = {"verdict": "pass" if passed else "fail",
-               "criteria": [{"criterion": c, "met": passed, "evidence": evidence} for c in criteria],
-               "findings": findings}
+    rows = []
+    for c in criteria:
+        check = _unchanged_check(c, changed)
+        if check is None:
+            rows.append({"criterion": c, "met": passed, "evidence": evidence})
+            continue
+        met, file_evidence = check
+        rows.append({"criterion": c, "met": met, "evidence": file_evidence})
+        if not met:
+            findings.append(f"the brief said {c}, but {file_evidence.split('; ')[-1]}")
+    overall = all(row["met"] for row in rows)
+    verdict = {"verdict": "pass" if overall else "fail", "criteria": rows, "findings": findings}
     return json.dumps(verdict)
 
 

@@ -1,7 +1,9 @@
 """`earnedroute init`: write a working project folder.
 
 The folder gets roster.yaml, policy.yaml, job.yaml, .env.example and a
-.gitignore. Live routes are enabled only for providers whose key is present in
+.gitignore, plus a small workspace job: workspace_job.yaml and a tiny package
+under workspace/ with one failing test, for agent workers. Live routes are
+enabled only for providers whose key is present in
 the environment; key values are never written. With no key the roster is
 mock-only and `earnedroute run job.yaml --mock --yes` works at once.
 """
@@ -56,7 +58,41 @@ OPENAI_API_KEY=
 # For an OpenAI-compatible endpoint, set the variable named in the route's api_key_env.
 """
 
-GITIGNORE = ".env\n*.db\n*.sqlite*\n"
+GITIGNORE = ".env\n*.db\n*.sqlite*\nearnedroute-runs/\n"
+
+# A small workspace job: a tiny package with one failing test and a goal-only job file.
+WORKSPACE_JOB = """# Goal-only workspace job. The orchestrator reads the folder listing, writes a brief,
+# and an agent worker fixes the code in a working copy under earnedroute-runs/.
+# A reviewer agent from another model family runs the tests itself before the work counts.
+# In mock mode the agent turns are placeholders: the run completes, but nothing gets fixed.
+name: menu-line-total-fix
+goal: >
+  The test suite of the menu package fails. Find the bug in the package code, fix it
+  without changing the tests, and make python3 -m pytest -q pass.
+task_type: coding
+workspace: workspace
+budget_usd: 0.10
+max_iterations: 40
+"""
+
+WORKSPACE_FILES = {
+    "workspace/menu/__init__.py": '"""Tiny Food & Beverage menu package used by workspace_job.yaml."""\n',
+    "workspace/menu/prices.py": (
+        '"""Line totals for a menu order."""\n\n\n'
+        "def line_total(unit_price: float, quantity: int) -> float:\n"
+        '    """Price of one order line: unit price times quantity, rounded to cents."""\n'
+        "    return round(unit_price + quantity, 2)\n"
+    ),
+    "workspace/tests/test_prices.py": (
+        "from menu.prices import line_total\n\n\n"
+        "def test_line_total_multiplies_price_by_quantity():\n"
+        "    assert line_total(2.5, 4) == 10.0\n\n\n"
+        "def test_line_total_of_one_item_is_the_unit_price():\n"
+        "    assert line_total(3.2, 1) == 3.2\n"
+    ),
+}
+
+WORKSPACE_COMMAND = "earnedroute run workspace_job.yaml --mock --yes --budget 0.05"
 
 
 @dataclass
@@ -118,9 +154,12 @@ def init_project(directory: str | Path, *, env: Mapping[str, str], force: bool =
         "job.yaml": packaged_default("sample_job").read_text(encoding="utf-8"),
         ".env.example": ENV_EXAMPLE,
         ".gitignore": GITIGNORE,
+        "workspace_job.yaml": WORKSPACE_JOB,
+        **WORKSPACE_FILES,
     }
     for name, text in files.items():
         path = target / name
+        path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists() and not force:
             report.notes.append(f"kept existing {name} (use --force to overwrite)")
             continue

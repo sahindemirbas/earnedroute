@@ -41,7 +41,7 @@ def test_init_without_keys_writes_a_mock_setup_that_runs(tmp_path, monkeypatch, 
     assert "none (mock-only setup)" in capsys.readouterr().out
     proj = tmp_path / "proj"
     assert sorted(p.name for p in proj.iterdir()) == [".env.example", ".gitignore", "job.yaml", "policy.yaml",
-                                                     "roster.yaml"]
+                                                     "roster.yaml", "workspace", "workspace_job.yaml"]
     assert ".env" in (proj / ".gitignore").read_text() and "*.db" in (proj / ".gitignore").read_text()
     roster = load_roster(proj / "roster.yaml")
     assert {r.provider for r in roster.routes} == {"mock"}
@@ -59,7 +59,9 @@ def test_init_enables_routes_for_present_keys_and_never_writes_them(tmp_path):
                                    "claude-opus-5-5"]
     roster = load_roster(tmp_path / "roster.yaml")
     assert roster.orchestrator == "claude-opus-5-5"
-    for path in tmp_path.iterdir():
+    for path in tmp_path.rglob("*"):
+        if not path.is_file():
+            continue
         text = path.read_text()
         assert "secret-value" not in text
     only_one = init_project(tmp_path / "b", env={"ANTHROPIC_API_KEY": "k"})

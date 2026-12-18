@@ -77,7 +77,40 @@ def ledger_demo() -> str:
     return _capture(lambda: demo.main([]))
 
 
+def agent_demo() -> str:
+    """The keyless agent demo, trimmed: plan, first rejection, escalation, pass, summary row, ledger."""
+    demo = _load_script(ROOT / "examples" / "agent_demo" / "run_demo.py", "readme_agent_demo")
+    old_path = os.environ.get("PATH", "")
+    try:
+        lines = _capture(lambda: demo.main([])).splitlines()
+    finally:
+        os.environ["PATH"] = old_path
+
+    def index(prefix: str, start: int = 0) -> int:
+        return next(i for i in range(start, len(lines)) if lines[i].strip().startswith(prefix))
+
+    plan = index("plan ")
+    first_finding = index("finding:")
+    escalated = index("escalated from")
+    passed = index("verdict from", escalated)
+    end_pass = passed + 1
+    while end_pass < len(lines) and lines[end_pass].startswith("    "):
+        end_pass += 1
+    header = index("Subtask ")
+    ledger = index("Ledger after the run:")
+    row = re.sub(r"\d+\.\d{6}$", "(simulated)", lines[header + 2])
+    out = (lines[plan:first_finding + 1]
+           + ["  ... revision 1 on mock-small-a, rejected again with the same evidence ..."]
+           + lines[escalated:escalated + 1]
+           + ["  ... mock-large-a fixes the bug and runs the tests ..."]
+           + lines[passed - 1:end_pass] + [""]
+           + [lines[header].replace("Cost USD", "Cost").rstrip(), lines[header + 1], row] + [""]
+           + lines[ledger:ledger + 5])
+    return "\n".join(line.rstrip() for line in out)
+
+
 BLOCKS: dict[str, Callable[[], str]] = {
+    "agent-demo": agent_demo,
     "goal-run": goal_run,
     "ledger-demo": ledger_demo,
     "demo-run": demo_run,
