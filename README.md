@@ -1,8 +1,12 @@
 # earnedroute
 
-earnedroute is a Python library and CLI that splits a job into subtasks, hands each one to a model
-route chosen for its role, and has a route from a different model family check the result before
-it is accepted. Every checked outcome goes into a ledger per route and task type. The idea is that
+earnedroute splits a coding job into subtasks, gives each one to a model, and has a model
+from another provider check the result by running the tests itself. A failed check moves the work to
+a stronger model, and every checked outcome is recorded, so a cheap model keeps the work it handles
+well. The live benchmark below reports what this saved and where it did not pay off.
+
+It is a Python library and CLI. Each subtask goes to a model route chosen for its role, and a
+route from a different model family must accept the result. Every checked outcome goes into a ledger per route and task type. The idea is that
 a route earns work from recorded evidence: a cheap route keeps the work it does well, a route that
 keeps failing is demoted, and the strong model is paid for only when the evidence says it is
 needed. A worker's claim that it is done is never taken as evidence.
@@ -274,7 +278,6 @@ runs of this project.
   `document_truncated` audit event when a document is cut.
 - The single-call eval task sets are small and written by the repository owner; they are not a
   benchmark. See [docs/evaluation.md](docs/evaluation.md).
-- The CI package job has not yet run on GitHub.
 
 ## Roadmap
 
