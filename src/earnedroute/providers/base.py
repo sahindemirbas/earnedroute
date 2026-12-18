@@ -71,6 +71,8 @@ class CompletionRequest:
     timeout_s: float | None = None  # per-route request timeout; None uses the client default
     messages: tuple[Message, ...] | None = None
     tools: tuple[ToolSpec, ...] = ()
+    # Optional effort level (low, medium, high) mapped to each vendor's parameter; None sends nothing.
+    effort: str | None = None
 
     def conversation(self) -> tuple[Message, ...]:
         """The messages to send: `messages` if given, else one user message holding `prompt`."""

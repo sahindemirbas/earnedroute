@@ -59,6 +59,9 @@ class OllamaProvider(HTTPProvider):
         if request.temperature is not None:
             options["temperature"] = request.temperature
         body: dict[str, Any] = {"model": request.model, "messages": messages, "stream": False, "options": options}
+        if request.effort is not None:
+            # /api/chat think: a boolean or a level, https://docs.ollama.com/api/chat
+            body["think"] = request.effort
         if request.tools:
             body["tools"] = openai_tools(request)
         return body

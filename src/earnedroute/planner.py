@@ -23,11 +23,13 @@ from typing import Any, Protocol
 
 import yaml
 
+from .roles import LEVELS
 from .selection import RouteSelector
 
 TOOL_TASK_TYPE = "tool"
 PLAN_MARKER = "earnedroute-assignment-request/v2"
-PLAN_FIELDS = ("id", "task_type", "route", "brief", "reason", "depends_on", "action", "max_tokens", "mode")
+PLAN_FIELDS = ("id", "task_type", "route", "brief", "reason", "depends_on", "action", "max_tokens", "mode",
+               "risk", "security")
 BRIEF_FIELDS = ("goal", "context", "done_criteria")
 AGENT_MODE = "agent"  # the worker is a tool-using agent in the job's workspace
 CALL_MODE = "call"  # the worker is one model call that returns text
@@ -80,6 +82,8 @@ class Subtask:
     mode: str | None = None  # agent or call; None means agent in a workspace job, call otherwise
     context: str = ""  # brief context for agent workers
     done_criteria: tuple[str, ...] = ()  # checkable conditions the reviewer verifies
+    risk: str | None = None  # low, medium or high; None means derived by rules (roles.assess_risk)
+    security: bool | None = None  # true runs the security reviewer as well; None means derived
 
     def effective_mode(self, workspace: bool) -> str:
         if self.tool is not None or not workspace:
@@ -132,7 +136,15 @@ def _parse_subtask(entry: Any, index: int) -> Subtask:
     context = entry.get("context", "")
     if not isinstance(context, str):
         raise JobError(f"subtask '{sid}': context must be text")
+    risk = entry.get("risk")
+    if risk is not None and risk not in LEVELS:
+        raise JobError(f"subtask '{sid}': risk must be one of {', '.join(LEVELS)}")
+    security = entry.get("security")
+    if security is not None and not isinstance(security, bool):
+        raise JobError(f"subtask '{sid}': security must be true or false")
     return Subtask(
+        risk=risk,
+        security=security,
         id=sid,
         prompt=str(entry.get("prompt", "")),
         mode=mode,
@@ -307,7 +319,7 @@ def roster_lines(selector: RouteSelector) -> list[str]:
 
 def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int,
                             allowed_actions: Iterable[str] = ("generate",),
-                            workspace_listing: str | None = None) -> str:
+                            workspace_listing: str | None = None, ask_risk: bool = False) -> str:
     task_types = list(selector.roster.task_types)
     actions = sorted(set(allowed_actions) | {"generate"})
     lines = [
@@ -348,6 +360,11 @@ def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int
             '{"subtasks": [{"id": "fix_bug", "task_type": "coding", "route": "route-name", "mode": "agent", '
             '"brief": {"goal": "...", "context": "...", "done_criteria": ["..."]}, "reason": "one line", '
             '"depends_on": []}]}')
+    if ask_risk:
+        lines.append("Optional fields per subtask: risk ('low', 'medium' or 'high': how much harm a wrong result "
+                     "would do; review depth follows it) and security (true when the step touches authentication, "
+                     "secrets, permissions, command execution or file handling; a security reviewer then checks "
+                     "it too).")
     if selector.pins:
         lines.append("Pinned by the user (use these): "
                      + ", ".join(f"{t} = {r}" for t, r in sorted(selector.pins.items())))
@@ -505,10 +522,17 @@ def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int,
             errors.append(f"{where}: max_tokens must be an integer from {PLAN_MIN_MAX_TOKENS} "
                           f"to {PLAN_MAX_MAX_TOKENS}")
             max_tokens = DEFAULT_SUBTASK_MAX_TOKENS
+        risk, security = entry.get("risk"), entry.get("security")
+        if risk is not None and risk not in LEVELS:
+            errors.append(f"{where}: risk must be one of {list(LEVELS)}")
+            risk = None
+        if security is not None and not isinstance(security, bool):
+            errors.append(f"{where}: security must be true or false")
+            security = None
         subtasks.append(Subtask(id=sid, prompt=brief, task_type=str(task_type), depends_on=tuple(deps),
                                 action=action, route=str(route), reason=" ".join(str(reason).split()),
                                 max_tokens=max_tokens, mode=mode if workspace else None,
-                                context=context, done_criteria=done))
+                                context=context, done_criteria=done, risk=risk, security=security))
     if errors:
         raise PlanValidationError("; ".join(errors))
     try:
@@ -536,6 +560,7 @@ class AssignmentPlanner:
         on_rejected: Callable[[int, str, str], None] | None = None,
         allowed_actions: Iterable[str] = ("generate",),
         workspace_listing: str | None = None,
+        ask_risk: bool = False,
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
@@ -546,12 +571,14 @@ class AssignmentPlanner:
         self.on_rejected = on_rejected
         self.allowed_actions = tuple(sorted(set(allowed_actions) | {"generate"}))
         self.workspace_listing = workspace_listing
+        self.ask_risk = ask_risk
 
-    def plan(self, job: Job) -> list[Subtask]:
+    def plan(self, job: Job, revision_note: str = "") -> list[Subtask]:
+        """Ask for a plan. `revision_note` (from the plan verifier) is appended to the request."""
         if not job.goal.strip():
             raise PlanningError("the orchestrator model needs a goal")
         original = build_assignment_prompt(job, self.selector, self.max_subtasks, self.allowed_actions,
-                                           self.workspace_listing)
+                                           self.workspace_listing, ask_risk=self.ask_risk) + revision_note
         workspace = self.workspace_listing is not None
         prompt = original
         last_error = ""
