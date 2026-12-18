@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -104,8 +105,11 @@ def test_sandboxed_command_can_write_inside_the_working_copy(ws):
 def test_sandboxed_command_cannot_write_outside_the_working_copy(ws, tmp_path):
     outside = tmp_path / "outside.txt"
     res = run(sandboxed(ws), f"{PY} -c \"open('{outside}', 'w').write('escaped')\"")
-    assert "exit code 0" not in res.text, res.text
+    # The property is that nothing reaches the host. Under /tmp the command sees a throwaway tmpfs,
+    # so the write can succeed there and is discarded; anywhere else it must fail outright.
     assert not outside.exists()
+    if Path("/tmp") not in outside.resolve().parents:
+        assert "exit code 0" not in res.text, res.text
 
 
 @needs_bwrap
