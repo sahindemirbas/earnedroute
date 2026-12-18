@@ -11,6 +11,8 @@
       "passed": 10,
       "cost_usd": 0.0015606,
       "latency_ms": 11826.0,
+      "truncated": 0,
+      "failed": 7,
       "success_rate": 0.5882
     },
     {
@@ -19,6 +21,8 @@
       "passed": 16,
       "cost_usd": 0.024825,
       "latency_ms": 9684.0,
+      "truncated": 0,
+      "failed": 1,
       "success_rate": 0.9412
     },
     {
@@ -27,6 +31,8 @@
       "passed": 12,
       "cost_usd": 0.0070444999999999995,
       "latency_ms": 12042.0,
+      "truncated": 0,
+      "failed": 5,
       "success_rate": 0.7059
     }
   ],
@@ -40,7 +46,8 @@
       "cost_usd": 5.72e-05,
       "latency_ms": 987.0,
       "reasons": [],
-      "output_file": "mock/cod_duplicate_invoices__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/cod_duplicate_invoices__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_expiry_days",
@@ -51,7 +58,8 @@
       "cost_usd": 6.720000000000001e-05,
       "latency_ms": 769.0,
       "reasons": [],
-      "output_file": "mock/cod_expiry_days__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/cod_expiry_days__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_line_total",
@@ -62,7 +70,8 @@
       "cost_usd": 0.00011059999999999999,
       "latency_ms": 1020.0,
       "reasons": [],
-      "output_file": "mock/cod_line_total__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/cod_line_total__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_parse_sku",
@@ -73,7 +82,8 @@
       "cost_usd": 0.0001326,
       "latency_ms": 791.0,
       "reasons": [],
-      "output_file": "mock/cod_parse_sku__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/cod_parse_sku__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_vat_split",
@@ -86,7 +96,8 @@
       "reasons": [
         "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
       ],
-      "output_file": "mock/cod_vat_split__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/cod_vat_split__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "drf_dispute_email",
@@ -97,7 +108,8 @@
       "cost_usd": 5.74e-05,
       "latency_ms": 888.0,
       "reasons": [],
-      "output_file": "mock/drf_dispute_email__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/drf_dispute_email__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "drf_one_line_summary",
@@ -110,7 +122,8 @@
       "reasons": [
         "contains_all: missing ['Valfiore', '7.50']"
       ],
-      "output_file": "mock/drf_one_line_summary__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/drf_one_line_summary__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "drf_shift_note",
@@ -123,7 +136,8 @@
       "reasons": [
         "contains_all: missing ['butter', 'L0305A', 'allergen', 'supplier']"
       ],
-      "output_file": "mock/drf_shift_note__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/drf_shift_note__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_allergens",
@@ -134,7 +148,8 @@
       "cost_usd": 6.340000000000001e-05,
       "latency_ms": 656.0,
       "reasons": [],
-      "output_file": "mock/ext_allergens__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/ext_allergens__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_dates",
@@ -147,7 +162,8 @@
       "reasons": [
         "flagged_items: no list under 'dates'"
       ],
-      "output_file": "mock/ext_dates__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/ext_dates__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_delivery_lines",
@@ -158,7 +174,8 @@
       "cost_usd": 0.00013659999999999999,
       "latency_ms": 332.0,
       "reasons": [],
-      "output_file": "mock/ext_delivery_lines__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/ext_delivery_lines__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_invoice_header",
@@ -169,7 +186,8 @@
       "cost_usd": 0.0001236,
       "latency_ms": 921.0,
       "reasons": [],
-      "output_file": "mock/ext_invoice_header__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/ext_invoice_header__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rev_wrong_total",
@@ -180,7 +198,8 @@
       "cost_usd": 0.00010240000000000001,
       "latency_ms": 903.0,
       "reasons": [],
-      "output_file": "mock/rev_wrong_total__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/rev_wrong_total__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_duplicates",
@@ -193,7 +212,8 @@
       "reasons": [
         "flagged_items: no list under 'flagged'"
       ],
-      "output_file": "mock/rsn_duplicates__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/rsn_duplicates__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_margin",
@@ -206,7 +226,8 @@
       "reasons": [
         "json_fields: no JSON object"
       ],
-      "output_file": "mock/rsn_margin__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/rsn_margin__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_price_check",
@@ -217,7 +238,8 @@
       "cost_usd": 0.0001062,
       "latency_ms": 315.0,
       "reasons": [],
-      "output_file": "mock/rsn_price_check__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/rsn_price_check__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_qty_mismatch",
@@ -230,7 +252,8 @@
       "reasons": [
         "flagged_items: no list under 'flagged'"
       ],
-      "output_file": "mock/rsn_qty_mismatch__cheapest__mock-small-a__r1.txt"
+      "output_file": "mock/rsn_qty_mismatch__cheapest__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_duplicate_invoices",
@@ -241,7 +264,8 @@
       "cost_usd": 0.001482,
       "latency_ms": 520.0,
       "reasons": [],
-      "output_file": "mock/cod_duplicate_invoices__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/cod_duplicate_invoices__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_expiry_days",
@@ -252,7 +276,8 @@
       "cost_usd": 0.001848,
       "latency_ms": 493.0,
       "reasons": [],
-      "output_file": "mock/cod_expiry_days__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/cod_expiry_days__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_line_total",
@@ -263,7 +288,8 @@
       "cost_usd": 0.001503,
       "latency_ms": 289.0,
       "reasons": [],
-      "output_file": "mock/cod_line_total__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/cod_line_total__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_parse_sku",
@@ -274,7 +300,8 @@
       "cost_usd": 0.001245,
       "latency_ms": 917.0,
       "reasons": [],
-      "output_file": "mock/cod_parse_sku__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/cod_parse_sku__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_vat_split",
@@ -285,7 +312,8 @@
       "cost_usd": 0.00099,
       "latency_ms": 191.0,
       "reasons": [],
-      "output_file": "mock/cod_vat_split__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/cod_vat_split__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "drf_dispute_email",
@@ -296,7 +324,8 @@
       "cost_usd": 0.001497,
       "latency_ms": 754.0,
       "reasons": [],
-      "output_file": "mock/drf_dispute_email__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/drf_dispute_email__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "drf_one_line_summary",
@@ -307,7 +336,8 @@
       "cost_usd": 0.002079,
       "latency_ms": 999.0,
       "reasons": [],
-      "output_file": "mock/drf_one_line_summary__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/drf_one_line_summary__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "drf_shift_note",
@@ -318,7 +348,8 @@
       "cost_usd": 0.001311,
       "latency_ms": 826.0,
       "reasons": [],
-      "output_file": "mock/drf_shift_note__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/drf_shift_note__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_allergens",
@@ -329,7 +360,8 @@
       "cost_usd": 0.001659,
       "latency_ms": 380.0,
       "reasons": [],
-      "output_file": "mock/ext_allergens__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/ext_allergens__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_dates",
@@ -340,7 +372,8 @@
       "cost_usd": 0.000777,
       "latency_ms": 293.0,
       "reasons": [],
-      "output_file": "mock/ext_dates__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/ext_dates__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_delivery_lines",
@@ -351,7 +384,8 @@
       "cost_usd": 0.002049,
       "latency_ms": 886.0,
       "reasons": [],
-      "output_file": "mock/ext_delivery_lines__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/ext_delivery_lines__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_invoice_header",
@@ -362,7 +396,8 @@
       "cost_usd": 0.001218,
       "latency_ms": 281.0,
       "reasons": [],
-      "output_file": "mock/ext_invoice_header__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/ext_invoice_header__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rev_wrong_total",
@@ -373,7 +408,8 @@
       "cost_usd": 0.00174,
       "latency_ms": 395.0,
       "reasons": [],
-      "output_file": "mock/rev_wrong_total__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/rev_wrong_total__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_duplicates",
@@ -384,7 +420,8 @@
       "cost_usd": 0.001146,
       "latency_ms": 983.0,
       "reasons": [],
-      "output_file": "mock/rsn_duplicates__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/rsn_duplicates__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_margin",
@@ -395,7 +432,8 @@
       "cost_usd": 0.000708,
       "latency_ms": 345.0,
       "reasons": [],
-      "output_file": "mock/rsn_margin__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/rsn_margin__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_price_check",
@@ -408,7 +446,8 @@
       "reasons": [
         "flagged_items: no list under 'flagged'"
       ],
-      "output_file": "mock/rsn_price_check__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/rsn_price_check__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_qty_mismatch",
@@ -419,7 +458,8 @@
       "cost_usd": 0.001632,
       "latency_ms": 841.0,
       "reasons": [],
-      "output_file": "mock/rsn_qty_mismatch__strongest__mock-large-a__r1.txt"
+      "output_file": "mock/rsn_qty_mismatch__strongest__mock-large-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_duplicate_invoices",
@@ -432,7 +472,8 @@
       "reasons": [
         "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
       ],
-      "output_file": "mock/cod_duplicate_invoices__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/cod_duplicate_invoices__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_expiry_days",
@@ -443,7 +484,8 @@
       "cost_usd": 6.720000000000001e-05,
       "latency_ms": 769.0,
       "reasons": [],
-      "output_file": "mock/cod_expiry_days__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/cod_expiry_days__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_line_total",
@@ -456,7 +498,8 @@
       "reasons": [
         "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
       ],
-      "output_file": "mock/cod_line_total__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/cod_line_total__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_parse_sku",
@@ -469,7 +512,8 @@
       "reasons": [
         "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
       ],
-      "output_file": "mock/cod_parse_sku__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/cod_parse_sku__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "cod_vat_split",
@@ -482,7 +526,8 @@
       "reasons": [
         "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
       ],
-      "output_file": "mock/cod_vat_split__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/cod_vat_split__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "drf_dispute_email",
@@ -493,7 +538,8 @@
       "cost_usd": 5.74e-05,
       "latency_ms": 888.0,
       "reasons": [],
-      "output_file": "mock/drf_dispute_email__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/drf_dispute_email__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "drf_one_line_summary",
@@ -504,7 +550,8 @@
       "cost_usd": 5.54e-05,
       "latency_ms": 183.0,
       "reasons": [],
-      "output_file": "mock/drf_one_line_summary__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/drf_one_line_summary__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "drf_shift_note",
@@ -515,7 +562,8 @@
       "cost_usd": 8.5e-05,
       "latency_ms": 1034.0,
       "reasons": [],
-      "output_file": "mock/drf_shift_note__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/drf_shift_note__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_allergens",
@@ -526,7 +574,8 @@
       "cost_usd": 6.340000000000001e-05,
       "latency_ms": 656.0,
       "reasons": [],
-      "output_file": "mock/ext_allergens__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/ext_allergens__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_dates",
@@ -537,7 +586,8 @@
       "cost_usd": 8.620000000000001e-05,
       "latency_ms": 274.0,
       "reasons": [],
-      "output_file": "mock/ext_dates__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/ext_dates__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_delivery_lines",
@@ -548,7 +598,8 @@
       "cost_usd": 0.00013659999999999999,
       "latency_ms": 332.0,
       "reasons": [],
-      "output_file": "mock/ext_delivery_lines__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/ext_delivery_lines__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "ext_invoice_header",
@@ -559,7 +610,8 @@
       "cost_usd": 0.0001236,
       "latency_ms": 921.0,
       "reasons": [],
-      "output_file": "mock/ext_invoice_header__by_role__mock-small-a__r1.txt"
+      "output_file": "mock/ext_invoice_header__by_role__mock-small-a__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rev_wrong_total",
@@ -570,7 +622,8 @@
       "cost_usd": 0.000162,
       "latency_ms": 689.0,
       "reasons": [],
-      "output_file": "mock/rev_wrong_total__by_role__mock-small-b__r1.txt"
+      "output_file": "mock/rev_wrong_total__by_role__mock-small-b__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_duplicates",
@@ -581,7 +634,8 @@
       "cost_usd": 0.001625,
       "latency_ms": 512.0,
       "reasons": [],
-      "output_file": "mock/rsn_duplicates__by_role__mock-large-b__r1.txt"
+      "output_file": "mock/rsn_duplicates__by_role__mock-large-b__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_margin",
@@ -594,7 +648,8 @@
       "reasons": [
         "json_fields: no JSON object"
       ],
-      "output_file": "mock/rsn_margin__by_role__mock-large-b__r1.txt"
+      "output_file": "mock/rsn_margin__by_role__mock-large-b__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_price_check",
@@ -605,7 +660,8 @@
       "cost_usd": 0.0017675,
       "latency_ms": 896.0,
       "reasons": [],
-      "output_file": "mock/rsn_price_check__by_role__mock-large-b__r1.txt"
+      "output_file": "mock/rsn_price_check__by_role__mock-large-b__r1.txt",
+      "truncated": false
     },
     {
       "task_id": "rsn_qty_mismatch",
@@ -616,7 +672,8 @@
       "cost_usd": 0.00085,
       "latency_ms": 725.0,
       "reasons": [],
-      "output_file": "mock/rsn_qty_mismatch__by_role__mock-large-b__r1.txt"
+      "output_file": "mock/rsn_qty_mismatch__by_role__mock-large-b__r1.txt",
+      "truncated": false
     }
   ],
   "tasks": [

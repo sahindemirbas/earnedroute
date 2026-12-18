@@ -18,6 +18,7 @@ from earnedroute.evaluation import (
     select_route,
 )
 from earnedroute.providers import MockProvider
+from earnedroute.providers.base import CompletionResponse
 from earnedroute.roster import load_roster
 from earnedroute.selection import RouteSelector
 
@@ -48,6 +49,8 @@ def test_invalid_task_files_are_rejected(tmp_path):
 @pytest.mark.parametrize(
     "check, output, passed",
     [
+        ({"type": "contains_any", "expected": ["corrected", "revised"]}, "please issue a Corrected version", True),
+        ({"type": "contains_any", "expected": ["corrected", "revised"]}, "please fix it", False),
         ({"type": "json_fields", "expected": {"total": 412.8}}, '{"total": "412.80"}', True),
         ({"type": "json_fields", "expected": {"name": "Valfiore"}}, '{"name": "valfiore "}', True),
         ({"type": "json_fields", "expected": {"total": 1}}, "no json", False),
@@ -126,6 +129,28 @@ def test_provider_error_is_recorded_not_raised():
     tasks = load_tasks(TASKS)[:1]
     report = run_evaluation(roster, tasks, {"mock": Broken()}, simulated=True)
     assert all(not r.passed and "provider error" in r.reasons[0] for r in report.results)
+
+
+def test_truncated_reply_is_recorded_not_scored():
+    class CutOff(MockProvider):
+        def complete(self, request):
+            return CompletionResponse(text="```python\ndef f(", model=request.model, input_tokens=5,
+                                      output_tokens=request.max_tokens, simulated=True, truncated=True)
+
+    roster = load_roster(ROSTER_YAML)
+    tasks = load_tasks(TASKS)[:2]
+    report = run_evaluation(roster, tasks, {"mock": CutOff()}, simulated=True)
+    assert all(r.truncated and not r.passed and "truncated at max_tokens" in r.reasons[0] for r in report.results)
+    for summary in report.summaries():
+        assert summary.truncated == summary.runs and summary.failed == 0 and summary.success_rate == 0.0
+    text = render_markdown(report)
+    assert "Truncated" in text and "(1 truncated)" in text
+    assert report.to_dict()["summary"][0]["truncated"] == 2
+
+
+def test_task_max_tokens_leave_room_for_reasoning_models():
+    for task in load_tasks(TASKS):
+        assert task.max_tokens >= (1500 if task.task_type == "coding" else 800), task.id
 
 
 def _run_eval_module():

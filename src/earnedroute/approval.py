@@ -22,6 +22,7 @@ AUTO = "auto"
 NEEDS_APPROVAL = "needs_approval"
 FORBIDDEN = "forbidden"
 MODES = (AUTO, NEEDS_APPROVAL, FORBIDDEN)
+DEFAULT_MAX_OUTPUT_TOKENS = 4000  # cap for the retry of a reply cut off at max_tokens
 
 
 class PolicyError(ValueError):
@@ -72,6 +73,8 @@ class Policy:
     actions: dict[str, str] = field(default_factory=dict)
     default: str = NEEDS_APPROVAL
     pins: dict[str, str] = field(default_factory=dict)  # task type to route name
+    # Cap for the one retry of a reply cut off at max_tokens (the retry doubles the limit).
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
 
     def mode_for(self, action_type: str) -> str:
         return self.actions.get(action_type, self.default)
@@ -92,8 +95,11 @@ class Policy:
         pins = data.get("pins") or {}
         if not isinstance(pins, dict) or not all(isinstance(v, str) and v for v in pins.values()):
             raise PolicyError("'pins' must map task types to route names")
+        cap = data.get("max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
+        if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
+            raise PolicyError("'max_output_tokens' must be a positive integer")
         return cls(actions={str(k): str(v) for k, v in actions.items()}, default=default,
-                   pins={str(k): v for k, v in pins.items()})
+                   pins={str(k): v for k, v in pins.items()}, max_output_tokens=cap)
 
 
 def load_policy(path: str | Path) -> Policy:

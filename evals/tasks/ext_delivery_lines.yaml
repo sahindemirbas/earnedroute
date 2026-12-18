@@ -1,7 +1,7 @@
 # Evaluation task. All names and figures are synthetic.
 id: ext_delivery_lines
 task_type: extraction
-max_tokens: 300
+max_tokens: 800
 input: 'Return JSON {"lines": [{"sku": ..., "qty": ...}]} for every product line in this delivery note:
 
   DELIVERY NOTE DN-NM-0912

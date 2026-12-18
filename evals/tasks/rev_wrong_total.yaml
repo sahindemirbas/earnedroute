@@ -1,7 +1,7 @@
 # Evaluation task. All names and figures are synthetic.
 id: rev_wrong_total
 task_type: review
-max_tokens: 300
+max_tokens: 800
 input: 'Check this summary against the data. Lines: 12 x 6.00 EUR and 5 x 6.00 EUR. Summary: "Total 120.00
   EUR."
 

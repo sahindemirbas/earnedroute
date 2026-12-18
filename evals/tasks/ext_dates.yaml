@@ -1,7 +1,7 @@
 # Evaluation task. All names and figures are synthetic.
 id: ext_dates
 task_type: extraction
-max_tokens: 300
+max_tokens: 800
 input: 'Return JSON {"dates": [...]} with every date in ISO format (YYYY-MM-DD) from this text:
 
   Order placed on 3 March 2026, shipped 2026-03-05, delivered on 7 March 2026.'

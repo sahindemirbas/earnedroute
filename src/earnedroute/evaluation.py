@@ -8,6 +8,8 @@
 Each task is a single model call scored by programmatic checks (JSON fields,
 flagged items, phrases, word limits, or running a model-written Python
 function against test cases in a subprocess). There is no review step here.
+A reply cut off at max_tokens is recorded as truncated and not scored: it says
+the limit was too small, not that the answer was wrong.
 
 Mock mode does not model route quality. The simulated provider returns the
 task's reference answer or a wrong answer from a hash, at the same rate for
@@ -39,7 +41,8 @@ from .roster import Roster, Route
 from .selection import NoRouteError, RouteSelector
 
 STRATEGIES = ("cheapest", "strongest", "by_role")
-CHECK_TYPES = ("json_fields", "flagged_items", "contains_all", "max_words", "python_function")
+CHECK_TYPES = ("json_fields", "flagged_items", "contains_all", "contains_any", "max_words", "python_function")
+DEFAULT_TASK_MAX_TOKENS = 800
 EVAL_SYSTEM_PROMPT = "Answer exactly in the format the task asks for. Do not add commentary."
 SIMULATED_PASS_RATE = 0.75  # same for every route: the simulation does not model quality
 CODE_TIMEOUT_S = 10.0
@@ -67,7 +70,7 @@ class EvalTask:
     input: str
     checks: tuple[dict[str, Any], ...]
     reference: str
-    max_tokens: int = 300
+    max_tokens: int = DEFAULT_TASK_MAX_TOKENS
 
 
 def _parse_task(data: Any, source: str) -> EvalTask:
@@ -82,8 +85,11 @@ def _parse_task(data: Any, source: str) -> EvalTask:
     for check in checks:
         if not isinstance(check, dict) or check.get("type") not in CHECK_TYPES:
             raise EvalTaskError(f"{source}: each check needs a type from {CHECK_TYPES}")
+        if check["type"] in ("contains_all", "contains_any") and (
+                not isinstance(check.get("expected"), list) or not check["expected"]):
+            raise EvalTaskError(f"{source}: {check['type']} needs a non-empty 'expected' list")
     return EvalTask(id=data["id"], task_type=data["task_type"], input=data["input"], checks=tuple(checks),
-                    reference=data["reference"], max_tokens=int(data.get("max_tokens", 300)))
+                    reference=data["reference"], max_tokens=int(data.get("max_tokens", DEFAULT_TASK_MAX_TOKENS)))
 
 
 def load_tasks(directory: str | Path) -> list[EvalTask]:
@@ -198,6 +204,10 @@ def run_check(check: Mapping[str, Any], output: str) -> tuple[bool, str]:
     if kind == "contains_all":
         missing = [s for s in check["expected"] if str(s).lower() not in output.lower()]
         return (not missing, f"missing {missing}" if missing else "ok")
+    if kind == "contains_any":
+        # Accepts any of several phrasings, so a correct answer is not failed for its wording.
+        found = any(str(s).lower() in output.lower() for s in check["expected"])
+        return (found, "ok" if found else f"none of {list(check['expected'])}")
     if kind == "max_words":
         words = len(output.split())
         return (words <= int(check["limit"]), f"{words} words")
@@ -295,6 +305,7 @@ class TaskResult:
     latency_ms: float
     reasons: list[str] = field(default_factory=list)
     output_file: str | None = None
+    truncated: bool = False  # cut off at max_tokens: not scored, not a wrong answer
 
 
 @dataclass
@@ -304,10 +315,20 @@ class StrategySummary:
     passed: int
     cost_usd: float
     latency_ms: float
+    truncated: int = 0
+
+    @property
+    def scored(self) -> int:
+        return self.runs - self.truncated
+
+    @property
+    def failed(self) -> int:
+        return self.scored - self.passed
 
     @property
     def success_rate(self) -> float:
-        return self.passed / self.runs if self.runs else 0.0
+        """Pass rate over scored runs; truncated runs are not counted as wrong answers."""
+        return self.passed / self.scored if self.scored else 0.0
 
 
 @dataclass
@@ -329,14 +350,16 @@ class EvalReport:
             rows = [r for r in self.results if r.strategy == strategy]
             if rows:
                 out.append(StrategySummary(strategy, len(rows), sum(r.passed for r in rows),
-                                           sum(r.cost_usd for r in rows), sum(r.latency_ms for r in rows)))
+                                           sum(r.cost_usd for r in rows), sum(r.latency_ms for r in rows),
+                                           sum(r.truncated for r in rows)))
         return out
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "mode": self.mode, "simulated": self.simulated, "repeats": self.repeats, "stopped": self.stopped,
             "notice": MOCK_NOTICE if self.simulated else LIVE_NOTICE,
-            "summary": [{**asdict(s), "success_rate": round(s.success_rate, 4)} for s in self.summaries()],
+            "summary": [{**asdict(s), "failed": s.failed, "success_rate": round(s.success_rate, 4)}
+                        for s in self.summaries()],
             "results": [asdict(r) for r in self.results],
             "tasks": [{"id": t.id, "task_type": t.task_type} for t in self.tasks],
         }
@@ -388,16 +411,22 @@ def run_evaluation(
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(response.text, encoding="utf-8")
                     result.output_file = str(path.relative_to(output_dir))
+                if response.truncated:
+                    result.truncated = True
+                    result.reasons.append(f"truncated at max_tokens={task.max_tokens}: not scored; raise the "
+                                          "task's max_tokens")
+                    continue
                 result.passed, result.reasons = score_output(task, response.text)
     return report
 
 
 def summary_table(report: EvalReport) -> str:
-    head = f"| {'Strategy':<10} | Runs | Passed | Pass rate | Total cost USD | Total latency s |"
+    head = (f"| {'Strategy':<10} | Runs | Passed | Failed | Truncated | Pass rate (scored) | Total cost USD "
+            f"| Total latency s |")
     lines = [head, "|" + "|".join("-" * len(c) for c in head.split("|")[1:-1]) + "|"]
     for s in report.summaries():
-        lines.append(f"| {s.strategy:<10} | {s.runs:>4} | {s.passed:>6} | {s.success_rate:>9.0%} | "
-                     f"{s.cost_usd:>14.6f} | {s.latency_ms / 1000:>15.2f} |")
+        lines.append(f"| {s.strategy:<10} | {s.runs:>4} | {s.passed:>6} | {s.failed:>6} | {s.truncated:>9} | "
+                     f"{s.success_rate:>18.0%} | {s.cost_usd:>14.6f} | {s.latency_ms / 1000:>15.2f} |")
     return "\n".join(lines)
 
 
@@ -415,7 +444,9 @@ def render_markdown(report: EvalReport) -> str:
         for strategy in strategies:
             rows = [r for r in report.results if r.task_id == task.id and r.strategy == strategy]
             route = rows[0].route if rows else None
-            cells.append(f"{route or 'n/a'} {sum(r.passed for r in rows)}/{len(rows)}")
+            cut = sum(r.truncated for r in rows)
+            cells.append(f"{route or 'n/a'} {sum(r.passed for r in rows)}/{len(rows)}"
+                         + (f" ({cut} truncated)" if cut else ""))
         lines.append(f"| {task.id} | {task.task_type} | " + " | ".join(cells) + " |")
     lines += [
         "", "## Method", "",
@@ -425,6 +456,10 @@ def render_markdown(report: EvalReport) -> str:
         "the orchestrator falls back to.",
         "- Each run is one model call scored by programmatic checks. Coding tasks run the returned "
         "function against test cases in a subprocess; that is not a security sandbox.",
+        "- A reply cut off at the task's max_tokens is counted as truncated, not as a failure, and is left "
+        "out of the pass rate; it means the output limit was too small.",
+        "- This small task set checks the pipeline end to end. It does not separate the models, so it "
+        "supports no claim about which strategy is better.",
         "- Regenerate with `python evals/run_eval.py --mock`.", "",
     ]
     return "\n".join(lines)

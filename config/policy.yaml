@@ -9,6 +9,9 @@
 # Example:
 #   pins:
 #     coding: mock-large-a
+#
+# max_output_tokens caps the one retry of a reply cut off at its max_tokens
+# limit: the retry doubles the limit up to this value. Default 4000.
 default: needs_approval
 actions:
   generate: auto

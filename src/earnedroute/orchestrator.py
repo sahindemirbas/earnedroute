@@ -10,6 +10,12 @@ One subtask goes through these steps:
 5. If it still fails, grade the route bad and escalate once to the next
    stronger route for the same task type.
 6. Record the grade (good, ok, bad) in the outcome ledger.
+
+A reply cut off at max_tokens is never reviewed or graded: the call is retried
+once on the same route with double the limit (capped by the policy's
+max_output_tokens). If it is still cut off the subtask ends as `truncated`
+with no ledger entry and no escalation, because the limit was too small, not
+the route too weak.
 """
 
 from __future__ import annotations
@@ -44,8 +50,8 @@ from .selection import NoRouteError, RouteSelector, estimate_tokens
 
 DEFAULT_BUDGET_USD = 1.0
 DEFAULT_MAX_ITERATIONS = 50
-REVIEW_MAX_TOKENS = 200
-PLAN_MAX_TOKENS = 1200
+REVIEW_MAX_TOKENS = 600
+PLAN_MAX_TOKENS = 3000  # room for an eight subtask plan with briefs
 PLAN_SUBTASK_ID = "_plan"
 FALLBACK_TASK_TYPE = "reasoning"
 FALLBACK_SUBTASK_ID = "goal"
@@ -215,6 +221,8 @@ class Orchestrator:
                 results = {s.id: SubtaskResult(s.id, s.task_type) for s in plan}
             for subtask in plan:
                 self._run_subtask(run_id, job, subtask, results, breaker, demoted, notes)
+                if results[subtask.id].status == "truncated":
+                    notes.append(f"subtask {subtask.id}: {results[subtask.id].error}")
                 self._finish_subtask(run_id, results[subtask.id])
         except BudgetExceeded as exc:
             stop_reason = "budget_exhausted"
@@ -316,10 +324,12 @@ class Orchestrator:
         def complete(prompt: str) -> str:
             self._audit(run_id, "routed", PLAN_SUBTASK_ID, purpose="assign", route=route.name)
             try:
-                outcome = self._call(run_id, PLAN_SUBTASK_ID, "assign", [route], prompt, PLAN_MAX_TOKENS,
-                                     breaker, res)
+                outcome, limit = self._call_untruncated(run_id, PLAN_SUBTASK_ID, "assign", [route], prompt,
+                                                        PLAN_MAX_TOKENS, breaker, res)
             except AllModelsFailed as exc:
                 raise PlanningError(f"orchestrator call failed: {exc}") from exc
+            if outcome.response.truncated:
+                raise PlanningError(f"orchestrator plan was cut off at max_tokens={limit}")
             return outcome.response.text
 
         def rejected(attempt: int, error: str, reply: str) -> None:
@@ -454,7 +464,8 @@ class Orchestrator:
         for revision in range(self.max_revisions + 1):
             self._audit(run_id, "routed", subtask.id, revision=revision, chain=[r.name for r in chain])
             try:
-                outcome = self._call(run_id, subtask.id, "produce", chain, prompt, subtask.max_tokens, breaker, res)
+                outcome, limit = self._call_untruncated(run_id, subtask.id, "produce", chain, prompt,
+                                                        subtask.max_tokens, breaker, res)
             except AllModelsFailed as exc:
                 res.status = "failed"
                 res.error = str(exc)
@@ -464,6 +475,14 @@ class Orchestrator:
             res.route = producer.name
             res.output = outcome.response.text
             res.error = None
+            if outcome.response.truncated:
+                # Not reviewed, not graded, not escalated: the limit was too small, not the route too weak.
+                res.status = "truncated"
+                res.review_status, res.review_notes = "not_reviewed", ""
+                res.error = (f"output cut off at max_tokens={limit} on {producer.name}; raise max_tokens for "
+                             f"this subtask (or max_output_tokens in policy.yaml) and run again")
+                grade = None
+                break
             passed = self._verify(run_id, subtask, producer, task_prompt, res, breaker)
             if passed is None:
                 res.status = "unreviewed"
@@ -520,11 +539,18 @@ class Orchestrator:
             return None
         review_prompt = build_review_prompt(task_prompt, res.output)
         try:
-            outcome = self._call(run_id, subtask.id, "review", reviewers[:2], review_prompt, REVIEW_MAX_TOKENS,
-                                 breaker, res)
+            outcome, limit = self._call_untruncated(run_id, subtask.id, "review", reviewers[:2], review_prompt,
+                                                    REVIEW_MAX_TOKENS, breaker, res)
         except AllModelsFailed as exc:
             res.review_status = "reviewer_failed"
             res.review_notes = f"all reviewer candidates failed: {exc}"
+            self._audit(run_id, "review_skipped", subtask.id, reason=res.review_notes)
+            return None
+        if outcome.response.truncated:
+            # A cut-off verdict is no verdict: the output counts as unreviewed, not as failed.
+            res.reviewer = outcome.route.name
+            res.review_status = "reviewer_truncated"
+            res.review_notes = f"the review reply was cut off at max_tokens={limit}; output was not reviewed"
             self._audit(run_id, "review_skipped", subtask.id, reason=res.review_notes)
             return None
         verdict = parse_verdict(outcome.response.text)
@@ -558,6 +584,31 @@ class Orchestrator:
         res.status = "done"
         self._audit(run_id, "tool_call", subtask.id, tool=name, output_chars=len(output),
                     output_preview=output[:300])
+
+    def _call_untruncated(
+        self, run_id: str, subtask_id: str, purpose: str, chain: list[Route], prompt: str,
+        max_tokens: int, breaker: BudgetBreaker, res: SubtaskResult,
+    ) -> tuple[CallOutcome, int]:
+        """Call, and retry once on the same route with double the limit if the reply was cut off.
+
+        Returns the outcome and the max_tokens it ran with. The caller checks
+        `outcome.response.truncated`: true means the retry was cut off too, or
+        the limit was already at the policy cap.
+        """
+        outcome = self._call(run_id, subtask_id, purpose, chain, prompt, max_tokens, breaker, res)
+        if not outcome.response.truncated:
+            return outcome, max_tokens
+        retry_tokens = min(max_tokens * 2, self.gate.policy.max_output_tokens)
+        retrying = retry_tokens > max_tokens
+        self._audit(run_id, "output_truncated", subtask_id, purpose=purpose, route=outcome.route.name,
+                    max_tokens=max_tokens, retry_max_tokens=retry_tokens if retrying else None)
+        if not retrying:
+            return outcome, max_tokens
+        retried = self._call(run_id, subtask_id, purpose, [outcome.route], prompt, retry_tokens, breaker, res)
+        if retried.response.truncated:
+            self._audit(run_id, "output_truncated", subtask_id, purpose=purpose, route=retried.route.name,
+                        max_tokens=retry_tokens, retry_max_tokens=None)
+        return retried, retry_tokens
 
     def _call(
         self, run_id: str, subtask_id: str, purpose: str, chain: list[Route], prompt: str,

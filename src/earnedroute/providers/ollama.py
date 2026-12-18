@@ -59,6 +59,7 @@ class OllamaProvider(HTTPProvider):
                 input_tokens=int(data.get("prompt_eval_count", 0)),
                 output_tokens=int(data.get("eval_count", 0)),
                 latency_ms=latency_ms,
+                truncated=data.get("done_reason") == "length",
                 raw=data,
             )
         except (KeyError, TypeError, AttributeError, ValueError) as exc:

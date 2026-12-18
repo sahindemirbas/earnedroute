@@ -70,7 +70,8 @@ def format_run_summary(result: RunResult, mode: str) -> str:
         if res.assigned_by and res.assigned_by != "tool":
             esc = f" (escalated from {res.escalated_from})" if res.escalated_from else ""
             lines.append(f"  {res.subtask_id}: {res.route}{esc}, by {res.assigned_by}: {res.reason}")
-    details = [r for r in result.subtasks if r.error or r.review_status in ("no_other_family", "failed")]
+    flagged = ("no_other_family", "failed", "reviewer_truncated")
+    details = [r for r in result.subtasks if r.error or r.review_status in flagged]
     for res in details:
         lines.append(f"  {res.subtask_id}: {res.error or res.review_notes}")
     for item in result.demoted:

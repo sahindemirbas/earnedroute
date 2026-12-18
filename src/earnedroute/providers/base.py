@@ -29,6 +29,8 @@ class CompletionResponse:
     output_tokens: int
     latency_ms: float = 0.0
     simulated: bool = False
+    # True when the model stopped because it hit max_tokens: the text is cut off.
+    truncated: bool = False
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
 

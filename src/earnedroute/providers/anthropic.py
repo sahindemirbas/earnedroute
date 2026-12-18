@@ -51,6 +51,7 @@ class AnthropicProvider(HTTPProvider):
                 input_tokens=int(usage.get("input_tokens", 0)),
                 output_tokens=int(usage.get("output_tokens", 0)),
                 latency_ms=latency_ms,
+                truncated=data.get("stop_reason") == "max_tokens",
                 raw=data,
             )
         except (KeyError, TypeError, AttributeError, ValueError) as exc:

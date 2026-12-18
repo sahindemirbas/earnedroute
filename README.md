@@ -32,7 +32,7 @@ run id will differ):
 Run a1b2c3d4e5f6  job: goal-only-briefing  mode: mock
 Note: mock mode, outputs, costs and latencies are simulated, not real model results.
 Status: completed
-Plan: assigned by orchestrator mock-large-a (done), 3 subtasks, planning cost 0.003753 USD
+Plan: assigned by orchestrator mock-large-a (done), 3 subtasks, planning cost 0.002892 USD
 
 Subtask      Type        Status         Route                Reviewer                   Grade        Cost USD
 -------------------------------------------------------------------------------------------------------------
@@ -45,7 +45,7 @@ Assignments:
   analyse: mock-large-b, by orchestrator: roster default for reasoning (simulated orchestrator)
   write: mock-small-a, by orchestrator: roster default for drafting (simulated orchestrator)
 
-Spent: 0.007540 USD of 0.050000 USD budget, budget left: 0.042460 USD
+Spent: 0.006679 USD of 0.050000 USD budget, budget left: 0.043321 USD
 Model calls: 7 (cap 30)
 Run id: a1b2c3d4e5f6
 Audit trail: earnedroute audit a1b2c3d4e5f6
@@ -227,6 +227,14 @@ failed review gets one fix round on the same route with the reviewer's notes. If
 another family is available, the output is marked `unreviewed` and is not graded, rather than being
 reviewed by its own family.
 
+A reply cut off at its `max_tokens` limit (every adapter reports this as `truncated`) is never
+reviewed or graded. The call is retried once on the same route with double the limit, capped by
+`max_output_tokens` in `policy.yaml` (default 4000), and an `output_truncated` audit event is
+written. If it is still cut off, the subtask ends as `truncated` with a note to raise
+`max_tokens`, and nothing goes into the ledger and nothing is escalated: a limit that is too small
+says nothing about the route. A cut-off review reply leaves the output `unreviewed`, not failed,
+and a cut-off plan is retried the same way before the one-subtask fallback.
+
 ## Budget, iteration cap, retry, failover and escalation
 
 - **Budget.** One breaker per run covers every call: planning, work, review, fixes and
@@ -234,6 +242,9 @@ reviewed by its own family.
   checked against what is left. If a call costs more than its estimate and spend passes the
   budget, no further calls are made and the run records the overrun in a note and a
   `budget_overrun` audit event.
+- **Output limits.** A subtask's `max_tokens` defaults to 1500. The orchestrator model sets a
+  limit per subtask in its plan (100 to 4000) sized to the expected output; a declared subtask can
+  set `max_tokens` in the job file. The planning call itself may use 3000 tokens.
 - **Iteration cap.** `max_iterations` in the job, or `--max-iterations`, caps model calls. Hitting
   the budget or the cap stops the run with status `partial` and the finished subtasks, not a crash.
 - **Retry.** Rate limits, timeouts and server errors are retried up to 3 attempts with exponential
@@ -248,7 +259,8 @@ reviewed by its own family.
 
 `policy.yaml` maps action types to `auto`, `needs_approval` or `forbidden`. Approval is asked on
 stdin, or given with `--yes` or denied with `--no-approve`; forbidden actions never run. The same
-file holds optional `pins` (task type to route).
+file holds optional `pins` (task type to route) and `max_output_tokens`, the cap for the retry of
+a reply cut off at its limit.
 
 ## Audit trail
 
@@ -332,11 +344,11 @@ is better. Live results are pending, run by the owner.
 
 <!-- output:eval-table:start -->
 ```text
-| Strategy   | Runs | Passed | Pass rate | Total cost USD | Total latency s |
-|------------|------|--------|-----------|----------------|-----------------|
-| cheapest   |   17 |     10 |       59% |       0.001561 |           11.83 |
-| strongest  |   17 |     16 |       94% |       0.024825 |            9.68 |
-| by_role    |   17 |     12 |       71% |       0.007044 |           12.04 |
+| Strategy   | Runs | Passed | Failed | Truncated | Pass rate (scored) | Total cost USD | Total latency s |
+|------------|------|--------|--------|-----------|--------------------|----------------|-----------------|
+| cheapest   |   17 |     10 |      7 |         0 |                59% |       0.001561 |           11.83 |
+| strongest  |   17 |     16 |      1 |         0 |                94% |       0.024825 |            9.68 |
+| by_role    |   17 |     12 |      5 |         0 |                71% |       0.007044 |           12.04 |
 ```
 <!-- output:eval-table:end -->
 
@@ -373,6 +385,10 @@ These come from running a multi-model agent setup daily for several months.
   hand over to the next one. That is what `earnedroute smoke` and failover are for.
 - Long calls were killed by timeouts before they wrote anything. Now each route has a timeout and
   state is persisted as the run goes, so an interrupted run can be read from the audit trail.
+- In the first live run a 400 token output limit cut replies off mid-sentence, and with reasoning
+  tokens counted against the limit a large model returned six lines of code. Both looked like model
+  failures, and the ledger would have demoted good routes. Now a cut-off reply is detected, retried
+  once with a larger limit, and never graded.
 
 ## Limitations
 

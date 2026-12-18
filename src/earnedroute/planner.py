@@ -27,7 +27,10 @@ from .selection import RouteSelector
 
 TOOL_TASK_TYPE = "tool"
 PLAN_MARKER = "earnedroute-assignment-request/v2"
-PLAN_FIELDS = ("id", "task_type", "route", "brief", "reason", "depends_on", "action")
+PLAN_FIELDS = ("id", "task_type", "route", "brief", "reason", "depends_on", "action", "max_tokens")
+DEFAULT_SUBTASK_MAX_TOKENS = 1500  # output limit of a subtask that does not set one
+PLAN_MIN_MAX_TOKENS = 100  # range the orchestrator model may choose per subtask
+PLAN_MAX_MAX_TOKENS = 4000
 DOCUMENT_PREVIEW_CHARS = 800
 DOCUMENT_CONTEXT_CHARS = 6000  # characters of each document a root subtask receives
 
@@ -64,7 +67,7 @@ class Subtask:
     depends_on: tuple[str, ...] = ()
     action: str = "generate"
     payload: dict[str, Any] = field(default_factory=dict)
-    max_tokens: int = 400
+    max_tokens: int = DEFAULT_SUBTASK_MAX_TOKENS
     tool: str | None = None  # set for deterministic tool steps that call no model
     route: str | None = None  # assigned or declared route; None means use the fallback
     reason: str = ""  # one-line reason for the assignment
@@ -103,7 +106,7 @@ def _parse_subtask(entry: Any, index: int) -> Subtask:
     payload = entry.get("payload") or {}
     if not isinstance(payload, dict):
         raise JobError(f"subtask '{sid}': payload must be a mapping")
-    max_tokens = entry.get("max_tokens", 400)
+    max_tokens = entry.get("max_tokens", DEFAULT_SUBTASK_MAX_TOKENS)
     if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1:
         raise JobError(f"subtask '{sid}': max_tokens must be a positive integer")
     route = entry.get("route")
@@ -281,7 +284,7 @@ def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int
         "outputs of the subtasks it depends on.",
         "Return only a JSON object of this form, with no text before or after it:",
         '{"subtasks": [{"id": "step_one", "task_type": "extraction", "route": "route-name", '
-        '"brief": "...", "reason": "one line", "depends_on": [], "action": "generate"}]}',
+        '"brief": "...", "reason": "one line", "depends_on": [], "action": "generate", "max_tokens": 800}]}',
         f"Task types: {', '.join(task_types)}",
         f"Allowed actions: {', '.join(actions)}",
         f"Maximum subtasks: {max_subtasks}",
@@ -289,6 +292,10 @@ def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int
         "a pinned task type must use its pinned route; "
         "depends_on lists ids of other subtasks; action is 'generate' unless the step has an outside "
         "effect, and must be one of the allowed actions; use no other fields.",
+        f"max_tokens is the output limit for the worker: size it to the expected output (a short label or "
+        f"a few fields: 200 to 400; a paragraph or an email: 600 to 1000; code or a long document: 1500 to "
+        f"{PLAN_MAX_MAX_TOKENS}). Allowed range {PLAN_MIN_MAX_TOKENS} to {PLAN_MAX_MAX_TOKENS}; omit it to use "
+        f"{DEFAULT_SUBTASK_MAX_TOKENS}. A reply cut off at the limit is not used.",
     ]
     if selector.pins:
         lines.append("Pinned by the user (use these): "
@@ -409,8 +416,15 @@ def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int,
         elif action not in allowed:
             errors.append(f"{where}: action {action!r} is not one of {sorted(allowed)}")
             action = "generate"
+        max_tokens = entry.get("max_tokens", DEFAULT_SUBTASK_MAX_TOKENS)
+        if (isinstance(max_tokens, bool) or not isinstance(max_tokens, int)
+                or not PLAN_MIN_MAX_TOKENS <= max_tokens <= PLAN_MAX_MAX_TOKENS):
+            errors.append(f"{where}: max_tokens must be an integer from {PLAN_MIN_MAX_TOKENS} "
+                          f"to {PLAN_MAX_MAX_TOKENS}")
+            max_tokens = DEFAULT_SUBTASK_MAX_TOKENS
         subtasks.append(Subtask(id=sid, prompt=brief, task_type=str(task_type), depends_on=tuple(deps),
-                                action=action, route=str(route), reason=" ".join(str(reason).split())))
+                                action=action, route=str(route), reason=" ".join(str(reason).split()),
+                                max_tokens=max_tokens))
     if errors:
         raise PlanValidationError("; ".join(errors))
     try:

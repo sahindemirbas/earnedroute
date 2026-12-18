@@ -35,7 +35,8 @@ class GeminiProvider(HTTPProvider):
         self, data: Any, request: CompletionRequest, latency_ms: float = 0.0
     ) -> CompletionResponse:
         try:
-            parts = data["candidates"][0]["content"].get("parts", [])
+            candidate = data["candidates"][0]
+            parts = (candidate.get("content") or {}).get("parts", [])
             text = "".join(part.get("text", "") for part in parts)
             usage = data.get("usageMetadata") or {}
             # Thinking tokens are billed as output, so they count towards output_tokens.
@@ -48,6 +49,7 @@ class GeminiProvider(HTTPProvider):
                 input_tokens=int(usage.get("promptTokenCount", 0)),
                 output_tokens=output_tokens,
                 latency_ms=latency_ms,
+                truncated=candidate.get("finishReason") == "MAX_TOKENS",
                 raw=data,
             )
         except (KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:

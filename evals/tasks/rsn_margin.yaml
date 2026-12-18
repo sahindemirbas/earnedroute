@@ -1,7 +1,7 @@
 # Evaluation task. All names and figures are synthetic.
 id: rsn_margin
 task_type: reasoning
-max_tokens: 300
+max_tokens: 1000
 input: 'A dish sells for 14.00 EUR excluding VAT. Ingredient cost is 3.85 EUR and packaging 0.35 EUR.
 
   Return JSON {"food_cost_pct": ...} with ingredient plus packaging cost as a percentage of the price,

@@ -1,7 +1,7 @@
 # Evaluation task. All names and figures are synthetic.
 id: cod_vat_split
 task_type: coding
-max_tokens: 400
+max_tokens: 1500
 input: 'Write a Python function net_from_gross(gross, vat_rate_pct) that returns the net amount before VAT, rounded
   to two decimals. Example: net_from_gross(12.2, 22) returns 10.0. Return only the code.'
 checks:

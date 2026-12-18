@@ -5,7 +5,8 @@ same request always gives the same text, token counts and simulated latency.
 Scenarios can make a model raise rate limits, timeouts or server errors a
 fixed number of times, return a marked wrong answer that the mock reviewer
 will reject (a fixed number of times, or whenever the prompt contains a given
-phrase), or return an invalid plan to an assignment request. Outputs are
+phrase), return an invalid plan to an assignment request, or return a reply cut off
+at max_tokens (flagged truncated). Outputs are
 clearly labelled as simulated.
 """
 
@@ -41,6 +42,8 @@ class MockScenario:
     error_times: int = 0
     wrong_answer_times: int = 0
     invalid_plan_times: int = 0
+    truncate_times: int = 0  # return a cut-off reply flagged truncated, as if max_tokens was hit
+    truncate_below: int | None = None  # always truncate when the request's max_tokens is below this
     wrong_answer_when: str | None = None  # always answer wrong when the prompt contains this phrase
     retry_after: float | None = 1.0
 
@@ -169,8 +172,17 @@ class MockProvider(Provider):
                 text += f"{WRONG_ANSWER_MARKER} "
             text += f"Response to: {snippet}"
 
+        truncated = scenario is not None and (
+            (scenario.truncate_below is not None and request.max_tokens < scenario.truncate_below)
+            or self._take(model, "truncate", scenario.truncate_times)
+        )
+        if truncated:
+            text = text[: max(1, len(text) // 2)]
+
         input_tokens = max(1, math.ceil(len((request.system or "") + request.prompt) / 4))
         output_tokens = max(1, min(request.max_tokens, 40 + h % 120))
+        if truncated:
+            output_tokens = request.max_tokens
         latency_ms = float(150 + (h >> 8) % 900)
         return CompletionResponse(
             text=text,
@@ -179,4 +191,5 @@ class MockProvider(Provider):
             output_tokens=output_tokens,
             latency_ms=latency_ms,
             simulated=True,
+            truncated=truncated,
         )

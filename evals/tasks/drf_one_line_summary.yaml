@@ -1,7 +1,7 @@
 # Evaluation task. All names and figures are synthetic.
 id: drf_one_line_summary
 task_type: drafting
-max_tokens: 300
+max_tokens: 800
 input: 'Summarise in one sentence of at most 30 words: invoice INV-VF-2041 from Valfiore Dairy is 7.50
   EUR above the agreed price list because of the ricotta line.'
 checks:

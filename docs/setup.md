@@ -92,17 +92,26 @@ families with an enabled route that lists `review` in `default_for`; otherwise o
 `unreviewed` and is not graded. A cheap model from the second family is usually enough as a
 reviewer for extraction and classification. Use a stronger reviewer for reasoning and code.
 
-## 4. Pins and the policy file
+## 4. Pins, output limits and the policy file
 
 `policy.yaml` decides which actions run automatically, need approval or are forbidden. It also
-holds optional pins:
+holds optional pins and the output cap:
 
 ```yaml
 pins:
   coding: my-gateway-large
+max_output_tokens: 4000
 ```
 
 A pin wins over the ledger and the roster defaults, even when the route is demoted.
+
+A subtask may produce at most `max_tokens` output tokens: 1500 unless the job file sets it, or the
+orchestrator model sets it per subtask in its plan (100 to 4000). Reasoning models count their
+thinking against this limit. When a reply is cut off at the limit, earnedroute does not review or
+grade it. It retries once on the same route with double the limit, up to `max_output_tokens`
+(default 4000). If the reply is still cut off, the subtask ends as `truncated` with a note to raise
+the limit, and the ledger is left alone, so a limit that was too small does not demote a good
+route.
 
 ## 5. Check access, then the first live run
 

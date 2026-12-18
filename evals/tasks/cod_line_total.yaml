@@ -1,7 +1,7 @@
 # Evaluation task. All names and figures are synthetic.
 id: cod_line_total
 task_type: coding
-max_tokens: 400
+max_tokens: 1500
 input: Write a Python function line_total(quantity, unit_price) that returns quantity times unit_price rounded to
   two decimals. Return only the code.
 checks:

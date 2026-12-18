@@ -1,7 +1,7 @@
 # Evaluation task. All names and figures are synthetic.
 id: rsn_qty_mismatch
 task_type: reasoning
-max_tokens: 300
+max_tokens: 1000
 input: 'Invoice quantities: NM-FLR-25 12, NM-SUG-10 5, NM-YST-1 4.
 
   Delivery note quantities: NM-FLR-25 12, NM-SUG-10 3, NM-YST-1 4.

@@ -1,7 +1,7 @@
 # Evaluation task. All names and figures are synthetic.
 id: rsn_price_check
 task_type: reasoning
-max_tokens: 300
+max_tokens: 1000
 input: 'Agreed prices (EUR): VF-MOZ-1 8.40, VF-RIC-1 2.10, VF-BUT-1 9.80.
 
   Invoice lines: VF-MOZ-1 at 8.40, VF-RIC-1 at 2.35, VF-BUT-1 at 9.95.

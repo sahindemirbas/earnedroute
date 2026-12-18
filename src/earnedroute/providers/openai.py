@@ -41,7 +41,8 @@ class OpenAIProvider(HTTPProvider):
         self, data: Any, request: CompletionRequest, latency_ms: float = 0.0
     ) -> CompletionResponse:
         try:
-            message = data["choices"][0]["message"]
+            choice = data["choices"][0]
+            message = choice["message"]
             usage = data.get("usage") or {}
             return CompletionResponse(
                 text=message.get("content") or "",
@@ -49,6 +50,7 @@ class OpenAIProvider(HTTPProvider):
                 input_tokens=int(usage.get("prompt_tokens", 0)),
                 output_tokens=int(usage.get("completion_tokens", 0)),
                 latency_ms=latency_ms,
+                truncated=choice.get("finish_reason") == "length",
                 raw=data,
             )
         except (KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:

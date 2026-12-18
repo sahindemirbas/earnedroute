@@ -1,7 +1,7 @@
 # Evaluation task. All names and figures are synthetic.
 id: rsn_duplicates
 task_type: reasoning
-max_tokens: 300
+max_tokens: 1000
 input: 'Received invoices (supplier, number, date, total EUR):
 
   Valfiore Dairy, INV-2041, 2026-03-02, 263.40
