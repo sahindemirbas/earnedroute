@@ -317,3 +317,79 @@ def test_cheap_first_climbs_the_whole_escalate_to_chain(tmp_path):
     role = run("by_role")
     assert role.solved and role.routes_used == ["big-a"] and role.escalations == 0
     shutil.rmtree(tmp_path / "work", ignore_errors=True)
+
+
+def test_errors_column_counts_cut_off_replies_and_reading_names_them():
+    cut = "agent reply cut off at the output limit on r; raise agent.max_tokens in policy.yaml and run again"
+    rows = [_row("a", "cheap_first", True, review_status="passed"),
+            _row("b", "cheap_first", False, status="failed", review_status="not_reviewed", error=cut),
+            _row("a", "cheapest", True), _row("b", "cheapest", False, status="error", error="boom")]
+    assert bench.strategy_stats(rows, "cheap_first").errors == 1
+    assert bench.strategy_stats(rows, "cheapest").errors == 1
+    run = bench.BenchRun(rows, ["a", "b"], ("cheapest", "cheap_first"), 1)
+    text = bench.render_report(run, simulated=True, pin=bench.load_pin(), date="2026-01-01")
+    assert "2 run(s) ended with an error" in text
+    assert "cheap_first b (agent reply cut off at the output limit on r)" in text
+    clean = bench.BenchRun(rows[:1] + rows[2:3], ["a"], ("cheapest", "cheap_first"), 1)
+    assert "run(s) ended with an error" not in bench.render_report(clean, simulated=True, pin=bench.load_pin(),
+                                                            date="2026-01-01")
+
+
+def _truncation_roster():
+    return make_roster(
+        route("small-a", "alpha", 1, 0.1, 0.5, ["extraction"], escalate_to="big-a"),
+        route("big-a", "alpha", 3, 4.0, 20.0, ["coding", "reasoning"]),
+        route("check-b", "beta", 2, 1.5, 7.5, ["review"]),
+        orchestrator="big-a",
+    )
+
+
+def _run_truncating(tmp_path, strategy, policy):
+    from mock_agents import CLAMP_RIGHT, REVIEW, _solve
+
+    from earnedroute.providers.mock import MockScenario
+
+    # small-a is always cut off at the output limit (also after the doubled retry); big-a solves it.
+    scenarios = {"small-a": MockScenario(agent_script=_solve("clamp_range.py", CLAMP_RIGHT, "Done."),
+                                         truncate_below=10**9),
+                 "big-a": MockScenario(agent_script=_solve("clamp_range.py", CLAMP_RIGHT, "Tests pass.")),
+                 "check-b": MockScenario(review_script=REVIEW)}
+    exercise = bench.load_exercise(PRACTICE, "clamp-range")
+    return bench.run_one("clamp-range", exercise, strategy, 1, _truncation_roster(),
+                         {"mock": MockProvider(scenarios)}, policy, tmp_path / strategy, budget_usd=1.0,
+                         grade_timeout_s=60)
+
+
+def test_cut_off_reply_escalates_only_when_the_policy_switch_is_on(tmp_path, monkeypatch):
+    import dataclasses
+
+    from earnedroute.memory import Memory
+
+    policy = load_policy(POLICY_YAML)
+    assert policy.agent.escalate_on_truncation is False
+    # cheap_first turns the switch on: the cut-off route is skipped, the next route in the chain solves it.
+    first = _run_truncating(tmp_path, "cheap_first", policy)
+    assert first.solved and first.routes_used == ["small-a", "big-a"] and first.route == "big-a"
+    assert first.escalations == 1 and first.review_status == "passed"
+
+    # Record what the orchestrator wrote, to check the audit event and that small-a was not graded.
+    seen: dict[str, object] = {}
+    real_exit = Memory.__exit__
+
+    def keep(self, *exc):
+        seen["audit"] = [e.event for e in self.get_audit("bench")]
+        seen["outcomes"] = self.outcome_counts()
+        return real_exit(self, *exc)
+
+    monkeypatch.setattr(Memory, "__exit__", keep)
+    _run_truncating(tmp_path / "on", "cheap_first", policy)
+    assert "truncation_escalation" in seen["audit"]
+    assert all(route != "small-a" for route, _, _ in seen["outcomes"])
+
+    # With the switch off (today's default) the subtask ends truncated on the cheap route, nothing escalates.
+    monkeypatch.setattr(bench, "strategy_policy", lambda pol, strategy: pol)
+    off = _run_truncating(tmp_path / "off", "cheap_first", dataclasses.replace(policy))
+    assert not off.solved and off.routes_used == ["small-a"] and off.escalations == 0
+    assert "output limit" in (off.error or "")
+    assert "truncation_escalation" not in seen["audit"]
+    assert all(route != "small-a" for route, _, _ in seen["outcomes"])

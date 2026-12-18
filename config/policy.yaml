@@ -29,7 +29,10 @@
 #
 # agent: limits for one agent worker. max_steps caps its model calls,
 # context_chars is the history size above which older tool results are
-# shortened, max_tokens is the output limit of each call.
+# shortened, max_tokens is the output limit of each call. With
+# escalate_on_truncation: true a worker reply still cut off after its retry
+# moves to the next route in the escalation chain, without a ledger grade
+# (default false: the subtask ends as truncated).
 #
 # routing: learned routing and probes, all off by default. See
 # docs/learned-routing.md for the decision rule.
@@ -67,6 +70,7 @@ agent:
   max_steps: 20
   context_chars: 60000
   max_tokens: 2048
+  escalate_on_truncation: false
 
 # serve: settings of `earnedroute serve`, the local OpenAI-compatible proxy
 # (see docs/proxy.md). Ignored by run and agent.

@@ -1,4 +1,4 @@
-"""Regenerate the command output blocks in README.md from real runs.
+"""Regenerate the command output blocks in README.md and docs/ from real runs.
 
     python scripts/update_readme.py           # rewrite the blocks in place
     python scripts/update_readme.py --check   # exit 1 if README.md is out of date
@@ -118,13 +118,22 @@ BLOCKS: dict[str, Callable[[], str]] = {
 }
 
 
-def render(text: str) -> str:
-    for name, producer in BLOCKS.items():
+# Which file holds which block. Every block must appear exactly where it is listed.
+FILES: dict[str, tuple[str, ...]] = {
+    "README.md": ("agent-demo",),
+    "docs/how-it-works.md": ("goal-run", "ledger-demo", "demo-run"),
+    "docs/evaluation.md": ("eval-table",),
+}
+
+
+def render(text: str, names: tuple[str, ...] = FILES["README.md"], label: str = "README.md") -> str:
+    for name in names:
+        producer = BLOCKS[name]
         pattern = re.compile(
             rf"(<!-- output:{name}:start -->\n```(?:text)?\n)(.*?)(```\n<!-- output:{name}:end -->)", re.DOTALL
         )
         if not pattern.search(text):
-            raise SystemExit(f"README.md has no block named {name}")
+            raise SystemExit(f"{label} has no block named {name}")
         body = producer()
         text = pattern.sub(lambda m, body=body: m.group(1) + body + "\n" + m.group(3), text)
     return text
@@ -134,14 +143,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
-    current = README.read_text(encoding="utf-8")
-    fresh = render(current)
-    if args.check:
+    stale = []
+    for rel, names in FILES.items():
+        path = README.parent / rel
+        current = path.read_text(encoding="utf-8")
+        fresh = render(current, names, rel)
         if fresh != current:
-            print("README.md output blocks are out of date; run python scripts/update_readme.py")
-            return 1
-        return 0
-    README.write_text(fresh, encoding="utf-8")
+            stale.append(rel)
+            if not args.check:
+                path.write_text(fresh, encoding="utf-8")
+    if args.check and stale:
+        print(f"output blocks are out of date in {', '.join(stale)}; run python scripts/update_readme.py")
+        return 1
     return 0
 
 

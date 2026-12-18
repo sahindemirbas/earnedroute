@@ -35,8 +35,10 @@ from bench import (  # noqa: E402
     MOCK_BANNER,
     PUBLIC_STRATEGIES,
     TASK_LIST_FILE,
+    BenchRun,
     list_exercises,
     load_pin,
+    load_results,
     read_task_list,
     review_table,
     run_benchmark,
@@ -49,6 +51,27 @@ from earnedroute.approval import load_policy  # noqa: E402
 from earnedroute.providers import build_providers  # noqa: E402
 from earnedroute.providers.mock import MockProvider  # noqa: E402
 from earnedroute.roster import load_roster  # noqa: E402
+
+
+def report_only(args: argparse.Namespace, strategies: tuple[str, ...], pin: dict, roster) -> int:
+    """Rebuild the report from a results file. No provider is built and no model is called."""
+    if args.mock:
+        task_ids = list_exercises(Path(args.exercises) if args.exercises else FIXTURE_ROOT / EXERCISES_SUBDIR)
+    else:
+        task_ids = read_task_list(args.task_list)
+    if args.limit is not None:
+        task_ids = task_ids[:args.limit]
+    out_dir = Path(args.out_dir) if args.out_dir else HERE / "output" / ("mock" if args.mock else "live")
+    results_path = out_dir / "results.jsonl"
+    if not results_path.exists():
+        print(f"error: {results_path} not found", file=sys.stderr)
+        return 2
+    results = load_results(results_path)
+    run = BenchRun(results, task_ids, strategies, max((r.repeat for r in results), default=1))
+    source = " (mock: synthetic fixture exercises, not the benchmark)" if args.mock else ""
+    md, js = write_report(run, out_dir, simulated=args.mock, pin=pin, roster=roster, source=source, date=args.date)
+    print(f"Wrote {md} and {js} from {len(results)} results (no model calls)")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -67,6 +90,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--grade-timeout", type=float, default=120.0, help="seconds for the grading test run")
     parser.add_argument("--out-dir", default=None, help="default: evals/public/output/mock or .../live")
     parser.add_argument("--fresh", action="store_true", help="delete earlier results instead of resuming")
+    parser.add_argument("--report-only", action="store_true",
+                        help="rewrite report.md and report.json from OUT_DIR/results.jsonl; makes no model calls")
+    parser.add_argument("--date", default=None, help="date shown in the report (default: today, UTC)")
     args = parser.parse_args(argv)
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
@@ -82,6 +108,8 @@ def main(argv: list[str] | None = None) -> int:
     pin = load_pin()
     roster = load_roster(args.roster)
     policy = load_policy(args.policy)
+    if args.report_only:
+        return report_only(args, strategies, pin, roster)
     if args.mock:
         practice = Path(args.exercises) if args.exercises else FIXTURE_ROOT / EXERCISES_SUBDIR
         task_ids = list_exercises(practice)
