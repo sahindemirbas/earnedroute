@@ -151,6 +151,12 @@ def _cmd_roster(args: argparse.Namespace) -> int:
         warnings = check_roster(roster)
         for warning in warnings:
             print(f"  warning: {warning}")
+        print("  default route per task type (lowest tier, then lowest price, then name, among enabled "
+              "routes that list it in default_for; pins in policy.yaml win):")
+        for task_type in roster.task_types:
+            listing = [r.name for r in roster.defaults_for(task_type) if r.enabled]
+            then = f" (also listed: {', '.join(listing[1:])})" if len(listing) > 1 else ""
+            print(f"    {task_type}: {listing[0] if listing else 'none, cheapest route'}{then}")
         enabled = sum(1 for r in roster.routes if r.enabled)
         disabled = len(roster.routes) - enabled
         print(f"{path}: {len(roster.routes)} routes ({enabled} enabled, {disabled} disabled), "

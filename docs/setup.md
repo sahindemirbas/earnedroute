@@ -69,7 +69,18 @@ earnedroute roster --check
 It prints every error (unknown task type, unknown provider, missing price, an `escalate_to` that
 does not exist, a placeholder model id on an enabled route) and warnings for things that load but
 will hurt routing: a route with no reviewer from a different family, a cheaper route with no
-escalation target, a price that is missing or unverified, a task type no route is default for.
+escalation target, a price that is missing or unverified, a task type no route is default for,
+and a task type whose default is decided only by name order. It then lists the default route for
+each task type.
+
+### Which route is the default
+
+When several enabled routes list a task type in `default_for`, the default is the one with the
+lowest tier, then the lowest list price, then the first name in alphabetical order. The order of
+routes in the file and of entries in `default_for` does not matter. A pin in `policy.yaml` wins
+over this rule. Stronger routes that also list the task type are where escalation goes when the
+cheaper route has no `escalate_to`. If you want one specific route as the default, list the task
+type on that route only, or pin it.
 
 ### Writing `use_for` and `avoid`
 

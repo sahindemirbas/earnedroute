@@ -96,6 +96,13 @@ class Roster:
         return sorted(self.routes, key=lambda r: (r.tier, r.list_price, r.name))
 
     def defaults_for(self, task_type: str) -> list[Route]:
+        """Routes listing the task type in default_for, in the order the default is picked.
+
+        The deterministic default is the first of these: the lowest tier, then the
+        lowest list price, then the name. The order of routes in the file and of
+        entries in default_for does not matter. Stronger routes that also list the
+        task type are where escalation goes.
+        """
         return [r for r in self.by_tier() if task_type in r.default_for]
 
 
@@ -269,9 +276,18 @@ def check_roster(roster: Roster) -> list[str]:
         return ["no route is enabled"]
     top_tier = max(r.tier for r in enabled)
     for task_type in roster.task_types:
-        if not any(task_type in r.default_for for r in enabled):
+        listing = [r for r in roster.defaults_for(task_type) if r.enabled]
+        if not listing:
             warnings.append(f"task type '{task_type}': no enabled route lists it in default_for "
                             "(the fallback will use the cheapest route)")
+            continue
+        # Tier then price decide the default; only a tie on both leaves it to name order.
+        tied = [r for r in listing if (r.tier, r.list_price) == (listing[0].tier, listing[0].list_price)]
+        if len(tied) > 1:
+            names = ", ".join(r.name for r in tied)
+            warnings.append(f"task type '{task_type}': routes with the same tier and price list it in "
+                            f"default_for ({names}); the default is '{tied[0].name}' only by name order, so "
+                            "keep one or pin it in policy.yaml")
     for r in enabled:
         if not sel.reviewers(r):
             warnings.append(f"route '{r.name}': no enabled reviewer from a different family than "

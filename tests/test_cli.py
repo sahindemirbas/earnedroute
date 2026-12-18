@@ -85,3 +85,33 @@ def test_console_entry_point_end_to_end(tmp_path):
     proc = subprocess.run([*cmd, "run", str(SAMPLE_JOB), "--mock", "--yes", "--db", str(tmp_path / "e.db")],
                           capture_output=True, text=True, cwd=tmp_path)
     assert proc.returncode == 0, proc.stderr
+
+
+def test_roster_check_explains_the_default_rule_and_warns_on_name_order_ties(tmp_path, capsys):
+    import yaml
+
+    data = yaml.safe_load(ROSTER_YAML.read_text())
+    assert main(["roster", "--check", "--roster", str(ROSTER_YAML)]) == 0
+    out = capsys.readouterr().out
+    assert "lowest tier, then lowest price, then name" in out
+    assert "by name order" not in out
+    small = [r for r in data["routes"] if r["tier"] == 1 and "extraction" in r.get("default_for", [])]
+    assert len(small) >= 2
+    for r in small:
+        r["pricing"] = dict(small[0]["pricing"])
+    tied = tmp_path / "roster.yaml"
+    tied.write_text(yaml.safe_dump(data))
+    assert main(["roster", "--check", "--roster", str(tied)]) == 0
+    out = capsys.readouterr().out
+    assert "task type 'extraction': routes with the same tier and price" in out
+
+
+def test_live_roster_has_one_default_per_task_type():
+    from earnedroute.roster import load_roster
+
+    roster = load_roster(ROOT / "evals" / "roster_live.yaml")
+    defaults = {t: [r.name for r in roster.defaults_for(t)] for t in roster.task_types}
+    assert all(len(names) == 1 for names in defaults.values()), defaults
+    assert defaults["coding"] == ["claude-opus-5-5"] and defaults["review"] == ["gemini-3.5-flash-lite"]
+    assert defaults["reasoning"] == ["claude-sonnet-5-5"]
+    assert defaults["extraction"] == defaults["drafting"] == ["claude-haiku-5-5"]

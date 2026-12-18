@@ -129,19 +129,23 @@ routes:
     model_id: claude-haiku-5-5
     tier: 1                      # 1 is the cheapest; escalation goes to a higher tier
     pricing: {input_per_mtok: 0.10, output_per_mtok: 0.50, verified: true}
-    default_for: [extraction, classification, drafting, coding]
+    default_for: [extraction, classification, drafting]
     escalate_to: claude-sonnet-5-5
     timeout_s: 60                # optional, default 60
-    use_for: Short drafts, extraction, classification and small, well specified functions.
-    avoid: Multi-step reasoning over several documents and subtle numeric checks.
+    use_for: Extraction and classification from structured documents, short drafts and emails.
+    avoid: Multi-step reasoning over several documents, subtle numeric checks, and code.
 ```
+
+When several enabled routes list a task type in `default_for`, the default is the lowest tier,
+then the lowest price, then the name; file order does not matter and a pin wins. `roster --check`
+prints the default for each task type and warns when only name order decides it.
 
 Task types are `extraction, classification, reasoning, drafting, coding, review`; add more with a
 top-level `extra_task_types:` list. Any OpenAI-compatible endpoint (a hosted gateway or a local
 server) works as `provider: openai_compatible` with `base_url` and, if it needs a key,
 `api_key_env` naming the environment variable. `config/roster.yaml` holds the mock routes used by
 tests and demos plus disabled live placeholders; `evals/roster_live.yaml` holds the four live
-routes used for the live evaluation.
+routes used for the live evaluation, with one default route per task type.
 
 **Writing `use_for` and `avoid`.** The orchestrator model reads these texts when it assigns work,
 so write them as a brief to a colleague. Be concrete about inputs and outputs ("extraction from
