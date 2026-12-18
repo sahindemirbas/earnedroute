@@ -23,6 +23,7 @@ NEEDS_APPROVAL = "needs_approval"
 FORBIDDEN = "forbidden"
 MODES = (AUTO, NEEDS_APPROVAL, FORBIDDEN)
 DEFAULT_MAX_OUTPUT_TOKENS = 4000  # cap for the retry of a reply cut off at max_tokens
+DEFAULT_REVIEW_MAX_TOKENS = 1500  # output limit of the cross-family review call
 
 
 class PolicyError(ValueError):
@@ -75,6 +76,8 @@ class Policy:
     pins: dict[str, str] = field(default_factory=dict)  # task type to route name
     # Cap for the one retry of a reply cut off at max_tokens (the retry doubles the limit).
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+    # Output limit of the reviewer call; a reply cut off here is retried under max_output_tokens.
+    review_max_tokens: int = DEFAULT_REVIEW_MAX_TOKENS
 
     def mode_for(self, action_type: str) -> str:
         return self.actions.get(action_type, self.default)
@@ -98,8 +101,11 @@ class Policy:
         cap = data.get("max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
         if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
             raise PolicyError("'max_output_tokens' must be a positive integer")
+        review = data.get("review_max_tokens", DEFAULT_REVIEW_MAX_TOKENS)
+        if isinstance(review, bool) or not isinstance(review, int) or review < 1:
+            raise PolicyError("'review_max_tokens' must be a positive integer")
         return cls(actions={str(k): str(v) for k, v in actions.items()}, default=default,
-                   pins={str(k): v for k, v in pins.items()}, max_output_tokens=cap)
+                   pins={str(k): v for k, v in pins.items()}, max_output_tokens=cap, review_max_tokens=review)
 
 
 def load_policy(path: str | Path) -> Policy:

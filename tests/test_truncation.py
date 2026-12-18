@@ -153,3 +153,25 @@ def test_defaults_and_policy_cap():
     assert Policy.from_dict({"max_output_tokens": 6000}).max_output_tokens == 6000
     with pytest.raises(PolicyError):
         Policy.from_dict({"max_output_tokens": 0})
+
+
+def test_review_call_uses_the_policy_review_limit(two_family_roster):
+    provider = MockProvider()
+    Orchestrator(two_family_roster, {"mock": provider}, policy=Policy(actions=AUTO)).run(simple_job(1))
+    assert [c.max_tokens for c in provider.calls if c.model == "b-small"] == [1500]
+    custom = MockProvider()
+    Orchestrator(two_family_roster, {"mock": custom}, policy=Policy(actions=AUTO, review_max_tokens=900)).run(
+        simple_job(1))
+    assert [c.max_tokens for c in custom.calls if c.model == "b-small"] == [900]
+
+
+def test_review_limit_is_configurable_in_policy_yaml():
+    from earnedroute.approval import load_policy
+
+    from .conftest import POLICY_YAML
+
+    assert Policy.from_dict({}).review_max_tokens == 1500
+    assert Policy.from_dict({"review_max_tokens": 2000}).review_max_tokens == 2000
+    assert load_policy(POLICY_YAML).review_max_tokens == 1500
+    with pytest.raises(PolicyError):
+        Policy.from_dict({"review_max_tokens": 0})

@@ -12,6 +12,9 @@
 #
 # max_output_tokens caps the one retry of a reply cut off at its max_tokens
 # limit: the retry doubles the limit up to this value. Default 4000.
+#
+# review_max_tokens is the output limit of the cross-family review call.
+# Default 1500 (600 cut a live reviewer reply off).
 default: needs_approval
 actions:
   generate: auto
@@ -21,3 +24,5 @@ actions:
   tool: auto
   send_email: forbidden
   delete_data: forbidden
+max_output_tokens: 4000
+review_max_tokens: 1500

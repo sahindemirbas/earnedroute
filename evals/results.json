@@ -4,26 +4,33 @@
   "repeats": 1,
   "stopped": null,
   "notice": "SIMULATED. The mock provider passes or fails each task from a hash at the same rate for every route, so these numbers do not compare strategies. They show that the harness runs.",
+  "suite": "smoke",
   "summary": [
     {
       "strategy": "cheapest",
       "runs": 17,
-      "passed": 10,
+      "passed": 12,
       "cost_usd": 0.0016424,
       "latency_ms": 9715.0,
       "truncated": 0,
-      "failed": 7,
-      "success_rate": 0.5882
+      "score_sum": 12.0,
+      "scored": 17,
+      "failed": 5,
+      "success_rate": 0.7059,
+      "mean_score": 0.7059
     },
     {
       "strategy": "strongest",
       "runs": 17,
-      "passed": 16,
+      "passed": 12,
       "cost_usd": 0.025872,
       "latency_ms": 10602.0,
       "truncated": 0,
-      "failed": 1,
-      "success_rate": 0.9412
+      "score_sum": 12.0,
+      "scored": 17,
+      "failed": 5,
+      "success_rate": 0.7059,
+      "mean_score": 0.7059
     },
     {
       "strategy": "by_role",
@@ -32,10 +39,220 @@
       "cost_usd": 0.0071262999999999995,
       "latency_ms": 9931.0,
       "truncated": 0,
+      "score_sum": 12.0,
+      "scored": 17,
       "failed": 5,
-      "success_rate": 0.7059
+      "success_rate": 0.7059,
+      "mean_score": 0.7059
     }
   ],
+  "by_task_type": {
+    "coding": [
+      {
+        "strategy": "cheapest",
+        "runs": 5,
+        "passed": 3,
+        "cost_usd": 0.0004908,
+        "latency_ms": 2677.0,
+        "truncated": 0,
+        "score_sum": 3.0,
+        "scored": 5,
+        "failed": 2,
+        "success_rate": 0.6,
+        "mean_score": 0.6
+      },
+      {
+        "strategy": "strongest",
+        "runs": 5,
+        "passed": 3,
+        "cost_usd": 0.007938,
+        "latency_ms": 2804.0,
+        "truncated": 0,
+        "score_sum": 3.0,
+        "scored": 5,
+        "failed": 2,
+        "success_rate": 0.6,
+        "mean_score": 0.6
+      },
+      {
+        "strategy": "by_role",
+        "runs": 5,
+        "passed": 3,
+        "cost_usd": 0.0004908,
+        "latency_ms": 2677.0,
+        "truncated": 0,
+        "score_sum": 3.0,
+        "scored": 5,
+        "failed": 2,
+        "success_rate": 0.6,
+        "mean_score": 0.6
+      }
+    ],
+    "drafting": [
+      {
+        "strategy": "cheapest",
+        "runs": 3,
+        "passed": 3,
+        "cost_usd": 0.0001978,
+        "latency_ms": 2105.0,
+        "truncated": 0,
+        "score_sum": 3.0,
+        "scored": 3,
+        "failed": 0,
+        "success_rate": 1.0,
+        "mean_score": 1.0
+      },
+      {
+        "strategy": "strongest",
+        "runs": 3,
+        "passed": 3,
+        "cost_usd": 0.004887000000000001,
+        "latency_ms": 2579.0,
+        "truncated": 0,
+        "score_sum": 3.0,
+        "scored": 3,
+        "failed": 0,
+        "success_rate": 1.0,
+        "mean_score": 1.0
+      },
+      {
+        "strategy": "by_role",
+        "runs": 3,
+        "passed": 3,
+        "cost_usd": 0.0001978,
+        "latency_ms": 2105.0,
+        "truncated": 0,
+        "score_sum": 3.0,
+        "scored": 3,
+        "failed": 0,
+        "success_rate": 1.0,
+        "mean_score": 1.0
+      }
+    ],
+    "extraction": [
+      {
+        "strategy": "cheapest",
+        "runs": 4,
+        "passed": 3,
+        "cost_usd": 0.00048320000000000004,
+        "latency_ms": 1936.0,
+        "truncated": 0,
+        "score_sum": 3.0,
+        "scored": 4,
+        "failed": 1,
+        "success_rate": 0.75,
+        "mean_score": 0.75
+      },
+      {
+        "strategy": "strongest",
+        "runs": 4,
+        "passed": 3,
+        "cost_usd": 0.00588,
+        "latency_ms": 2364.0,
+        "truncated": 0,
+        "score_sum": 3.0,
+        "scored": 4,
+        "failed": 1,
+        "success_rate": 0.75,
+        "mean_score": 0.75
+      },
+      {
+        "strategy": "by_role",
+        "runs": 4,
+        "passed": 3,
+        "cost_usd": 0.00048320000000000004,
+        "latency_ms": 1936.0,
+        "truncated": 0,
+        "score_sum": 3.0,
+        "scored": 4,
+        "failed": 1,
+        "success_rate": 0.75,
+        "mean_score": 0.75
+      }
+    ],
+    "reasoning": [
+      {
+        "strategy": "cheapest",
+        "runs": 4,
+        "passed": 2,
+        "cost_usd": 0.00036820000000000006,
+        "latency_ms": 2094.0,
+        "truncated": 0,
+        "score_sum": 2.0,
+        "scored": 4,
+        "failed": 2,
+        "success_rate": 0.5,
+        "mean_score": 0.5
+      },
+      {
+        "strategy": "strongest",
+        "runs": 4,
+        "passed": 2,
+        "cost_usd": 0.005427,
+        "latency_ms": 2460.0,
+        "truncated": 0,
+        "score_sum": 2.0,
+        "scored": 4,
+        "failed": 2,
+        "success_rate": 0.5,
+        "mean_score": 0.5
+      },
+      {
+        "strategy": "by_role",
+        "runs": 4,
+        "passed": 2,
+        "cost_usd": 0.0057925,
+        "latency_ms": 2524.0,
+        "truncated": 0,
+        "score_sum": 2.0,
+        "scored": 4,
+        "failed": 2,
+        "success_rate": 0.5,
+        "mean_score": 0.5
+      }
+    ],
+    "review": [
+      {
+        "strategy": "cheapest",
+        "runs": 1,
+        "passed": 1,
+        "cost_usd": 0.00010240000000000001,
+        "latency_ms": 903.0,
+        "truncated": 0,
+        "score_sum": 1.0,
+        "scored": 1,
+        "failed": 0,
+        "success_rate": 1.0,
+        "mean_score": 1.0
+      },
+      {
+        "strategy": "strongest",
+        "runs": 1,
+        "passed": 1,
+        "cost_usd": 0.00174,
+        "latency_ms": 395.0,
+        "truncated": 0,
+        "score_sum": 1.0,
+        "scored": 1,
+        "failed": 0,
+        "success_rate": 1.0,
+        "mean_score": 1.0
+      },
+      {
+        "strategy": "by_role",
+        "runs": 1,
+        "passed": 1,
+        "cost_usd": 0.000162,
+        "latency_ms": 689.0,
+        "truncated": 0,
+        "score_sum": 1.0,
+        "scored": 1,
+        "failed": 0,
+        "success_rate": 1.0,
+        "mean_score": 1.0
+      }
+    ]
+  },
   "results": [
     {
       "task_id": "cod_duplicate_invoices",
@@ -47,31 +264,38 @@
       "latency_ms": 468.0,
       "reasons": [],
       "output_file": "mock/cod_duplicate_invoices__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "cod_expiry_days",
       "strategy": "cheapest",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": true,
+      "passed": false,
       "cost_usd": 5.2600000000000005e-05,
       "latency_ms": 748.0,
-      "reasons": [],
+      "reasons": [
+        "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
+      ],
       "output_file": "mock/cod_expiry_days__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "cod_line_total",
       "strategy": "cheapest",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": true,
+      "passed": false,
       "cost_usd": 0.0001312,
       "latency_ms": 433.0,
-      "reasons": [],
+      "reasons": [
+        "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
+      ],
       "output_file": "mock/cod_line_total__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "cod_parse_sku",
@@ -83,21 +307,21 @@
       "latency_ms": 757.0,
       "reasons": [],
       "output_file": "mock/cod_parse_sku__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "cod_vat_split",
       "strategy": "cheapest",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": false,
+      "passed": true,
       "cost_usd": 0.00014020000000000002,
       "latency_ms": 271.0,
-      "reasons": [
-        "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
-      ],
+      "reasons": [],
       "output_file": "mock/cod_vat_split__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "drf_dispute_email",
@@ -109,37 +333,34 @@
       "latency_ms": 888.0,
       "reasons": [],
       "output_file": "mock/drf_dispute_email__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "drf_one_line_summary",
       "strategy": "cheapest",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": false,
+      "passed": true,
       "cost_usd": 5.54e-05,
       "latency_ms": 183.0,
-      "reasons": [
-        "contains_all: missing ['Valfiore']",
-        "contains_any: none of ['7.5', '7,5']"
-      ],
+      "reasons": [],
       "output_file": "mock/drf_one_line_summary__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "drf_shift_note",
       "strategy": "cheapest",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": false,
+      "passed": true,
       "cost_usd": 8.5e-05,
       "latency_ms": 1034.0,
-      "reasons": [
-        "contains_all: missing ['butter', 'L0305A', 'allergen']",
-        "contains_any: none of ['supplier', 'vendor']"
-      ],
+      "reasons": [],
       "output_file": "mock/drf_shift_note__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_allergens",
@@ -151,21 +372,21 @@
       "latency_ms": 409.0,
       "reasons": [],
       "output_file": "mock/ext_allergens__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_dates",
       "strategy": "cheapest",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": false,
+      "passed": true,
       "cost_usd": 8.620000000000001e-05,
       "latency_ms": 274.0,
-      "reasons": [
-        "flagged_items: no list under 'dates'"
-      ],
+      "reasons": [],
       "output_file": "mock/ext_dates__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_delivery_lines",
@@ -177,19 +398,23 @@
       "latency_ms": 332.0,
       "reasons": [],
       "output_file": "mock/ext_delivery_lines__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_invoice_header",
       "strategy": "cheapest",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": true,
+      "passed": false,
       "cost_usd": 0.0001236,
       "latency_ms": 921.0,
-      "reasons": [],
+      "reasons": [
+        "json_fields: no JSON object"
+      ],
       "output_file": "mock/ext_invoice_header__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "rev_wrong_total",
@@ -201,21 +426,21 @@
       "latency_ms": 903.0,
       "reasons": [],
       "output_file": "mock/rev_wrong_total__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "rsn_duplicates",
       "strategy": "cheapest",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": false,
+      "passed": true,
       "cost_usd": 6.92e-05,
       "latency_ms": 365.0,
-      "reasons": [
-        "flagged_items: no list under 'flagged'"
-      ],
+      "reasons": [],
       "output_file": "mock/rsn_duplicates__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "rsn_margin",
@@ -229,7 +454,8 @@
         "json_fields: no JSON object"
       ],
       "output_file": "mock/rsn_margin__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "rsn_price_check",
@@ -241,7 +467,8 @@
       "latency_ms": 315.0,
       "reasons": [],
       "output_file": "mock/rsn_price_check__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "rsn_qty_mismatch",
@@ -255,7 +482,8 @@
         "flagged_items: no list under 'flagged'"
       ],
       "output_file": "mock/rsn_qty_mismatch__cheapest__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "cod_duplicate_invoices",
@@ -267,31 +495,38 @@
       "latency_ms": 770.0,
       "reasons": [],
       "output_file": "mock/cod_duplicate_invoices__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "cod_expiry_days",
       "strategy": "strongest",
       "repeat": 1,
       "route": "mock-large-a",
-      "passed": true,
+      "passed": false,
       "cost_usd": 0.002121,
       "latency_ms": 156.0,
-      "reasons": [],
+      "reasons": [
+        "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
+      ],
       "output_file": "mock/cod_expiry_days__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "cod_line_total",
       "strategy": "strongest",
       "repeat": 1,
       "route": "mock-large-a",
-      "passed": true,
+      "passed": false,
       "cost_usd": 0.001884,
       "latency_ms": 957.0,
-      "reasons": [],
+      "reasons": [
+        "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
+      ],
       "output_file": "mock/cod_line_total__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "cod_parse_sku",
@@ -303,7 +538,8 @@
       "latency_ms": 297.0,
       "reasons": [],
       "output_file": "mock/cod_parse_sku__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "cod_vat_split",
@@ -315,7 +551,8 @@
       "latency_ms": 624.0,
       "reasons": [],
       "output_file": "mock/cod_vat_split__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "drf_dispute_email",
@@ -327,7 +564,8 @@
       "latency_ms": 754.0,
       "reasons": [],
       "output_file": "mock/drf_dispute_email__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "drf_one_line_summary",
@@ -339,7 +577,8 @@
       "latency_ms": 999.0,
       "reasons": [],
       "output_file": "mock/drf_one_line_summary__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "drf_shift_note",
@@ -351,7 +590,8 @@
       "latency_ms": 826.0,
       "reasons": [],
       "output_file": "mock/drf_shift_note__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_allergens",
@@ -363,7 +603,8 @@
       "latency_ms": 904.0,
       "reasons": [],
       "output_file": "mock/ext_allergens__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_dates",
@@ -375,7 +616,8 @@
       "latency_ms": 293.0,
       "reasons": [],
       "output_file": "mock/ext_dates__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_delivery_lines",
@@ -387,19 +629,23 @@
       "latency_ms": 886.0,
       "reasons": [],
       "output_file": "mock/ext_delivery_lines__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_invoice_header",
       "strategy": "strongest",
       "repeat": 1,
       "route": "mock-large-a",
-      "passed": true,
+      "passed": false,
       "cost_usd": 0.001218,
       "latency_ms": 281.0,
-      "reasons": [],
+      "reasons": [
+        "json_fields: no JSON object"
+      ],
       "output_file": "mock/ext_invoice_header__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "rev_wrong_total",
@@ -411,7 +657,8 @@
       "latency_ms": 395.0,
       "reasons": [],
       "output_file": "mock/rev_wrong_total__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "rsn_duplicates",
@@ -423,71 +670,79 @@
       "latency_ms": 983.0,
       "reasons": [],
       "output_file": "mock/rsn_duplicates__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "rsn_margin",
       "strategy": "strongest",
       "repeat": 1,
       "route": "mock-large-a",
-      "passed": true,
+      "passed": false,
       "cost_usd": 0.000708,
       "latency_ms": 345.0,
-      "reasons": [],
+      "reasons": [
+        "json_fields: no JSON object"
+      ],
       "output_file": "mock/rsn_margin__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "rsn_price_check",
       "strategy": "strongest",
       "repeat": 1,
       "route": "mock-large-a",
-      "passed": false,
+      "passed": true,
       "cost_usd": 0.001941,
       "latency_ms": 291.0,
-      "reasons": [
-        "flagged_items: no list under 'flagged'"
-      ],
+      "reasons": [],
       "output_file": "mock/rsn_price_check__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "rsn_qty_mismatch",
       "strategy": "strongest",
       "repeat": 1,
       "route": "mock-large-a",
-      "passed": true,
+      "passed": false,
       "cost_usd": 0.001632,
       "latency_ms": 841.0,
-      "reasons": [],
+      "reasons": [
+        "flagged_items: no list under 'flagged'"
+      ],
       "output_file": "mock/rsn_qty_mismatch__strongest__mock-large-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "cod_duplicate_invoices",
       "strategy": "by_role",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": false,
+      "passed": true,
       "cost_usd": 8.840000000000001e-05,
       "latency_ms": 468.0,
-      "reasons": [
-        "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
-      ],
+      "reasons": [],
       "output_file": "mock/cod_duplicate_invoices__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "cod_expiry_days",
       "strategy": "by_role",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": true,
+      "passed": false,
       "cost_usd": 5.2600000000000005e-05,
       "latency_ms": 748.0,
-      "reasons": [],
+      "reasons": [
+        "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
+      ],
       "output_file": "mock/cod_expiry_days__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "cod_line_total",
@@ -501,35 +756,34 @@
         "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
       ],
       "output_file": "mock/cod_line_total__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "cod_parse_sku",
       "strategy": "by_role",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": false,
+      "passed": true,
       "cost_usd": 7.840000000000001e-05,
       "latency_ms": 757.0,
-      "reasons": [
-        "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
-      ],
+      "reasons": [],
       "output_file": "mock/cod_parse_sku__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "cod_vat_split",
       "strategy": "by_role",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": false,
+      "passed": true,
       "cost_usd": 0.00014020000000000002,
       "latency_ms": 271.0,
-      "reasons": [
-        "python_function: code did not run: SyntaxError: invalid syntax. Perhaps you forgot a comma?"
-      ],
+      "reasons": [],
       "output_file": "mock/cod_vat_split__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "drf_dispute_email",
@@ -541,7 +795,8 @@
       "latency_ms": 888.0,
       "reasons": [],
       "output_file": "mock/drf_dispute_email__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "drf_one_line_summary",
@@ -553,7 +808,8 @@
       "latency_ms": 183.0,
       "reasons": [],
       "output_file": "mock/drf_one_line_summary__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "drf_shift_note",
@@ -565,7 +821,8 @@
       "latency_ms": 1034.0,
       "reasons": [],
       "output_file": "mock/drf_shift_note__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_allergens",
@@ -577,7 +834,8 @@
       "latency_ms": 409.0,
       "reasons": [],
       "output_file": "mock/ext_allergens__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_dates",
@@ -589,7 +847,8 @@
       "latency_ms": 274.0,
       "reasons": [],
       "output_file": "mock/ext_dates__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_delivery_lines",
@@ -601,19 +860,23 @@
       "latency_ms": 332.0,
       "reasons": [],
       "output_file": "mock/ext_delivery_lines__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "ext_invoice_header",
       "strategy": "by_role",
       "repeat": 1,
       "route": "mock-small-a",
-      "passed": true,
+      "passed": false,
       "cost_usd": 0.0001236,
       "latency_ms": 921.0,
-      "reasons": [],
+      "reasons": [
+        "json_fields: no JSON object"
+      ],
       "output_file": "mock/ext_invoice_header__by_role__mock-small-a__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "rev_wrong_total",
@@ -625,7 +888,8 @@
       "latency_ms": 689.0,
       "reasons": [],
       "output_file": "mock/rev_wrong_total__by_role__mock-small-b__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "rsn_duplicates",
@@ -637,7 +901,8 @@
       "latency_ms": 512.0,
       "reasons": [],
       "output_file": "mock/rsn_duplicates__by_role__mock-large-b__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "rsn_margin",
@@ -651,7 +916,8 @@
         "json_fields: no JSON object"
       ],
       "output_file": "mock/rsn_margin__by_role__mock-large-b__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     },
     {
       "task_id": "rsn_price_check",
@@ -663,19 +929,23 @@
       "latency_ms": 896.0,
       "reasons": [],
       "output_file": "mock/rsn_price_check__by_role__mock-large-b__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 1.0
     },
     {
       "task_id": "rsn_qty_mismatch",
       "strategy": "by_role",
       "repeat": 1,
       "route": "mock-large-b",
-      "passed": true,
+      "passed": false,
       "cost_usd": 0.00085,
       "latency_ms": 725.0,
-      "reasons": [],
+      "reasons": [
+        "flagged_items: no list under 'flagged'"
+      ],
       "output_file": "mock/rsn_qty_mismatch__by_role__mock-large-b__r1.txt",
-      "truncated": false
+      "truncated": false,
+      "score": 0.0
     }
   ],
   "tasks": [

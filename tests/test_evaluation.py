@@ -12,6 +12,7 @@ from earnedroute.evaluation import (
     planned_calls,
     render_markdown,
     run_check,
+    run_check_scored,
     run_evaluation,
     run_python_function,
     score_output,
@@ -190,3 +191,41 @@ def test_committed_mock_report_is_current():
     tasks = load_tasks(TASKS)
     report = run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True)
     assert (ROOT / "evals" / "report.md").read_text() == render_markdown(report)
+
+
+def test_partial_scores_for_code_records_and_defects():
+    cases = [[[1], 1], [[2], 2], [[3], 4], [[4], 8]]
+    ok, _, score = run_check_scored({"type": "python_function", "function": "f", "cases": cases},
+                                    "def f(x):\n    return x\n")
+    assert not ok and score == 0.5
+    ok, _, score = run_check_scored({"type": "python_function", "function": "f", "cases": [[[1], [1, 2]]]},
+                                    "def f(x):\n    return (1, 2)\n")
+    assert ok and score == 1.0  # tuples compare like the JSON lists in the cases
+    rec = {"type": "json_records", "key": "lines", "match_on": "sku", "tolerance": 0.01,
+           "expected": [{"sku": "A", "qty": 2, "tags": ["x", "y"]}, {"sku": "B", "qty": 1.5, "tags": []}]}
+    out = '{"lines": [{"sku": "a", "qty": 2, "tags": ["Y", "x"]}, {"sku": "B", "qty": 1.505, "tags": []}]}'
+    assert run_check_scored(rec, out)[0]
+    ok, why, score = run_check_scored(rec, '{"lines": [{"sku": "A", "qty": 3, "tags": ["x", "y"]}, {"sku": "C"}]}')
+    assert not ok and "missing record B" in why and score == 2 / 7
+    dfx = {"type": "defects", "key": "defects", "field": "ref", "clean": [9],
+           "expected": [{"refs": [3, 4], "keywords": ["round"]}, {"refs": [7]}]}
+    out = '{"defects": [{"ref": "L4", "issue": "Rounding uses float"}, {"ref": 7, "issue": "x"}, {"ref": 1}]}'
+    assert run_check_scored(dfx, out) == (True, "ok", 1.0)  # an extra finding costs nothing
+    ok, why, score = run_check_scored(dfx, '{"defects": [{"ref": "L4", "issue": "typo"}, {"ref": "L9"}]}')
+    assert not ok and "false alarm at 9" in why and score == 0.0
+
+
+def test_new_check_types_and_tolerance():
+    assert run_check({"type": "not_contains", "expected": ["margin"]}, "our MARGIN is")[0] is False
+    assert run_check({"type": "min_words", "limit": 3}, "one two")[0] is False
+    assert run_check({"type": "json_fields", "expected": {"a": 7.1}, "tolerance": 0.01}, '{"a": 7.105}')[0]
+    assert not run_check({"type": "json_fields", "expected": {"a": 7.1}, "tolerance": 0.01}, '{"a": 7.12}')[0]
+
+
+def test_mock_pass_pattern_is_the_same_for_every_route():
+    roster = load_roster(ROSTER_YAML)
+    tasks = load_tasks(TASKS)
+    report = run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True, repeats=2)
+    patterns = {s: [(r.task_id, r.repeat, r.passed) for r in report.results if r.strategy == s]
+                for s in ("cheapest", "strongest", "by_role")}
+    assert patterns["cheapest"] == patterns["strongest"] == patterns["by_role"]

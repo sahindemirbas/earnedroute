@@ -358,11 +358,11 @@ difference it shows is cost on these tasks: 0.0034 USD always cheapest, 0.0820 U
 
 <!-- output:eval-table:start -->
 ```text
-| Strategy   | Runs | Passed | Failed | Truncated | Pass rate (scored) | Total cost USD | Total latency s |
-|------------|------|--------|--------|-----------|--------------------|----------------|-----------------|
-| cheapest   |   17 |     10 |      7 |         0 |                59% |       0.001642 |            9.71 |
-| strongest  |   17 |     16 |      1 |         0 |                94% |       0.025872 |           10.60 |
-| by_role    |   17 |     12 |      5 |         0 |                71% |       0.007126 |            9.93 |
+| Strategy   | Runs | Truncated | Passed/scored (rate) | Mean score (n) | Total cost USD | Total latency s |
+|------------|------|-----------|----------------------|----------------|----------------|-----------------|
+| cheapest   |   17 |         0 |          12/17 (71%) |      0.71 (17) |       0.001642 |            9.71 |
+| strongest  |   17 |         0 |          12/17 (71%) |      0.71 (17) |       0.025872 |           10.60 |
+| by_role    |   17 |         0 |          12/17 (71%) |      0.71 (17) |       0.007126 |            9.93 |
 ```
 <!-- output:eval-table:end -->
 

@@ -50,7 +50,6 @@ from .selection import NoRouteError, RouteSelector, estimate_tokens
 
 DEFAULT_BUDGET_USD = 1.0
 DEFAULT_MAX_ITERATIONS = 50
-REVIEW_MAX_TOKENS = 600
 PLAN_MAX_TOKENS = 3000  # room for an eight subtask plan with briefs
 PLAN_SUBTASK_ID = "_plan"
 FALLBACK_TASK_TYPE = "reasoning"
@@ -540,7 +539,7 @@ class Orchestrator:
         review_prompt = build_review_prompt(task_prompt, res.output)
         try:
             outcome, limit = self._call_untruncated(run_id, subtask.id, "review", reviewers[:2], review_prompt,
-                                                    REVIEW_MAX_TOKENS, breaker, res)
+                                                    self.gate.policy.review_max_tokens, breaker, res)
         except AllModelsFailed as exc:
             res.review_status = "reviewer_failed"
             res.review_notes = f"all reviewer candidates failed: {exc}"
