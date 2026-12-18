@@ -104,6 +104,13 @@ def _positive(data: dict, key: str, default: float, kind: type = int) -> Any:
     return kind(value)
 
 
+def _flag(data: dict, key: str, default: bool = False) -> bool:
+    value = data.get(key, default)
+    if not isinstance(value, bool):
+        raise PolicyError(f"'{key}' must be true or false")
+    return value
+
+
 @dataclass(frozen=True)
 class CommandPolicy:
     """Rules for the run_command tool of agent workers. This is not a sandbox."""
@@ -146,6 +153,7 @@ class AgentPolicy:
     max_steps: int = DEFAULT_AGENT_MAX_STEPS  # model calls per agent, not counting the truncation retry
     context_chars: int = DEFAULT_AGENT_CONTEXT_CHARS  # above this, older tool results are shortened
     max_tokens: int = DEFAULT_AGENT_MAX_TOKENS  # output limit of each agent model call
+    escalate_on_truncation: bool = False  # a worker reply cut off at the limit moves to the next route, ungraded
 
     @classmethod
     def from_dict(cls, data: Any) -> AgentPolicy:
@@ -155,7 +163,8 @@ class AgentPolicy:
             raise PolicyError("'agent' must be a mapping")
         return cls(max_steps=_positive(data, "max_steps", DEFAULT_AGENT_MAX_STEPS),
                    context_chars=_positive(data, "context_chars", DEFAULT_AGENT_CONTEXT_CHARS),
-                   max_tokens=_positive(data, "max_tokens", DEFAULT_AGENT_MAX_TOKENS))
+                   max_tokens=_positive(data, "max_tokens", DEFAULT_AGENT_MAX_TOKENS),
+                   escalate_on_truncation=_flag(data, "escalate_on_truncation"))
 
 
 @dataclass(frozen=True)

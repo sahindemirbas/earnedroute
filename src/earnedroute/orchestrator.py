@@ -23,7 +23,8 @@ A reply cut off at max_tokens is never reviewed or graded: the call is retried
 once on the same route with double the limit (capped by the policy's
 max_output_tokens). If it is still cut off the subtask ends as `truncated`
 with no ledger entry and no escalation, because the limit was too small, not
-the route too weak.
+the route too weak. With agent.escalate_on_truncation a cut-off agent worker
+moves to the next route in the escalation chain instead, still ungraded.
 """
 
 from __future__ import annotations
@@ -120,6 +121,9 @@ EventFn = Callable[[str, dict[str, Any]], None]
 # The role whose effort level applies to each model call purpose.
 PURPOSE_ROLES = {"assign": "planner", "produce": "worker", "review": "reviewer",
                  "verify_plan": "plan_verifier", "security_review": "security_reviewer", "lesson": "planner"}
+
+# Returned by _agent_attempt when a cut-off worker reply should move to the next route (agent.escalate_on_truncation).
+TRUNCATED_NEXT = "truncated_next"
 
 
 class PlanNotReady(PlanningError):
@@ -689,10 +693,11 @@ class Orchestrator(RunHooks):
         verdict = attempt(route)
         tried = [route.name]
         steps = 0
-        while verdict == BAD:
+        while verdict in (BAD, TRUNCATED_NEXT):
             # After a same-tier failover the failed output came from res.route, not the assigned route.
             failed = self.roster.get(res.route or tried[-1])
-            self._grade(run_id, failed, subtask, res, BAD, demoted)
+            if verdict == BAD:
+                self._grade(run_id, failed, subtask, res, BAD, demoted)
             if not self.escalation_enabled:
                 return
             target = self.selector.escalation(failed, subtask.task_type, exclude=[failed.name, *tried])
@@ -703,7 +708,8 @@ class Orchestrator(RunHooks):
             tried += [failed.name, target.name]
             res.escalated_from = failed.name
             self._audit(run_id, "escalated", subtask.id, from_route=failed.name, to_route=target.name,
-                        reason=f"{failed.name} failed verification for {subtask.task_type}")
+                        reason=f"{failed.name} failed verification for {subtask.task_type}" if verdict == BAD
+                        else f"{failed.name} reply cut off at the output limit")
             self._emit("escalated", subtask_id=subtask.id, from_route=failed.name, to_route=target.name)
             # The last allowed step records its own grade; an earlier one is graded here if it fails.
             final = steps >= self.max_escalations or self.selector.escalation(
@@ -926,6 +932,10 @@ class Orchestrator(RunHooks):
                 res.error = (f"agent reply cut off at the output limit on {producer.name}; raise agent.max_tokens "
                              "in policy.yaml and run again (not graded)")
                 grade = None
+                if self.gate.policy.agent.escalate_on_truncation and self.escalation_enabled:
+                    # Not graded: a cut-off reply says nothing about quality. The caller tries the next route.
+                    self._audit(run_id, "truncation_escalation", subtask.id, route=producer.name)
+                    grade = TRUNCATED_NEXT
                 break
             if result.status == STEP_LIMIT:
                 res.status = "step_limit"
@@ -957,7 +967,7 @@ class Orchestrator(RunHooks):
             current = Brief(brief.goal, build_agent_revision_context(brief.context, res.review_notes),
                             brief.done_criteria, notes=brief.notes)
             self._audit(run_id, "revision", subtask.id, route=producer.name, notes=res.review_notes)
-        if grade is not None and (final or grade in (GOOD, OK)):
+        if grade not in (None, TRUNCATED_NEXT) and (final or grade in (GOOD, OK)):
             self._grade(run_id, self.roster.get(res.route), subtask, res, grade, demoted or [])
         return grade
 

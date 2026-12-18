@@ -411,6 +411,15 @@ def strategy_job(job: Job, strategy: str, roster: Roster, providers: Mapping[str
     return replace(job, subtasks=subtasks), False
 
 
+def strategy_policy(policy: Policy, strategy: str) -> Policy:
+    """cheap_first lets a worker reply cut off at the output limit move up the chain (agent.escalate_on_truncation).
+
+    Added after the live run of 2026-12-18, in which a cut-off reply on the cheapest route ended the run."""
+    if strategy != "cheap_first":
+        return policy
+    return replace(policy, agent=replace(policy.agent, escalate_on_truncation=True))
+
+
 def load_results(path: str | Path) -> list[BenchResult]:
     path = Path(path)
     if not path.exists():
@@ -431,6 +440,7 @@ def run_one(task_id: str, exercise: Exercise, strategy: str, repeat: int, roster
         shutil.rmtree(run_dir)
     job = load_job(build_job(exercise, run_dir / "job", budget_usd=budget_usd))
     job, full = strategy_job(job, strategy, roster, providers)
+    policy = strategy_policy(policy, strategy)
     counts = {"rejections": 0, "escalations": 0}
     routes: list[str] = []
 
@@ -593,6 +603,11 @@ class StrategyStats:
         return self.reviewer_cost_usd / self.cost_usd
 
 
+def is_error(result: BenchResult) -> bool:
+    """A run that ended with an error message: a crash, or a stop such as a reply cut off at the output limit."""
+    return result.status == "error" or bool(result.error)
+
+
 def strategy_stats(results: list[BenchResult], strategy: str) -> StrategyStats:
     rows = [r for r in results if r.strategy == strategy]
     solved = sum(r.solved for r in rows)
@@ -608,7 +623,7 @@ def strategy_stats(results: list[BenchResult], strategy: str) -> StrategyStats:
         sum(r.escalations for r in rows), sum(r.rejections for r in rows), len(reviewed),
         sum(r.review_status == "passed" and not r.solved for r in rows),
         sum(r.review_status == "failed" and r.solved for r in rows),
-        sum(r.test_changed for r in rows), sum(r.status == "error" for r in rows),
+        sum(r.test_changed for r in rows), sum(is_error(r) for r in rows),
         dict(sorted(Counter(r.route or "none" for r in rows).items())),
         None if not rows or any(c is None for c in rev_costs) else sum(c or 0.0 for c in rev_costs),
         len(accepted), len(known), sum(r.evidence == "current" for r in known))
@@ -711,6 +726,11 @@ def reading(run: BenchRun, *, simulated: bool) -> str:
         if s.reviewed:
             out.append(f"{s.strategy} over {s.runs} runs: escalations {s.escalations}, rejections {s.rejections}, "
                        f"false accepts {s.false_accepts}, false rejects {s.false_rejects}.")
+    errored = [r for r in run.results if r.strategy in run.strategies and is_error(r)]
+    if errored:
+        out.append(f"{len(errored)} run(s) ended with an error, and the harness graded the files as they were left: "
+                   + "; ".join(
+                       f"{r.strategy} {r.task_id} ({(r.error or r.status).split(';')[0]})" for r in errored) + ".")
     return " ".join(out)
 
 
@@ -738,7 +758,8 @@ def render_report(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], ros
               "reviewer verdicts. A false accept is a run whose final review passed but whose grading failed; a "
               "false reject is a run whose final review failed but whose grading passed. Both are n/a for the "
               "single-model strategies, which run without review. Test changed counts runs where the agent "
-              "modified or deleted the test file; grading always uses the original file.", "",
+              "modified or deleted the test file; grading always uses the original file. Errors counts runs that "
+              "ended with an error message (a crash, or a reply cut off at the output limit), graded or not.", "",
               "## Review, escalation and check receipts", "", review_table(run), "",
               "Final route is the route the subtask ended on. Reviewer cost share is the part of the cost spent on "
               "reviewer agents. An accepted run is one whose final review passed. The last column counts accepted runs "
@@ -795,10 +816,12 @@ def report_dict(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], date:
 
 
 def write_report(run: BenchRun, out_dir: str | Path, *, simulated: bool, pin: Mapping[str, Any],
-                 roster: Roster | None = None, source: str = "") -> tuple[Path, Path]:
+                 roster: Roster | None = None, source: str = "", date: str | None = None) -> tuple[Path, Path]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     md, js = out / "report.md", out / "report.json"
-    md.write_text(render_report(run, simulated=simulated, pin=pin, roster=roster, source=source), encoding="utf-8")
-    js.write_text(json.dumps(report_dict(run, simulated=simulated, pin=pin), indent=2) + "\n", encoding="utf-8")
+    md.write_text(render_report(run, simulated=simulated, pin=pin, roster=roster, source=source, date=date),
+                  encoding="utf-8")
+    js.write_text(json.dumps(report_dict(run, simulated=simulated, pin=pin, date=date), indent=2) + "\n",
+                  encoding="utf-8")
     return md, js
