@@ -33,6 +33,7 @@ from typing import Any
 
 from .approval import AUTO, FORBIDDEN, NEEDS_APPROVAL, ApprovalGate, CommandPolicy, GateResult, ProposedAction
 from .providers.base import ToolCall, ToolSpec
+from .sandbox import SandboxError, wrap_command
 
 OUTPUT_CAP = 8000  # characters per tool result
 READ_FILE_MAX_BYTES = 2_000_000  # read_file refuses bigger files
@@ -524,7 +525,11 @@ class WorkspaceTools:
         home = tempfile.mkdtemp(prefix="earnedroute-cmd-")
         try:
             env = minimal_env(home, self.commands.env_allow, self.parent_env)
-            run = execute_command(decision.argv, self.workspace.root, timeout, env)
+            try:
+                argv = wrap_command(decision.argv, self.commands, self.workspace.root, home, env)
+            except SandboxError as exc:  # never fall back to running unsandboxed
+                raise ToolError(f"command not run: {exc}") from exc
+            run = execute_command(argv, self.workspace.root, timeout, env)
         finally:
             shutil.rmtree(home, ignore_errors=True)
         head = (f"timed out after {timeout:g} s; the process group was killed" if run.timed_out

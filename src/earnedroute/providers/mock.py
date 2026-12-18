@@ -22,6 +22,7 @@ import hashlib
 import json
 import math
 import re
+import threading
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -274,13 +275,15 @@ class MockProvider(Provider):
         self.scenarios = dict(scenarios or {})
         self._used: Counter[tuple[str, str]] = Counter()
         self.calls: list[CompletionRequest] = []
+        self._lock = threading.Lock()  # parallel subtasks share one provider
 
     def _take(self, model: str, kind: str, budget: int) -> bool:
         key = (model, kind)
-        if self._used[key] < budget:
-            self._used[key] += 1
-            return True
-        return False
+        with self._lock:
+            if self._used[key] < budget:
+                self._used[key] += 1
+                return True
+            return False
 
     def complete(self, request: CompletionRequest) -> CompletionResponse:
         self.calls.append(request)

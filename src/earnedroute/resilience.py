@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -57,15 +58,18 @@ class RateLimiter:
         self._clock = clock
         self._sleep = sleep
         self._next_free: float | None = None
+        self._lock = threading.Lock()
 
     def acquire(self) -> float:
-        now = self._clock()
-        wait = 0.0
-        if self._next_free is not None and self._next_free > now:
-            wait = self._next_free - now
+        """Thread-safe: each caller takes the next free slot under the lock, then waits outside it."""
+        with self._lock:
+            now = self._clock()
+            wait = 0.0
+            if self._next_free is not None and self._next_free > now:
+                wait = self._next_free - now
+            self._next_free = now + wait + self.min_interval_s
+        if wait:
             self._sleep(wait)
-            now += wait
-        self._next_free = now + self.min_interval_s
         return wait
 
 
