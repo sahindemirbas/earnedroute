@@ -298,7 +298,11 @@ class AgentRunner:
             self.providers, self.retry, sleep=self.sleep, rate_limiters=self.rate_limiters,
             on_attempt=lambda a: self._audit(run_id, "attempt", subtask_id, purpose=AGENT_PURPOSE, **asdict(a)),
         )
-        outcome = caller.call(chain, build_request, before_attempt)
+        try:
+            outcome = caller.call(chain, build_request, before_attempt)
+        except BaseException:
+            breaker.release()  # no charge follows: drop this call's budget reservation
+            raise
         response = outcome.response
         cost = outcome.route.estimate_cost(response.input_tokens, response.output_tokens)
         breaker.charge(cost)

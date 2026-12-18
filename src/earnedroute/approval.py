@@ -11,6 +11,7 @@ The default callback denies, so nothing risky runs unattended by accident.
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +36,11 @@ DEFAULT_COMMAND_TIMEOUT_S = 60.0
 DEFAULT_AGENT_MAX_STEPS = 20
 DEFAULT_AGENT_CONTEXT_CHARS = 60_000
 DEFAULT_AGENT_MAX_TOKENS = 2048
+SANDBOX_OFF = "off"
+SANDBOX_BWRAP = "bwrap"
+SANDBOX_MODES = (SANDBOX_OFF, SANDBOX_BWRAP)
+# One approval prompt at a time, also when subtasks run on several workers (docs/parallel-and-sandbox.md).
+_PROMPT_LOCK = threading.RLock()
 
 
 class PolicyError(ValueError):
@@ -106,6 +112,8 @@ class CommandPolicy:
     allow_shell: bool = False  # if true, shell syntax is allowed but always needs approval
     timeout_s: float = DEFAULT_COMMAND_TIMEOUT_S
     env_allow: tuple[str, ...] = ()  # extra environment variables passed to commands (never secrets)
+    sandbox: str = SANDBOX_OFF  # off, or bwrap: run commands in a bubblewrap sandbox (sandbox.py)
+    sandbox_network: bool = False  # with the bwrap sandbox: keep the network (default: no network)
 
     @classmethod
     def from_dict(cls, data: Any) -> CommandPolicy:
@@ -116,10 +124,18 @@ class CommandPolicy:
         shell = data.get("allow_shell", False)
         if not isinstance(shell, bool):
             raise PolicyError("'commands.allow_shell' must be true or false")
+        sandbox = data.get("sandbox", SANDBOX_OFF)
+        if sandbox is False or sandbox is None:  # YAML reads a bare `off` as false
+            sandbox = SANDBOX_OFF
+        if sandbox not in SANDBOX_MODES:
+            raise PolicyError(f"'commands.sandbox' must be one of {SANDBOX_MODES}")
+        network = data.get("sandbox_network", False)
+        if not isinstance(network, bool):
+            raise PolicyError("'commands.sandbox_network' must be true or false")
         return cls(allow=_str_list(data, "allow", DEFAULT_ALLOWED_COMMANDS),
                    deny=_str_list(data, "deny", DEFAULT_DENIED_COMMANDS), allow_shell=shell,
                    timeout_s=_positive(data, "timeout_s", DEFAULT_COMMAND_TIMEOUT_S, float),
-                   env_allow=_str_list(data, "env_allow", ()))
+                   env_allow=_str_list(data, "env_allow", ()), sandbox=sandbox, sandbox_network=network)
 
 
 @dataclass(frozen=True)
@@ -139,6 +155,21 @@ class AgentPolicy:
         return cls(max_steps=_positive(data, "max_steps", DEFAULT_AGENT_MAX_STEPS),
                    context_chars=_positive(data, "context_chars", DEFAULT_AGENT_CONTEXT_CHARS),
                    max_tokens=_positive(data, "max_tokens", DEFAULT_AGENT_MAX_TOKENS))
+
+
+@dataclass(frozen=True)
+class ParallelPolicy:
+    """How many subtasks may run at the same time (docs/parallel-and-sandbox.md). 1 = one after another."""
+
+    max_workers: int = 1
+
+    @classmethod
+    def from_dict(cls, data: Any) -> ParallelPolicy:
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise PolicyError("'parallel' must be a mapping")
+        return cls(max_workers=_positive(data, "max_workers", 1))
 
 
 DEFAULT_MIN_SAMPLES = 8
@@ -187,6 +218,7 @@ class Policy:
     routing: RoutingPolicy = field(default_factory=RoutingPolicy)
     # Effort per role, plan verifier and risk-triggered review (all opt-in, see roles.py).
     roles: RolesPolicy = field(default_factory=RolesPolicy)
+    parallel: ParallelPolicy = field(default_factory=ParallelPolicy)
 
     def mode_for(self, action_type: str) -> str:
         return self.actions.get(action_type, self.default)
@@ -221,7 +253,8 @@ class Policy:
                    pins={str(k): v for k, v in pins.items()}, max_output_tokens=cap, review_max_tokens=review,
                    commands=CommandPolicy.from_dict(data.get("commands")),
                    agent=AgentPolicy.from_dict(data.get("agent")),
-                   routing=RoutingPolicy.from_dict(data.get("routing")), roles=roles)
+                   routing=RoutingPolicy.from_dict(data.get("routing")), roles=roles,
+                   parallel=ParallelPolicy.from_dict(data.get("parallel")))
 
 
 def load_policy(path: str | Path) -> Policy:
@@ -291,7 +324,8 @@ class ApprovalGate:
         if mode == AUTO:
             return GateResult(True, "auto", action.payload)
         try:
-            decision = self.callback(action)
+            with _PROMPT_LOCK:
+                decision = self.callback(action)
         except Exception as exc:  # fail closed: a broken approver must not approve
             return GateResult(False, "rejected", action.payload, f"approval callback failed: {exc}")
         if decision.verdict == "approve":

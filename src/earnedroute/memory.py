@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .threadsafe import LockedConnection
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY,
@@ -104,8 +106,9 @@ class Memory:
     def __init__(self, path: str | Path = ":memory:", *, clock: Callable[[], float] = time.time):
         self.path = str(path)
         self._clock = clock
-        self.conn = sqlite3.connect(self.path)
-        self.conn.row_factory = sqlite3.Row
+        raw = sqlite3.connect(self.path, check_same_thread=False)
+        raw.row_factory = sqlite3.Row
+        self.conn = LockedConnection(raw)  # parallel subtasks write audit and ledger rows from several threads
         self.conn.executescript(SCHEMA)
         self._migrate()
         self.conn.commit()
@@ -270,13 +273,15 @@ class Memory:
 
     def bump_counter(self, name: str) -> int:
         """Add one to a persisted counter and return the new value."""
-        self.conn.execute(
-            "INSERT INTO routing_counters (name, value) VALUES (?, 1) "
-            "ON CONFLICT(name) DO UPDATE SET value = value + 1",
-            (name,),
-        )
-        self.conn.commit()
-        return int(self.conn.execute("SELECT value FROM routing_counters WHERE name = ?", (name,)).fetchone()[0])
+        with self.conn.lock:  # increment and read back as one step when threads share the connection
+            self.conn.execute(
+                "INSERT INTO routing_counters (name, value) VALUES (?, 1) "
+                "ON CONFLICT(name) DO UPDATE SET value = value + 1",
+                (name,),
+            )
+            self.conn.commit()
+            return int(self.conn.execute("SELECT value FROM routing_counters WHERE name = ?",
+                                         (name,)).fetchone()[0])
 
     def add_feedback(self, run_id: str, subtask_id: str, route: str, task_type: str, difficulty: str | None,
                      label: str, note: str = "") -> int:

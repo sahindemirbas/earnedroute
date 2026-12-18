@@ -51,6 +51,7 @@ from .difficulty import estimate_subtask
 from .learning import Learner
 from .ledger import BAD, GOOD, OK, Ledger
 from .memory import Memory
+from .parallel import current_override, run_parallel
 from .planner import (
     AGENT_MODE,
     DOCUMENT_CONTEXT_CHARS,
@@ -92,6 +93,7 @@ from .roles import (
     parse_plan_verdict,
 )
 from .roster import Roster, Route
+from .sandbox import SandboxError, check_sandbox
 from .selection import REVIEW_TASK_TYPE, NoRouteError, RouteSelector, estimate_tokens
 from .tools import build_toolset
 from .workcopy import WorkingCopy, throwaway_copy, tracked_snapshot, workspace_listing
@@ -274,6 +276,16 @@ class Orchestrator:
         self._plan_checks: list[dict[str, Any]] = []
 
     @property
+    def _work(self) -> Any:
+        """The run's working copy, or on a parallel worker thread the subtask's isolated copy (parallel.py)."""
+        override = current_override()
+        return override if override is not None else self._run_work
+
+    @_work.setter
+    def _work(self, value: WorkingCopy | None) -> None:
+        self._run_work = value
+
+    @property
     def simulated(self) -> bool:
         return bool(self.providers) and all(isinstance(p, MockProvider) for p in self.providers.values())
 
@@ -306,6 +318,10 @@ class Orchestrator:
         self._work = None
         self._plan_checks = []
         if source is not None:
+            try:
+                check_sandbox(self.gate.policy.commands)
+            except SandboxError as exc:
+                raise JobError(f"command sandbox: {exc}") from exc
             try:
                 self._work = WorkingCopy.prepare(source, in_place=in_place, runs_dir=self.runs_dir, run_id=run_id)
             except (ValueError, OSError) as exc:
@@ -340,7 +356,10 @@ class Orchestrator:
                     plan = self._fallback_plan(run_id, job, planning, exc, notes)
                     plan_source = "fallback"
                 results = {s.id: SubtaskResult(s.id, s.task_type) for s in plan}
-            for subtask in plan:
+            workers = self.gate.policy.parallel.max_workers
+            if workers > 1 and len(plan) > 1:
+                run_parallel(self, run_id, job, plan, results, breaker, demoted, notes, workers)
+            for subtask in plan if workers <= 1 or len(plan) <= 1 else ():
                 self._run_subtask(run_id, job, subtask, results, breaker, demoted, notes)
                 if results[subtask.id].status in ("truncated", "step_limit"):
                     notes.append(f"subtask {subtask.id}: {results[subtask.id].error}")
@@ -1228,7 +1247,11 @@ class Orchestrator:
             self.providers, self.retry, sleep=self.sleep, rate_limiters=self.rate_limiters,
             on_attempt=lambda a: self._audit(run_id, "attempt", subtask_id, purpose=purpose, **asdict(a)),
         )
-        outcome = caller.call(chain, build_request, before_attempt)
+        try:
+            outcome = caller.call(chain, build_request, before_attempt)
+        except BaseException:
+            breaker.release()  # no charge follows: drop this call's budget reservation
+            raise
         response = outcome.response
         cost = outcome.route.estimate_cost(response.input_tokens, response.output_tokens)
         breaker.charge(cost)
