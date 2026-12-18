@@ -1,9 +1,16 @@
 # earnedroute
 
+[![ci](https://github.com/sahindemirbas/earnedroute/actions/workflows/ci.yml/badge.svg)](https://github.com/sahindemirbas/earnedroute/actions/workflows/ci.yml)
+
 earnedroute splits a coding job into subtasks, gives each one to a model, and has a model
 from another provider check the result by running the tests itself. A failed check moves the work to
 a stronger model, and every checked outcome is recorded, so a cheap model keeps the work it handles
 well. The live benchmark below reports what this saved and where it did not pay off.
+
+Finding so far: on 22 public Python exercises with the tests held back from the worker, starting on
+the cheap model and letting a reviewer run the hidden tests solved 21/22 for 1.27 USD, against
+22/22 for 2.09 USD with the strongest model alone and 12/22 for the cheap model alone. One repeat,
+so read it as a first measurement, not a settled result.
 
 It is a Python library and CLI. Each subtask goes to a model route chosen for its role, and a
 route from a different model family must accept the result. Every checked outcome goes into a ledger per route and task type. The idea is that
@@ -21,8 +28,44 @@ The dashboard on demo data from `scripts/dashboard_demo.py`. Everything in it is
 
 ## Measured
 
+### Hidden acceptance tests
+
+A live run on 2026-12-18 in the harness's hidden acceptance tests mode: the same 22 Python
+exercises, but the test file is kept out of the worker's workspace and only the reviewer has it.
+One repeat, real providers, 0.30 USD budget per run, `review.require_receipt` on.
+
+| Strategy | What runs | Solved | Total cost USD | Mean time per run |
+|---|---|---|---|---|
+| cheapest | `claude-haiku-5-5` alone, no tests, no review | 12/22 | 0.0870 | 20.3 s |
+| strongest | `claude-opus-5-5` alone, no tests, no review | 22/22 | 2.0934 | 19.6 s |
+| cheap_first | cheap route works, a cross-family reviewer runs the hidden tests, rejection escalates | 21/22 | 1.2734 | 47.5 s |
+
+What this shows, and what it does not:
+
+- This mode is not a comparison of the models on equal terms. The review strategy has tests the
+  single-model strategies never see. What it measures is what a checker holding tests the worker
+  cannot see adds, the way CI does.
+- With that checker the cheap model went from 12/22 to 21/22 (exact sign test against cheapest
+  alone, 9 against 0, p = 0.0039). Against the strongest model alone the difference is one task
+  and not significant (p = 1.0).
+- `cheap_first` cost 61% of strongest-alone (0.058 against 0.095 USD per run). The reviewer was
+  75% of its cost, so a cheaper reviewer is the obvious lever.
+- The review path was exercised this time: 13 rejections over 11 tasks. On 10 of those tasks the
+  cheap route revised its work and passed, so most of the gain came from the rejection and
+  revision loop, not from escalation. There were 2 escalations, both to `claude-sonnet-5-5`.
+- The one miss, paasio, was rejected twice, escalated, and ran out of its 0.30 USD run budget on
+  the second route before a review. A larger run budget might have solved it; that was not tried.
+- Every accepted run had a passing check receipt on the final files, and grading found no false
+  accepts.
+
+The run cost 3.45 USD. Rows, report and command:
+[evals/public/results/2026-12-18-hidden](evals/public/results/2026-12-18-hidden/README.md).
+
+### Visible tests
+
 A live run of the public benchmark harness on 2026-12-18: 22 Python exercises from
-Aider-AI/polyglot-benchmark, one repeat, real providers, 0.30 USD budget per run.
+Aider-AI/polyglot-benchmark, one repeat, real providers, 0.30 USD budget per run. The worker could
+see and run the test file.
 
 | Strategy | What runs | Solved | Total cost USD | Mean time per run |
 |---|---|---|---|---|
@@ -284,10 +327,10 @@ runs of this project.
 
 ## Roadmap
 
-- A harder task set where the cheap model fails more often, so review and escalation are tested.
 - More repeats per task, so differences can reach significance.
+- A cheaper reviewer route, since the reviewer was most of `cheap_first`'s cost in hidden mode.
 - A second provider family as worker, not only as reviewer.
-- Repeat the live benchmark with `escalate_on_truncation` on for `cheap_first`.
+- Repeat the visible-tests run with `escalate_on_truncation` on for `cheap_first`.
 
 ## Licence
 

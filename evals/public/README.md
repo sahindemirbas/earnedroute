@@ -175,7 +175,8 @@ In the mock the hidden tests reject the cheap route twice on `clamp-range` and `
 `initials` the worker's own test at the hidden path passes on a partial solution), and earnedroute
 escalates to the route that solves them. Those numbers are simulated.
 
-Live results: not yet recorded.
+Live results: the 2026-12-18 run is recorded in
+[results/2026-12-18-hidden](results/2026-12-18-hidden/README.md) and summarised in the main README.
 
 ## Reading the report
 

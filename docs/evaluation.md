@@ -18,7 +18,8 @@ which runs it as the done criterion. It exists because in the visible mode the c
 solved 21 of 22 tasks on 2026-12-18, so review and escalation never fired. In this mode the
 review strategies have information the single-model strategies lack, and that is what it
 measures: what a checker holding tests the worker cannot see adds, as CI does. It is not a
-comparison of the models on equal terms. Live results: not yet recorded. See
+comparison of the models on equal terms. The first live run (2026-12-18) is in
+[evals/public/results/2026-12-18-hidden](../evals/public/results/2026-12-18-hidden/README.md). See
 [evals/public/README.md](../evals/public/README.md#hidden-acceptance-tests).
 
 The smoke suite does not separate the models (in the live run below the cheapest route passed every
