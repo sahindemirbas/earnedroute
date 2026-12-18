@@ -61,6 +61,9 @@ class GeminiProvider(HTTPProvider):
         config: dict[str, Any] = {"maxOutputTokens": request.max_tokens}
         if request.temperature is not None:
             config["temperature"] = request.temperature
+        if request.effort is not None:
+            # thinkingConfig.thinkingLevel: https://ai.google.dev/gemini-api/docs/generate-content/thinking
+            config["thinkingConfig"] = {"thinkingLevel": request.effort}
         body: dict[str, Any] = {
             "contents": gemini_contents(request),
             "generationConfig": config,

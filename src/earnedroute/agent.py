@@ -164,6 +164,7 @@ class AgentRunner:
         self.rate_limiters = dict(rate_limiters or {})
         self.audit_fn = audit
         self.system_prompt = system_prompt
+        self.effort_for: Callable[[Route], str | None] | None = None  # set by the orchestrator per role
 
     def _audit(self, run_id: str, event: str, subtask_id: str, **data: Any) -> None:
         if self.audit_fn is not None:
@@ -290,7 +291,8 @@ class AgentRunner:
         def build_request(route: Route) -> CompletionRequest:
             return CompletionRequest(model=route.model_id, prompt="", system=self.system_prompt,
                                      max_tokens=max_tokens, timeout_s=route.timeout_s,
-                                     messages=conversation, tools=tools)
+                                     messages=conversation, tools=tools,
+                                     effort=None if self.effort_for is None else self.effort_for(route))
 
         caller = ResilientCaller(
             self.providers, self.retry, sleep=self.sleep, rate_limiters=self.rate_limiters,

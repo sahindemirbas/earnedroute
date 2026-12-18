@@ -62,6 +62,9 @@ class AnthropicProvider(HTTPProvider):
             body["system"] = request.system
         if request.temperature is not None:
             body["temperature"] = request.temperature
+        if request.effort is not None:
+            # Messages API effort parameter: https://platform.claude.com/docs/en/build-with-claude/effort
+            body["output_config"] = {"effort": request.effort}
         if request.tools:
             body["tools"] = [{"name": t.name, "description": t.description, "input_schema": t.parameters}
                              for t in request.tools]

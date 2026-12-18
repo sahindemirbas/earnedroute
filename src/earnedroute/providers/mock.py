@@ -29,6 +29,7 @@ from typing import Any
 
 from ..planner import PLAN_MARKER
 from ..review import AGENT_REVIEW_GOAL, REVIEW_OPENING_LINE
+from ..roles import PLAN_VERIFY_MARKER, SECURITY_REVIEW_OPENING_LINE
 from .base import (
     STOP_END,
     STOP_MAX_TOKENS,
@@ -44,6 +45,7 @@ from .base import (
 )
 
 WRONG_ANSWER_MARKER = "MOCK-WRONG-ANSWER"
+INSECURE_MARKER = "MOCK-INSECURE"  # the mock security reviewer fails material that contains this
 
 
 @dataclass(frozen=True)
@@ -180,6 +182,9 @@ class MockScenario:
     revision_script: tuple[MockTurn, ...] | None = None  # worker turns after a reviewer rejected the work
     review_script: tuple[MockTurn, ...] | None = None  # turns played as a reviewer agent
     plan_reply: str | None = None  # fixed reply to an orchestrator planning request
+    plan_verdicts: tuple[str, ...] = ()  # replies to plan verification requests, in order, then READY
+    security_fail_times: int = 0  # fail this many security reviews, then judge by INSECURE_MARKER
+    insecure_when: str | None = None  # as a worker, add INSECURE_MARKER when the prompt contains this
 
 
 def _digest(*parts: str) -> int:
@@ -300,6 +305,19 @@ class MockProvider(Provider):
         if request.tools:
             turn = sum(1 for m in conversation if m.role == "assistant")
             text, calls = self._agent_turn(model, scenario, turn, conversation)
+        elif request.prompt.startswith(f"Plan verification request ({PLAN_VERIFY_MARKER})"):
+            scripted = scenario.plan_verdicts if scenario is not None else ()
+            index = self._used[(model, "plan_verdict")]
+            self._used[(model, "plan_verdict")] += 1
+            text = scripted[index] if index < len(scripted) else "PLAN: READY\nThe plan covers the goal " \
+                "(simulated plan verifier)."
+        elif request.prompt.startswith(SECURITY_REVIEW_OPENING_LINE):
+            if scenario is not None and self._take(model, "security_fail", scenario.security_fail_times):
+                text = "VERDICT: FAIL\nA secret is written in plain text (simulated security review)."
+            elif INSECURE_MARKER in request.prompt:
+                text = "VERDICT: FAIL\nThe material contains a marked security problem (simulated security review)."
+            else:
+                text = "VERDICT: PASS\nNo security issues found (simulated security review)."
         elif PLAN_MARKER in request.prompt:
             if scenario is not None and self._take(model, "invalid_plan", scenario.invalid_plan_times):
                 text = "Here is the plan you asked for: {subtasks: [gather, analyse"
@@ -321,6 +339,8 @@ class MockProvider(Provider):
             text = f"[simulated output from {model}, ref {h % 100000:05d}] "
             if wrong:
                 text += f"{WRONG_ANSWER_MARKER} "
+            if scenario is not None and scenario.insecure_when is not None and scenario.insecure_when in request.prompt:
+                text += f"{INSECURE_MARKER} "
             text += f"Response to: {snippet}"
 
         truncated = scenario is not None and (

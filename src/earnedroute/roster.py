@@ -18,6 +18,8 @@ from typing import Any
 
 import yaml
 
+from .roles import ROSTER_ROLES, RolesPolicyError, parse_route_effort
+
 KNOWN_PROVIDERS = frozenset({"mock", "anthropic", "openai", "gemini", "ollama", "openai_compatible"})
 PLACEHOLDER_ID = "SET-ME"
 TASK_TYPES = ("extraction", "classification", "reasoning", "drafting", "coding", "review")
@@ -49,6 +51,7 @@ class Route:
     price_source: str = ""
     base_url: str | None = None  # custom endpoint (OpenAI-compatible gateways, local servers)
     api_key_env: str | None = None  # environment variable holding this route's key
+    effort: dict[str, str] = field(default_factory=dict, compare=False)  # role to effort override
 
     @property
     def provider_key(self) -> str:
@@ -71,6 +74,7 @@ class Roster:
     routes: tuple[Route, ...]
     orchestrator: str | None = None
     notes: str = ""
+    roles: dict[str, str] = field(default_factory=dict)  # role (plan_verifier, security_reviewer) to route
     _index: dict[str, Route] = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -195,6 +199,12 @@ def parse_roster(data: Any) -> Roster:
         if provider == "mock" and (base_url or api_key_env):
             errors.append(f"{where}: mock routes take no base_url or api_key_env")
 
+        try:
+            effort = parse_route_effort(entry.get("effort"), where)
+        except RolesPolicyError as exc:
+            errors.append(str(exc))
+            effort = {}
+
         pricing = entry.get("pricing")
         in_cost = out_cost = 0.0
         verified, source = True, ""
@@ -229,6 +239,7 @@ def parse_roster(data: Any) -> Roster:
                 price_source=source,
                 base_url=base_url if isinstance(base_url, str) else None,
                 api_key_env=api_key_env if isinstance(api_key_env, str) else None,
+                effort=effort,
             )
         )
 
@@ -242,10 +253,20 @@ def parse_roster(data: Any) -> Roster:
     orchestrator = data.get("orchestrator")
     if orchestrator is not None and orchestrator not in names:
         errors.append(f"orchestrator names unknown route '{orchestrator}'")
+    roles = data.get("roles") or {}
+    if not isinstance(roles, dict):
+        errors.append("'roles' must map roles to route names")
+        roles = {}
+    for role, target in roles.items():
+        if role not in ROSTER_ROLES:
+            errors.append(f"roles: unknown role '{role}' (roles: {', '.join(ROSTER_ROLES)})")
+        elif target not in names:
+            errors.append(f"roles: {role} names unknown route '{target}'")
     if errors:
         raise RosterError("; ".join(errors))
     return Roster(task_types=task_types, routes=tuple(routes), orchestrator=orchestrator,
-                  notes=" ".join(str(data.get("notes") or "").split()))
+                  notes=" ".join(str(data.get("notes") or "").split()),
+                  roles={str(k): str(v) for k, v in roles.items()})
 
 
 def load_roster(path: str | Path) -> Roster:

@@ -69,6 +69,9 @@ class OpenAIProvider(HTTPProvider):
         }
         if request.temperature is not None:
             body["temperature"] = request.temperature
+        if request.effort is not None:
+            # Chat Completions reasoning_effort: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/
+            body["reasoning_effort"] = request.effort
         if request.tools:
             body["tools"] = openai_tools(request)
         return body

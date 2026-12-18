@@ -18,6 +18,8 @@ from typing import Any
 
 import yaml
 
+from .roles import RolesPolicy, RolesPolicyError
+
 AUTO = "auto"
 NEEDS_APPROVAL = "needs_approval"
 FORBIDDEN = "forbidden"
@@ -150,6 +152,8 @@ class Policy:
     review_max_tokens: int = DEFAULT_REVIEW_MAX_TOKENS
     commands: CommandPolicy = field(default_factory=CommandPolicy)
     agent: AgentPolicy = field(default_factory=AgentPolicy)
+    # Effort per role, plan verifier and risk-triggered review (all opt-in, see roles.py).
+    roles: RolesPolicy = field(default_factory=RolesPolicy)
 
     def mode_for(self, action_type: str) -> str:
         return self.actions.get(action_type, self.default)
@@ -176,10 +180,14 @@ class Policy:
         review = data.get("review_max_tokens", DEFAULT_REVIEW_MAX_TOKENS)
         if isinstance(review, bool) or not isinstance(review, int) or review < 1:
             raise PolicyError("'review_max_tokens' must be a positive integer")
+        try:
+            roles = RolesPolicy.from_dict(data)
+        except RolesPolicyError as exc:
+            raise PolicyError(str(exc)) from exc
         return cls(actions={str(k): str(v) for k, v in actions.items()}, default=default,
                    pins={str(k): v for k, v in pins.items()}, max_output_tokens=cap, review_max_tokens=review,
                    commands=CommandPolicy.from_dict(data.get("commands")),
-                   agent=AgentPolicy.from_dict(data.get("agent")))
+                   agent=AgentPolicy.from_dict(data.get("agent")), roles=roles)
 
 
 def load_policy(path: str | Path) -> Policy:

@@ -45,7 +45,7 @@ from .agent import (
     AgentRunner,
     Brief,
 )
-from .approval import AUTO, ApprovalCallback, ApprovalGate, Policy, ProposedAction, deny_all
+from .approval import AUTO, NEEDS_APPROVAL, ApprovalCallback, ApprovalGate, Policy, ProposedAction, deny_all
 from .budget import BudgetBreaker, BudgetExceeded, IterationLimitReached
 from .ledger import BAD, GOOD, OK, Ledger
 from .memory import Memory
@@ -73,8 +73,24 @@ from .review import (
     parse_agent_verdict,
     parse_verdict,
 )
+from .roles import (
+    DEPTH_CHECKS,
+    DEPTH_THOROUGH,
+    PLAN_VERIFY_MAX_TOKENS,
+    PLAN_VERIFY_SYSTEM_PROMPT,
+    RISK_ORDER,
+    SECURITY_REVIEW_MAX_FILE_CHARS,
+    SECURITY_REVIEW_SYSTEM_PROMPT,
+    PlanVerdict,
+    assess_risk,
+    build_plan_revision_note,
+    build_plan_verify_prompt,
+    build_security_review_prompt,
+    effort_for,
+    parse_plan_verdict,
+)
 from .roster import Roster, Route
-from .selection import NoRouteError, RouteSelector, estimate_tokens
+from .selection import REVIEW_TASK_TYPE, NoRouteError, RouteSelector, estimate_tokens
 from .tools import build_toolset
 from .workcopy import WorkingCopy, throwaway_copy, tracked_snapshot, workspace_listing
 
@@ -92,6 +108,15 @@ PRIOR_CONTEXT_CHARS = 6000  # of all earlier results together
 PRIOR_FILES = 30
 REVIEW_CLOSING = "Check the work with the tools, then reply with only the JSON verdict."
 EventFn = Callable[[str, dict[str, Any]], None]
+
+# The role whose effort level applies to each model call purpose.
+PURPOSE_ROLES = {"assign": "planner", "produce": "worker", "review": "reviewer",
+                 "verify_plan": "plan_verifier", "security_review": "security_reviewer"}
+
+
+class PlanNotReady(PlanningError):
+    """The plan verifier still asked for changes after one revision and policy says stop."""
+
 
 # Statuses whose output dependents may use.
 USABLE_STATUSES = frozenset({"done", "unreviewed"})
@@ -137,6 +162,14 @@ class SubtaskResult:
     tool_calls: int = 0
     files_changed: list[str] = field(default_factory=list)
     review_criteria: list[dict[str, Any]] = field(default_factory=list)  # per done criterion: met, evidence
+    risk: str | None = None  # low, medium or high (model subtasks)
+    risk_source: str = ""  # declared, orchestrator, rule_action, rule_paths, default
+    risk_reason: str = ""
+    review_depth: str | None = None  # checks, review or thorough, from the policy's risk table
+    security: bool = False  # the security reviewer runs as well
+    security_reviewer: str | None = None
+    security_status: str = "not_run"  # not_run, passed, failed, no_route, reviewer_failed, reviewer_truncated
+    security_notes: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -162,6 +195,7 @@ class RunResult:
     workspace_source: str | None = None  # the job's folder
     in_place: bool = False
     changes: list[str] = field(default_factory=list)  # one line per changed file
+    plan_verification: list[dict[str, Any]] = field(default_factory=list)  # one entry per plan verifier verdict
 
     @property
     def remaining_usd(self) -> float:
@@ -227,6 +261,10 @@ class Orchestrator:
         self.agent_runner = AgentRunner(self.providers, **runner_args)
         self.review_runner = AgentRunner(self.providers, system_prompt=AGENT_REVIEW_SYSTEM_PROMPT, **runner_args)
         self._work: WorkingCopy | None = None  # set for the duration of a workspace run
+        self.roles = policy.roles
+        self.agent_runner.effort_for = lambda route: self._effort("worker", route)
+        self.review_runner.effort_for = lambda route: self._effort("reviewer", route)
+        self._plan_checks: list[dict[str, Any]] = []
 
     @property
     def simulated(self) -> bool:
@@ -259,6 +297,7 @@ class Orchestrator:
         demoted: list[str] = []
         source = workspace if workspace is not None else job.workspace
         self._work = None
+        self._plan_checks = []
         if source is not None:
             try:
                 self._work = WorkingCopy.prepare(source, in_place=in_place, runs_dir=self.runs_dir, run_id=run_id)
@@ -287,7 +326,9 @@ class Orchestrator:
             if not declared:
                 planning = SubtaskResult(PLAN_SUBTASK_ID, "orchestration")
                 try:
-                    plan = self._orchestrator_plan(run_id, job, breaker, planning)
+                    plan = self._orchestrator_plan(run_id, job, breaker, planning, notes)
+                except PlanNotReady:
+                    raise
                 except PlanningError as exc:
                     plan = self._fallback_plan(run_id, job, planning, exc, notes)
                     plan_source = "fallback"
@@ -303,6 +344,9 @@ class Orchestrator:
         except IterationLimitReached as exc:
             stop_reason = "iteration_cap"
             self._audit(run_id, "iteration_cap_reached", reason=str(exc), iterations=breaker.iterations)
+        except PlanNotReady as exc:
+            stop_reason = "plan_not_ready"
+            notes.append(str(exc))
         except PlanningError as exc:
             stop_reason = "planning_failed"
             notes.append(str(exc))
@@ -319,7 +363,7 @@ class Orchestrator:
 
         if planning is not None:
             if planning.status == "running":
-                planning.status = "failed" if stop_reason == "planning_failed" else "interrupted"
+                planning.status = "failed" if stop_reason in ("planning_failed", "plan_not_ready") else "interrupted"
                 planning.error = planning.error or stop_reason
             self.memory.record_subtask(run_id, planning.to_dict())
         if stop_reason:
@@ -351,7 +395,7 @@ class Orchestrator:
             plan_source=plan_source, planning=planning, demoted=demoted,
             workspace=None if work is None else str(work.path),
             workspace_source=None if work is None else str(work.source),
-            in_place=bool(work and work.in_place), changes=changes,
+            in_place=bool(work and work.in_place), changes=changes, plan_verification=list(self._plan_checks),
         )
         self.memory.finish_run(run_id, status, breaker.spent_usd, breaker.iterations, stop_reason)
         self._audit(run_id, "run_finished", status=status, stop_reason=stop_reason,
@@ -397,7 +441,8 @@ class Orchestrator:
             )
         return "".join("\n\n" + p for p in parts)
 
-    def _orchestrator_plan(self, run_id: str, job: Job, breaker: BudgetBreaker, res: SubtaskResult) -> list[Subtask]:
+    def _orchestrator_plan(self, run_id: str, job: Job, breaker: BudgetBreaker, res: SubtaskResult,
+                           notes: list[str] | None = None) -> list[Subtask]:
         res.status = "running"
         route = self.selector.orchestrator()
         if route is None:
@@ -423,8 +468,12 @@ class Orchestrator:
         listing = workspace_listing(self._work.path) if self._work is not None else None
         planner = AssignmentPlanner(complete, self.selector, max_subtasks=self.max_plan_subtasks,
                                     on_rejected=rejected, allowed_actions=self.gate.policy.actions,
-                                    workspace_listing=listing)
+                                    workspace_listing=listing, ask_risk=self.roles.risk.configured)
         plan = planner.plan(job)
+        if self.roles.plan_verifier.enabled:
+            self._audit_plan(run_id, "plan_proposed", route, plan)
+            plan = self._verify_plan(run_id, job, breaker, res, planner, plan, route,
+                                     notes if notes is not None else [])
         res.status = "done"
         res.output = json.dumps([s.id for s in plan])
         self._audit(run_id, "plan_accepted", PLAN_SUBTASK_ID, orchestrator=route.name, subtasks=[
@@ -509,6 +558,7 @@ class Orchestrator:
         if subtask.tool is not None:
             self._run_tool(run_id, job, subtask, gate.payload, inputs, res)
             return
+        self._assess_risk(run_id, subtask, res, job.subtasks == (), str(gate.payload.get("prompt", subtask.prompt)))
         try:
             route = self._assign(run_id, subtask, res, from_orchestrator=job.subtasks == ())
         except NoRouteError as exc:
@@ -569,6 +619,7 @@ class Orchestrator:
                            if r.tier == route.tier][:1]  # one same-tier failover for transport errors
         res.route = route.name
         res.reviewer, res.review_status, res.review_notes = None, "not_reviewed", ""
+        res.security_reviewer, res.security_status, res.security_notes = None, "not_run", ""
         prompt = task_prompt
         grade: str | None = BAD
         for revision in range(self.max_revisions + 1):
@@ -640,7 +691,11 @@ class Orchestrator:
         if not self.review_enabled:
             res.review_status = "disabled"
             return True if subtask.checks else None
-        reviewers = self.selector.reviewers(producer)
+        if res.review_depth == DEPTH_CHECKS:
+            self._checks_only(run_id, subtask, res)
+            return self._security_gate(run_id, subtask, producer, task_prompt, res.output, res, breaker,
+                                       True if subtask.checks else None)
+        reviewers = self._reviewer_chain(producer, res)
         if not reviewers:
             res.review_status = "no_other_family"
             res.review_notes = (f"no reviewer available from a family other than '{producer.family}'; "
@@ -670,7 +725,7 @@ class Orchestrator:
         self._audit(run_id, "review", subtask.id, reviewer=outcome.route.name,
                     reviewer_family=outcome.route.family, producer_family=producer.family,
                     verdict=res.review_status, notes=verdict.notes)
-        return verdict.passed
+        return self._security_gate(run_id, subtask, producer, task_prompt, res.output, res, breaker, verdict.passed)
 
     # agent subtasks
 
@@ -739,6 +794,7 @@ class Orchestrator:
                            if r.tier == route.tier][:1]
         res.route = route.name
         res.reviewer, res.review_status, res.review_notes, res.review_criteria = None, "not_reviewed", "", []
+        res.security_reviewer, res.security_status, res.security_notes = None, "not_run", ""
         current = brief
         grade: str | None = BAD
         for revision in range(self.max_revisions + 1):
@@ -775,6 +831,7 @@ class Orchestrator:
                 break
             self._emit("worker_report", subtask_id=subtask.id, route=producer.name, report=result.report,
                        files=list(result.files_changed.all))
+            self._raise_risk_for_files(run_id, subtask, res)
             passed = self._agent_review(run_id, subtask, producer, brief, res, breaker)
             if passed is None:
                 res.status = "unreviewed"
@@ -808,7 +865,11 @@ class Orchestrator:
         if not self.review_enabled:
             res.review_status = "disabled"
             return None
-        reviewers = self.selector.reviewers(producer)
+        if res.review_depth == DEPTH_CHECKS:
+            self._checks_only(run_id, subtask, res)
+            return self._security_gate(run_id, subtask, producer, brief.render(), self._agent_material(res), res,
+                                       breaker, None)
+        reviewers = self._reviewer_chain(producer, res)
         if not reviewers:
             res.review_status = "no_other_family"
             res.review_notes = (f"no reviewer available from a family other than '{producer.family}'; "
@@ -861,7 +922,218 @@ class Orchestrator:
                     criteria=res.review_criteria, findings=list(verdict.findings), steps=result.steps)
         self._emit("verdict", subtask_id=subtask.id, reviewer=reviewer.name, status=res.review_status,
                    criteria=res.review_criteria, findings=list(verdict.findings))
-        return verdict.passed
+        return self._security_gate(run_id, subtask, producer, brief.render(), self._agent_material(res), res,
+                                   breaker, verdict.passed)
+
+    # role detail: effort, risk, review depth, security review, plan verification
+
+    def _effort(self, role: str, route: Route) -> str | None:
+        return effort_for(role, route.effort, self.roles.effort)
+
+    def _role_route(self, role: str) -> Route | None:
+        name = self.roster.roles.get(role)
+        if name is None:
+            return None
+        route = self.roster.get(name)
+        return route if self.selector.usable(route) else None
+
+    def _assess_risk(self, run_id: str, subtask: Subtask, res: SubtaskResult, from_orchestrator: bool,
+                     prompt: str) -> None:
+        """Set the subtask's risk level, review depth and security flag; record why."""
+        policy = self.roles.risk
+        found = assess_risk(
+            declared=subtask.risk, from_orchestrator=from_orchestrator, security=subtask.security,
+            action=subtask.action, needs_approval=self.gate.policy.mode_for(subtask.action) == NEEDS_APPROVAL,
+            workspace=self._work is not None, texts=(prompt, subtask.context, *subtask.done_criteria), policy=policy,
+        )
+        res.risk, res.risk_source, res.risk_reason = found.level, found.source, found.reason
+        res.review_depth = policy.depth(found.level)
+        res.security = found.security
+        self._audit(run_id, "risk_assessed", subtask.id, risk=found.level, source=found.source, reason=found.reason,
+                    review_depth=res.review_depth, security=found.security, security_reason=found.security_reason)
+
+    def _raise_risk_for_files(self, run_id: str, subtask: Subtask, res: SubtaskResult) -> None:
+        """An agent that changed a high-risk path raises the subtask to high risk before review."""
+        hits = self.roles.risk.matching(res.files_changed) if self.roles.risk.high_paths else []
+        if not hits:
+            return
+        before = res.risk
+        if RISK_ORDER.get(res.risk or "low", 0) < RISK_ORDER["high"]:
+            res.risk, res.risk_source = "high", "rule_paths"
+            res.risk_reason = f"the worker changed high-risk paths: {', '.join(hits[:5])}"
+            res.review_depth = self.roles.risk.depth("high")
+        security = res.security or subtask.security is None
+        if res.risk != before or security != res.security:
+            res.security = security
+            self._audit(run_id, "risk_raised", subtask.id, risk=res.risk, previous=before, reason=res.risk_reason,
+                        review_depth=res.review_depth, security=res.security, files=hits[:20])
+
+    def _reviewer_chain(self, producer: Route, res: SubtaskResult) -> list[Route]:
+        reviewers = self.selector.reviewers(producer)
+        if res.review_depth == DEPTH_THOROUGH:
+            reviewers = sorted(reviewers, key=lambda r: -r.tier)  # stable: same tier keeps preference order
+        return reviewers
+
+    def _checks_only(self, run_id: str, subtask: Subtask, res: SubtaskResult) -> None:
+        res.review_status = "checks_only"
+        res.review_notes = (f"risk {res.risk}: review depth '{DEPTH_CHECKS}', deterministic checks only, "
+                            "no model review")
+        self._audit(run_id, "review_skipped", subtask.id, reason=res.review_notes, risk=res.risk)
+
+    def _agent_material(self, res: SubtaskResult) -> str:
+        """The worker's report and the current text of the files it changed, bounded."""
+        parts = [f"Worker report:\n{res.output}"]
+        if self._work is not None:
+            for rel in res.files_changed:
+                path = self._work.path / rel
+                try:
+                    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else "(deleted)"
+                except OSError as exc:
+                    text = f"(unreadable: {exc})"
+                parts.append(f"--- {rel}\n{text[:SECURITY_REVIEW_MAX_FILE_CHARS]}")
+        return "\n\n".join(parts)
+
+    def _security_route(self, producer: Route, res: SubtaskResult) -> Route | None:
+        """The roster's security reviewer, else a review route from another family, preferring a second reviewer."""
+        mapped = self._role_route("security_reviewer")
+        if mapped is not None:
+            return mapped if mapped.family != producer.family else None
+        options = self.selector.reviewers(producer)
+        others = [r for r in options if r.name != res.reviewer]
+        return (others or options or [None])[0]
+
+    def _security_gate(self, run_id: str, subtask: Subtask, producer: Route, task: str, material: str,
+                       res: SubtaskResult, breaker: BudgetBreaker, passed: bool | None) -> bool | None:
+        """Run the security reviewer after the normal review for security-relevant subtasks.
+
+        A failed normal review is returned as is (the revision comes first). A
+        security rejection is a review rejection: revision, then escalation. With
+        no security reviewer, or no usable verdict, the work counts as unreviewed.
+        """
+        if not res.security or passed is False:
+            return passed
+        route = self._security_route(producer, res)
+        if route is None:
+            res.security_status = "no_route"
+            res.security_notes = f"no security reviewer from a family other than '{producer.family}'"
+            self._audit(run_id, "security_review_skipped", subtask.id, reason=res.security_notes)
+            return None
+        res.security_reviewer = route.name
+        try:
+            outcome, limit = self._call_untruncated(
+                run_id, subtask.id, "security_review", [route], build_security_review_prompt(task, material),
+                self.gate.policy.review_max_tokens, breaker, res, system=SECURITY_REVIEW_SYSTEM_PROMPT)
+        except AllModelsFailed as exc:
+            res.security_status, res.security_notes = "reviewer_failed", f"security reviewer failed: {exc}"
+            self._audit(run_id, "security_review_skipped", subtask.id, reason=res.security_notes)
+            return None
+        if outcome.response.truncated:
+            res.security_status = "reviewer_truncated"
+            res.security_notes = f"the security review was cut off at max_tokens={limit}"
+            self._audit(run_id, "security_review_skipped", subtask.id, reason=res.security_notes)
+            return None
+        verdict = parse_verdict(outcome.response.text)
+        res.security_status = "passed" if verdict.passed else "failed"
+        res.security_notes = verdict.notes
+        self._audit(run_id, "security_review", subtask.id, reviewer=route.name, reviewer_family=route.family,
+                    producer_family=producer.family, verdict=res.security_status, notes=verdict.notes,
+                    risk=res.risk)
+        if verdict.passed:
+            return passed
+        res.review_status = "security_failed"
+        res.review_notes = f"Security review: {verdict.notes}"
+        return False
+
+    def _audit_plan(self, run_id: str, event: str, route: Route, plan: list[Subtask]) -> None:
+        self._audit(run_id, event, PLAN_SUBTASK_ID, route=route.name, subtasks=self._plan_dicts(plan))
+
+    @staticmethod
+    def _plan_dicts(plan: list[Subtask]) -> list[dict[str, Any]]:
+        out = []
+        for st in plan:
+            item: dict[str, Any] = {"id": st.id, "task_type": st.task_type, "route": st.route, "action": st.action,
+                                    "depends_on": list(st.depends_on), "mode": st.mode, "goal": st.prompt}
+            if st.context:
+                item["context"] = st.context
+            if st.done_criteria:
+                item["done_criteria"] = list(st.done_criteria)
+            if st.risk is not None:
+                item["risk"] = st.risk
+            if st.security is not None:
+                item["security"] = st.security
+            out.append(item)
+        return out
+
+    def _plan_verifier_route(self, orchestrator: Route) -> Route | None:
+        """Roster mapping first, then a review route from another family, then any other review route."""
+        mapped = self._role_route("plan_verifier")
+        if mapped is not None:
+            return mapped
+        options = [r for r in self.selector.candidates(REVIEW_TASK_TYPE) if r.name != orchestrator.name]
+        other = [r for r in options if r.family != orchestrator.family]
+        return (other or options or [None])[0]
+
+    def _verify_plan(self, run_id: str, job: Job, breaker: BudgetBreaker, res: SubtaskResult,
+                     planner: AssignmentPlanner, plan: list[Subtask], orchestrator: Route,
+                     notes: list[str]) -> list[Subtask]:
+        """READY or REVISE from a second route; one revision, one more check, then policy decides."""
+        verifier = self._plan_verifier_route(orchestrator)
+        if verifier is None:
+            reason = "no route other than the orchestrator route can verify the plan"
+            self._plan_checks.append({"status": "skipped", "reason": reason})
+            self._audit(run_id, "plan_verification_skipped", PLAN_SUBTASK_ID, reason=reason)
+            return plan
+        for round_no in (1, 2):
+            verdict = self._ask_plan_verifier(run_id, job, breaker, res, plan, verifier, orchestrator, round_no)
+            if verdict is None or verdict.ready:
+                return plan
+            if round_no == 2:
+                break
+            try:
+                plan = planner.plan(job, build_plan_revision_note(self._plan_dicts(plan), verdict.notes))
+            except PlanningError as exc:
+                self._audit(run_id, "plan_revision_failed", PLAN_SUBTASK_ID, error=str(exc))
+                notes.append(f"plan revision failed ({exc}); the first plan was kept")
+                break
+            self._audit_plan(run_id, "plan_revised", orchestrator, plan)
+        message = f"the plan verifier ({verifier.name}) still asks for changes: {verdict.notes[:300]}"
+        if self.roles.plan_verifier.on_revise == "stop":
+            self._audit(run_id, "plan_not_ready", PLAN_SUBTASK_ID, verifier=verifier.name, action="stop")
+            raise PlanNotReady(message)
+        self._audit(run_id, "plan_not_ready", PLAN_SUBTASK_ID, verifier=verifier.name, action="proceed")
+        notes.append(message + "; the run went ahead (plan_verifier.on_revise: proceed)")
+        return plan
+
+    def _ask_plan_verifier(self, run_id: str, job: Job, breaker: BudgetBreaker, res: SubtaskResult,
+                           plan: list[Subtask], verifier: Route, orchestrator: Route,
+                           round_no: int) -> PlanVerdict | None:
+        prompt = build_plan_verify_prompt(job.goal, self._plan_dicts(plan), self._work is not None)
+        self._audit(run_id, "routed", PLAN_SUBTASK_ID, purpose="verify_plan", route=verifier.name)
+        try:
+            outcome, limit = self._call_untruncated(run_id, PLAN_SUBTASK_ID, "verify_plan", [verifier], prompt,
+                                                    PLAN_VERIFY_MAX_TOKENS, breaker, res,
+                                                    system=PLAN_VERIFY_SYSTEM_PROMPT)
+        except AllModelsFailed as exc:
+            reason = f"plan verifier failed: {exc}"
+            self._plan_checks.append({"round": round_no, "verifier": verifier.name, "status": "failed",
+                                      "notes": reason})
+            self._audit(run_id, "plan_verification_skipped", PLAN_SUBTASK_ID, reason=reason)
+            return None
+        if outcome.response.truncated:
+            reason = f"the plan verifier's reply was cut off at max_tokens={limit}"
+            self._plan_checks.append({"round": round_no, "verifier": verifier.name, "status": "truncated",
+                                      "notes": reason})
+            self._audit(run_id, "plan_verification_skipped", PLAN_SUBTASK_ID, reason=reason)
+            return None
+        verdict = parse_plan_verdict(outcome.response.text)
+        status = "ready" if verdict.ready else "revise"
+        self._plan_checks.append({"round": round_no, "verifier": outcome.route.name, "status": status,
+                                  "notes": verdict.notes[:1000]})
+        self._audit(run_id, "plan_verdict", PLAN_SUBTASK_ID, round=round_no, verifier=outcome.route.name,
+                    verifier_family=outcome.route.family, orchestrator_family=orchestrator.family,
+                    verdict=status, parsed=verdict.parsed, notes=verdict.notes[:1000])
+        self._emit("plan_verdict", verifier=outcome.route.name, verdict=status, round=round_no)
+        return verdict
 
     def _run_tool(
         self, run_id: str, job: Job, subtask: Subtask, payload: dict[str, Any],
@@ -888,7 +1160,7 @@ class Orchestrator:
 
     def _call_untruncated(
         self, run_id: str, subtask_id: str, purpose: str, chain: list[Route], prompt: str,
-        max_tokens: int, breaker: BudgetBreaker, res: SubtaskResult,
+        max_tokens: int, breaker: BudgetBreaker, res: SubtaskResult, system: str | None = None,
     ) -> tuple[CallOutcome, int]:
         """Call, and retry once on the same route with double the limit if the reply was cut off.
 
@@ -896,7 +1168,7 @@ class Orchestrator:
         `outcome.response.truncated`: true means the retry was cut off too, or
         the limit was already at the policy cap.
         """
-        outcome = self._call(run_id, subtask_id, purpose, chain, prompt, max_tokens, breaker, res)
+        outcome = self._call(run_id, subtask_id, purpose, chain, prompt, max_tokens, breaker, res, system)
         if not outcome.response.truncated:
             return outcome, max_tokens
         retry_tokens = min(max_tokens * 2, self.gate.policy.max_output_tokens)
@@ -905,7 +1177,8 @@ class Orchestrator:
                     max_tokens=max_tokens, retry_max_tokens=retry_tokens if retrying else None)
         if not retrying:
             return outcome, max_tokens
-        retried = self._call(run_id, subtask_id, purpose, [outcome.route], prompt, retry_tokens, breaker, res)
+        retried = self._call(run_id, subtask_id, purpose, [outcome.route], prompt, retry_tokens, breaker, res,
+                             system)
         if retried.response.truncated:
             self._audit(run_id, "output_truncated", subtask_id, purpose=purpose, route=retried.route.name,
                         max_tokens=retry_tokens, retry_max_tokens=None)
@@ -913,9 +1186,11 @@ class Orchestrator:
 
     def _call(
         self, run_id: str, subtask_id: str, purpose: str, chain: list[Route], prompt: str,
-        max_tokens: int, breaker: BudgetBreaker, res: SubtaskResult,
+        max_tokens: int, breaker: BudgetBreaker, res: SubtaskResult, system: str | None = None,
     ) -> CallOutcome:
-        est_in = estimate_tokens(prompt + self.system_prompt)
+        system = self.system_prompt if system is None else system
+        role = PURPOSE_ROLES.get(purpose, "worker")
+        est_in = estimate_tokens(prompt + system)
 
         def before_attempt(route: Route) -> None:
             breaker.check(route.estimate_cost(est_in, max_tokens))
@@ -923,8 +1198,9 @@ class Orchestrator:
             res.calls += 1
 
         def build_request(route: Route) -> CompletionRequest:
-            return CompletionRequest(model=route.model_id, prompt=prompt, system=self.system_prompt,
-                                     max_tokens=max_tokens, timeout_s=route.timeout_s)
+            return CompletionRequest(model=route.model_id, prompt=prompt, system=system,
+                                     max_tokens=max_tokens, timeout_s=route.timeout_s,
+                                     effort=self._effort(role, route))
 
         caller = ResilientCaller(
             self.providers, self.retry, sleep=self.sleep, rate_limiters=self.rate_limiters,
