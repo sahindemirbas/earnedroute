@@ -112,6 +112,6 @@ def test_live_roster_has_one_default_per_task_type():
     roster = load_roster(ROOT / "evals" / "roster_live.yaml")
     defaults = {t: [r.name for r in roster.defaults_for(t)] for t in roster.task_types}
     assert all(len(names) == 1 for names in defaults.values()), defaults
-    assert defaults["coding"] == ["claude-opus-5-5"] and defaults["review"] == ["gemini-3.5-flash-lite"]
+    assert defaults["coding"] == ["claude-opus-5-5"] and defaults["review"] == ["gemini-4-hydrogen"]
     assert defaults["reasoning"] == ["claude-sonnet-5-5"]
     assert defaults["extraction"] == defaults["drafting"] == ["claude-haiku-5-5"]

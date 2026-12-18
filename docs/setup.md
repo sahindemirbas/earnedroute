@@ -66,10 +66,14 @@ key that is allowed to call Vertex AI:
 ```yaml
   - name: vertex-gemini
     provider: gemini
-    base_url: https://aiplatform.googleapis.com/v1/projects/MY_PROJECT/locations/global/publishers/google
+    base_url: "https://aiplatform.googleapis.com/v1/projects/${GOOGLE_CLOUD_PROJECT}/locations/global/publishers/google"
     api_key_env: VERTEX_API_KEY
     model_id: ...
 ```
+
+A `${NAME}` in `base_url` is filled from the environment, so the project id stays out of the
+roster file. If the variable is not set the route is skipped and `earnedroute smoke` says which
+one is missing.
 
 Set `orchestrator:` to the route that should plan goal-only jobs; pick a strong one. Without a
 usable orchestrator route, a goal-only job runs as one `reasoning` subtask on the roster default

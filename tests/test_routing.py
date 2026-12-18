@@ -26,7 +26,7 @@ def test_committed_rosters_load():
     assert mock.orchestrator == "mock-large-a"
     assert not any(r.enabled for r in mock.routes if r.provider != "mock")
     live = load_roster(LIVE_ROSTER_YAML)
-    assert {r.model_id for r in live.routes} == {"gemini-3.5-flash-lite", "claude-haiku-5-5",
+    assert {r.model_id for r in live.routes} == {"gemini-4-hydrogen", "gemini-3.5-flash-lite", "claude-haiku-5-5",
                                                  "claude-sonnet-5-5", "claude-opus-5-5"}
     assert live.get("claude-haiku-5-5").input_cost_per_mtok == 0.10
     assert live.orchestrator == "claude-opus-5-5"

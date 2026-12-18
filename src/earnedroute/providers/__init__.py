@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 
 from .anthropic import AnthropicProvider
@@ -41,6 +42,23 @@ LIVE_PROVIDER_ENV = {
 }
 
 
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def expand_base_url(base_url: str | None, env: Mapping[str, str]) -> tuple[str | None, list[str]]:
+    """Fill ${NAME} references in a base_url from the environment.
+
+    Returns (url, missing names). This keeps account details such as a cloud
+    project id out of a roster file that is committed.
+    """
+    if not base_url:
+        return base_url, []
+    missing = [name for name in _ENV_REF.findall(base_url) if not env.get(name)]
+    if missing:
+        return base_url, missing
+    return _ENV_REF.sub(lambda m: env[m.group(1)], base_url), []
+
+
 def configured_live_providers(env: Mapping[str, str] | None = None) -> set[str]:
     env = os.environ if env is None else env
     return {name for name, var in LIVE_PROVIDER_ENV.items() if env.get(var)}
@@ -67,9 +85,13 @@ def build_providers(roster, *, mock: bool = False, env: Mapping[str, str] | None
                 skipped[route.name] = ("live route, not called in mock mode" if mock
                                        else "mock route, used only with --mock")
             continue
+        base_url, missing = expand_base_url(route.base_url, env)
+        if missing:
+            skipped[route.name] = "missing variable for base_url: set " + ", ".join(missing)
+            continue
         if route.provider == "ollama":
             # Ollama needs no key: the route's base_url or OLLAMA_HOST configures it.
-            host = route.base_url or env.get(LIVE_PROVIDER_ENV["ollama"])
+            host = base_url or env.get(LIVE_PROVIDER_ENV["ollama"])
             if not host:
                 skipped[route.name] = f"missing host: set {LIVE_PROVIDER_ENV['ollama']} or the route's base_url"
                 continue
@@ -84,7 +106,7 @@ def build_providers(roster, *, mock: bool = False, env: Mapping[str, str] | None
         if route.provider_key in providers:
             continue
         cls = PROVIDER_CLASSES[route.provider]
-        providers[route.provider_key] = cls(value, base_url=route.base_url)
+        providers[route.provider_key] = cls(value, base_url=base_url)
     return providers, skipped
 
 

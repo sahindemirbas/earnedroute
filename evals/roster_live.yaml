@@ -1,22 +1,42 @@
 # Live roster used for the live evaluation run.
 #
-# Model ids were confirmed by a real call through the adapters on 2026-12-17.
-# Prices are USD per million tokens, standard tier, read from the vendor
-# pricing pages on 2026-12-17. Check them again before you rely on the cost
+# Model ids were confirmed by a real call through the adapters on 2026-12-17
+# (gemini-4-hydrogen on Vertex AI on 2026-12-18). Prices are USD per million
+# tokens, standard tier, read from the vendor pricing pages on those dates. Check them again before you rely on the cost
 # column.
 #
 # The use_for and avoid texts are the operator's starting assumptions, not
 # measurements. The outcome ledger is what corrects them over time.
 #
 # Each task type has one default route: extraction, classification and
-# drafting on claude-haiku-5-5, review on gemini-3.5-flash-lite, reasoning on
-# claude-sonnet-5-5, coding on claude-opus-5-5. When several routes list a task
+# drafting on claude-haiku-5-5, review on gemini-4-hydrogen through Vertex AI,
+# reasoning on claude-sonnet-5-5, coding on claude-opus-5-5. When several routes list a task
 # type, the lowest tier wins (then the lower price, then the name), so each
 # type is listed on exactly one route here. Escalation follows escalate_to.
+#
+# The reviewer runs on Vertex AI because the free Gemini API key ran out of
+# quota in the middle of an agent review. It needs VERTEX_API_KEY and
+# GOOGLE_CLOUD_PROJECT in the environment; without them the route is skipped.
+# gemini-3.5-flash-lite stays as a route with no default: it was the reviewer
+# in the live evaluation run of 2026-12-18 (evals/report_live.md).
 
 orchestrator: claude-opus-5-5
 
 routes:
+  - name: gemini-4-hydrogen
+    provider: gemini
+    family: gemini
+    model_id: gemini-4-hydrogen
+    base_url: "https://aiplatform.googleapis.com/v1/projects/${GOOGLE_CLOUD_PROJECT}/locations/global/publishers/google"
+    api_key_env: VERTEX_API_KEY
+    tier: 2
+    pricing: {input_per_mtok: 1.50, output_per_mtok: 7.50, verified: true,
+              source: "https://cloud.google.com/model-garden/pricing"}
+    default_for: [review]
+    escalate_to: claude-opus-5-5
+    use_for: Reviewing Claude output as the second-family reviewer, including agent reviews that run the checks.
+    avoid: Routine extraction and short drafts that a tier 1 route handles.
+
   - name: gemini-3.5-flash-lite
     provider: gemini
     family: gemini
@@ -24,9 +44,9 @@ routes:
     tier: 1
     pricing: {input_per_mtok: 0.30, output_per_mtok: 2.50, verified: true,
               source: "https://ai.google.dev/gemini-api/docs/pricing"}
-    default_for: [review]
-    escalate_to: claude-sonnet-5-5
-    use_for: Reviewing Claude output as the second-family reviewer; simple extraction if a second opinion is needed.
+    default_for: []
+    escalate_to: gemini-4-hydrogen
+    use_for: A cheap second-family reviewer for single-call jobs; the free key does not carry agent reviews.
     avoid: Producing long reasoning chains or code that must run first time.
 
   - name: claude-haiku-5-5

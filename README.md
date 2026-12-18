@@ -213,8 +213,8 @@ Task types are `extraction, classification, reasoning, drafting, coding, review`
 top-level `extra_task_types:` list. Any OpenAI-compatible endpoint (a hosted gateway or a local
 server) works as `provider: openai_compatible` with `base_url` and, if it needs a key,
 `api_key_env` naming the environment variable. `config/roster.yaml` holds the mock routes used by
-tests and demos plus disabled live placeholders; `evals/roster_live.yaml` holds the four live
-routes used for the live evaluation, with one default route per task type.
+tests and demos plus disabled live placeholders; `evals/roster_live.yaml` holds the five live
+routes, with one default route per task type.
 
 **Writing `use_for` and `avoid`.** The orchestrator model reads these texts when it assigns work,
 so write them as a brief to a colleague. Be concrete about inputs and outputs ("extraction from
@@ -435,7 +435,8 @@ The table below is from mock mode. **It is simulated**: the mock passes or fails
 same rate for every route, so it shows that the harness runs and says nothing about which strategy
 is better.
 
-A live run on 2026-12-18 (four routes in `evals/roster_live.yaml`, 3 repeats, 153 calls) is in
+A live run on 2026-12-18 (the four routes then in `evals/roster_live.yaml`, with
+`gemini-3.5-flash-lite` as the reviewer, 3 repeats, 153 calls) is in
 [evals/report_live.md](evals/report_live.md). Every strategy passed 51 of 51 runs, so the only
 difference it shows is cost on these tasks: 0.0034 USD always cheapest, 0.0820 USD by role,
 0.1573 USD always strongest. That confirms the smoke set is too easy to say anything about quality.
@@ -457,11 +458,12 @@ APIs with `httpx`, without vendor SDKs. Keys come from `ANTHROPIC_API_KEY`, `OPE
 `GEMINI_API_KEY`, `OLLAMA_HOST`, or the variable a route names in `api_key_env`.
 
 - The Anthropic and Gemini adapters were exercised against the real APIs on 2026-12-17 with the
-  four models in `evals/roster_live.yaml`: `gemini-3.5-flash-lite`, `claude-haiku-5-5`,
+  four models then in `evals/roster_live.yaml`: `gemini-3.5-flash-lite`, `claude-haiku-5-5`,
   `claude-sonnet-5-5` and `claude-opus-5-5`, for plain text calls without tools.
 - Tool calling ran against the real Anthropic and Gemini APIs on 2026-12-18 in three workspace job
-  runs, the first of which did not finish (see Limitations and the section below). Gemini models on Vertex AI use the same adapter with a project path as
-  `base_url`.
+  runs, the first of which did not finish (see Limitations and the section below). Gemini models
+  on Vertex AI use the same adapter with a project path as `base_url`; the reviewer route in
+  `evals/roster_live.yaml` is set up this way.
 - The OpenAI, OpenAI-compatible and Ollama adapters are tested only against hand-written request
   and response shapes.
 - `earnedroute init` key detection and `earnedroute smoke` diagnostics are tested with mocks only.

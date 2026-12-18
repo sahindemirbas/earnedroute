@@ -160,3 +160,28 @@ def test_mock_is_deterministic_and_labelled():
     assert a.text != c.text
     assert a.simulated and "simulated" in a.text
     assert 1 <= a.output_tokens <= REQ.max_tokens
+
+
+def test_base_url_env_references_are_filled_or_the_route_is_skipped():
+    import pathlib
+
+    from earnedroute.providers import build_providers, expand_base_url
+    from earnedroute.roster import load_roster
+
+    url = "https://example.test/v1/projects/${MY_PROJECT}/x"
+    assert expand_base_url(url, {"MY_PROJECT": "p1"}) == ("https://example.test/v1/projects/p1/x", [])
+    assert expand_base_url(url, {}) == (url, ["MY_PROJECT"])
+    assert expand_base_url(None, {}) == (None, [])
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    roster = load_roster(root / "evals" / "roster_live.yaml")
+    keys = {"ANTHROPIC_API_KEY": "a", "GEMINI_API_KEY": "g", "VERTEX_API_KEY": "v"}
+    providers, skipped = build_providers(roster, env=keys)
+    assert skipped == {"gemini-4-hydrogen": "missing variable for base_url: set GOOGLE_CLOUD_PROJECT"}
+    providers, skipped = build_providers(roster, env={**keys, "GOOGLE_CLOUD_PROJECT": "p1"})
+    assert not skipped
+    vertex = providers[roster.get("gemini-4-hydrogen").provider_key]
+    assert vertex.endpoint("gemini-4-hydrogen") == (
+        "https://aiplatform.googleapis.com/v1/projects/p1/locations/global"
+        "/publishers/google/models/gemini-4-hydrogen:generateContent"
+    )
