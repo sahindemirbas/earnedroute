@@ -39,6 +39,10 @@ done
 curl -sf "http://127.0.0.1:$PORT/v1/chat/completions" -H "content-type: application/json" \
     -d '{"model": "earnedroute/auto", "messages": [{"role": "user", "content": "Say OK"}]}' \
     | "$WORK/venv/bin/python" -c 'import json, sys; r = json.load(sys.stdin); assert r["choices"][0]["message"]["content"]; print("serve ok, route:", r["model"])'
+# the dashboard page ships in the wheel and its API answers
+curl -sf "http://127.0.0.1:$PORT/dashboard" | grep -q "earnedroute dashboard"
+curl -sf "http://127.0.0.1:$PORT/dashboard/api/runs" \
+    | "$WORK/venv/bin/python" -c 'import json, sys; r = json.load(sys.stdin); assert r["requests"]; print("dashboard ok")'
 kill "$SERVER"
 wait "$SERVER" || true
 SERVER=""

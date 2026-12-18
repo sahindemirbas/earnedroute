@@ -38,6 +38,7 @@ import yaml
 
 from .approval import Policy, PolicyError
 from .budget import BudgetBreaker, BudgetExceeded, IterationLimitReached
+from .dashboard import DashboardData, handle_dashboard, is_dashboard_path
 from .ledger import BAD, GOOD, Ledger
 from .memory import Memory
 from .providers import LIVE_PROVIDER_ENV
@@ -710,8 +711,24 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, exc: ProxyError, anthropic: bool) -> None:
         self._send(exc.status, anthropic_error(exc) if anthropic else openai_error(exc))
 
+    def _dashboard(self) -> None:
+        secrets = self.proxy.secrets + ([self.token] if self.token else [])
+        handle_dashboard(self, DashboardData(self.proxy.db_path, secrets, live=self.proxy), self.token,
+                         self.proxy.redact)
+
+    def _other_method(self) -> None:
+        if is_dashboard_path(self.path.split("?", 1)[0]):
+            self._dashboard()
+        else:
+            self.send_error(501, f"Unsupported method ({self.command!r})")
+
+    do_PUT = do_DELETE = do_PATCH = _other_method  # noqa: N815 - names from the base class
+
     def do_GET(self) -> None:  # noqa: N802 - name from the base class
         path = self.path.split("?", 1)[0]
+        if is_dashboard_path(path):  # read-only dashboard (dashboard.py, docs/dashboard.md)
+            self._dashboard()
+            return
         if path == "/healthz":
             self._send(200, {"status": "ok", "run_id": self.proxy.run_id, "mode": self.proxy.mode,
                              "budget_left_usd": round(self.proxy.breaker.remaining_usd, 6)})
@@ -725,6 +742,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - name from the base class
         path = self.path.split("?", 1)[0]
+        if is_dashboard_path(path):
+            self._dashboard()  # answers 405: the dashboard is GET only
+            return
         anthropic = path in ("/v1/messages", "/messages")
         if path not in ("/v1/chat/completions", "/chat/completions") and not anthropic:
             self.close_connection = True

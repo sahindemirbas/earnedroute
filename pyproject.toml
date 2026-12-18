@@ -23,7 +23,7 @@ earnedroute = "earnedroute.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-earnedroute = ["defaults/*.yaml"]
+earnedroute = ["defaults/*.yaml", "dashboard.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

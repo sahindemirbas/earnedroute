@@ -740,6 +740,10 @@ def build_parser() -> argparse.ArgumentParser:
     from .cli_receipts import add_parsers  # receipts and resume (docs/receipts-and-resume.md)
 
     add_parsers(sub, default_db())
+
+    from .dashboard import add_parser as add_dashboard_parser  # read-only dashboard (docs/dashboard.md)
+
+    add_dashboard_parser(sub, default_db())
     return parser
 
 
