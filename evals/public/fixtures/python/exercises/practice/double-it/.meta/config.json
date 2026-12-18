@@ -1,0 +1,17 @@
+{
+  "authors": [
+    "earnedroute"
+  ],
+  "files": {
+    "solution": [
+      "double_it.py"
+    ],
+    "test": [
+      "double_it_test.py"
+    ],
+    "example": [
+      ".meta/example.py"
+    ]
+  },
+  "blurb": "Double a number."
+}

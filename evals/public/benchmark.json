@@ -1,0 +1,9 @@
+{
+  "repo": "Aider-AI/polyglot-benchmark",
+  "sha": "7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f",
+  "archive_sha256": "331eb06fddbbc145e4a800b34c5afc2209b3664ce9a3267604fd9550b60bc68f",
+  "archive_url": "https://codeload.github.com/Aider-AI/polyglot-benchmark/tar.gz/7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f",
+  "subset": "python/exercises/practice",
+  "content_licence": "Exercise content copyright Exercism, from the exercism/python track, MIT licence (https://github.com/exercism/python/blob/main/LICENSE). The polyglot-benchmark repository has no licence file of its own and points to the Exercism licences.",
+  "checked": "2026-12-18"
+}

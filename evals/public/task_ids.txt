@@ -1,0 +1,33 @@
+# Python exercises of Aider-AI/polyglot-benchmark at 7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f.
+# 30 of 34, chosen by random.Random(20261218).shuffle of the sorted ids,
+# first N kept. Regenerate with: python evals/public/fetch_benchmark.py --write-task-list
+beer-song
+book-store
+bottle-song
+bowling
+connect
+dominoes
+dot-dsl
+forth
+go-counting
+grade-school
+grep
+hangman
+list-ops
+paasio
+phone-number
+poker
+pov
+proverb
+react
+rest-api
+robot-name
+sgf-parsing
+simple-linked-list
+transpose
+tree-building
+two-bucket
+variable-length-quantity
+wordy
+zebra-puzzle
+zipper
