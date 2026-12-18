@@ -8,6 +8,12 @@ will reject (a fixed number of times, or whenever the prompt contains a given
 phrase), return an invalid plan to an assignment request, or return a reply cut off
 at max_tokens (flagged truncated). Outputs are
 clearly labelled as simulated.
+
+When a request offers tools, the mock acts as an agent. A scenario's
+`agent_script` gives the turns: turn N is chosen by counting the assistant
+messages already in the conversation, so the script is deterministic and a
+retried call repeats the same turn. Without a script the mock lists the
+workspace once and then reports.
 """
 
 from __future__ import annotations
@@ -18,19 +24,46 @@ import math
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from ..planner import PLAN_MARKER
 from ..review import REVIEW_OPENING_LINE
 from .base import (
+    STOP_END,
+    STOP_MAX_TOKENS,
+    STOP_TOOL_USE,
     CompletionRequest,
     CompletionResponse,
     Provider,
     ProviderError,
     ProviderTimeout,
     RateLimitError,
+    ToolCall,
 )
 
 WRONG_ANSWER_MARKER = "MOCK-WRONG-ANSWER"
+
+
+@dataclass(frozen=True)
+class MockTurn:
+    """One scripted agent turn: tool calls to request, or (with no calls) the final report text."""
+
+    calls: tuple[tuple[str, dict[str, Any]], ...] = ()
+    text: str = ""
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> MockTurn:
+        """Build from {"calls": [{"tool": name, "args": {...}}], "text": "..."} (YAML friendly)."""
+        calls = tuple((str(c["tool"]), dict(c.get("args") or {})) for c in data.get("calls") or [])
+        return cls(calls=calls, text=str(data.get("text", "")))
+
+
+def tool_turn(*calls: tuple[str, dict[str, Any]], text: str = "") -> MockTurn:
+    return MockTurn(calls=tuple(calls), text=text)
+
+
+def final_turn(text: str) -> MockTurn:
+    return MockTurn(text=text)
 
 
 @dataclass(frozen=True)
@@ -46,6 +79,7 @@ class MockScenario:
     truncate_below: int | None = None  # always truncate when the request's max_tokens is below this
     wrong_answer_when: str | None = None  # always answer wrong when the prompt contains this phrase
     retry_after: float | None = 1.0
+    agent_script: tuple[MockTurn, ...] | None = None  # turns played when the request offers tools
 
 
 def _digest(*parts: str) -> int:
@@ -150,8 +184,14 @@ class MockProvider(Provider):
                     f"mock: simulated server error for {model}", status_code=503, retryable=True
                 )
 
-        h = _digest(model, request.system or "", request.prompt)
-        if PLAN_MARKER in request.prompt:
+        conversation = request.conversation()
+        flat = "\n".join(m.content for m in conversation)
+        calls: tuple[ToolCall, ...] = ()
+        h = _digest(model, request.system or "", request.prompt if request.messages is None else flat)
+        if request.tools:
+            turn = sum(1 for m in conversation if m.role == "assistant")
+            text, calls = self._agent_turn(model, scenario, turn)
+        elif PLAN_MARKER in request.prompt:
             if scenario is not None and self._take(model, "invalid_plan", scenario.invalid_plan_times):
                 text = "Here is the plan you asked for: {subtasks: [gather, analyse"
             else:
@@ -178,8 +218,12 @@ class MockProvider(Provider):
         )
         if truncated:
             text = text[: max(1, len(text) // 2)]
+            calls = ()  # a reply cut off mid tool call carries no usable call
 
-        input_tokens = max(1, math.ceil(len((request.system or "") + request.prompt) / 4))
+        prompt_chars = len(flat) + sum(len(json.dumps(c.arguments)) for m in conversation for c in m.tool_calls)
+        if request.tools:
+            prompt_chars += sum(len(t.description) + len(json.dumps(t.parameters)) for t in request.tools)
+        input_tokens = max(1, math.ceil((len(request.system or "") + prompt_chars) / 4))
         output_tokens = max(1, min(request.max_tokens, 40 + h % 120))
         if truncated:
             output_tokens = request.max_tokens
@@ -192,4 +236,20 @@ class MockProvider(Provider):
             latency_ms=latency_ms,
             simulated=True,
             truncated=truncated,
+            tool_calls=calls,
+            stop_reason=STOP_MAX_TOKENS if truncated else (STOP_TOOL_USE if calls else STOP_END),
         )
+
+    @staticmethod
+    def _agent_turn(model: str, scenario: MockScenario | None, turn: int) -> tuple[str, tuple[ToolCall, ...]]:
+        script = scenario.agent_script if scenario is not None else None
+        if script is None:
+            script = (tool_turn(("list_dir", {"path": "."})),
+                      final_turn("Listed the workspace. No changes made (default mock agent, no script given)."))
+        if turn >= len(script):
+            return f"[simulated agent report from {model}] Script finished; stopping.", ()
+        step = script[turn]
+        calls = tuple(ToolCall(id=f"mock-{turn}-{i}", name=name, arguments=dict(args))
+                      for i, (name, args) in enumerate(step.calls))
+        text = step.text if calls else f"[simulated agent report from {model}] {step.text}"
+        return text, calls

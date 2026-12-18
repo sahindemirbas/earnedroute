@@ -10,13 +10,16 @@ from .base import (
     AuthError,
     CompletionRequest,
     CompletionResponse,
+    Message,
     Provider,
     ProviderError,
     ProviderTimeout,
     RateLimitError,
+    ToolCall,
+    ToolSpec,
 )
 from .gemini import GeminiProvider
-from .mock import MockProvider, MockScenario
+from .mock import MockProvider, MockScenario, MockTurn, final_turn, tool_turn
 from .ollama import OllamaProvider, normalise_host
 from .openai import OpenAICompatibleProvider, OpenAIProvider
 
@@ -101,7 +104,9 @@ __all__ = [
     "GeminiProvider",
     "LIVE_PROVIDER_ENV",
     "MockProvider",
+    "Message",
     "MockScenario",
+    "MockTurn",
     "OllamaProvider",
     "OpenAICompatibleProvider",
     "OpenAIProvider",
@@ -110,7 +115,11 @@ __all__ = [
     "ProviderError",
     "ProviderTimeout",
     "RateLimitError",
+    "ToolCall",
+    "ToolSpec",
     "build_provider",
     "build_providers",
     "configured_live_providers",
+    "final_turn",
+    "tool_turn",
 ]
