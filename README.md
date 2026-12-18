@@ -342,6 +342,11 @@ the cheapest route, always the strongest route, and by role (the roster default 
 type). It supports `--repeats` and a `--max-cost` hard stop that still writes a partial report.
 Details are in [evals/README.md](evals/README.md).
 
+The harness checks the pipeline end to end: routing, calls, scoring, cost and the report. This task
+set does not separate the models (in a first live run the cheapest route passed almost every task),
+so it supports no claim about which strategy is better. A reply cut off at its output limit is
+counted as truncated, not as a wrong answer.
+
 The table below is from mock mode. **It is simulated**: the mock passes or fails each task at the
 same rate for every route, so it shows that the harness runs and says nothing about which strategy
 is better. Live results are pending, run by the owner.

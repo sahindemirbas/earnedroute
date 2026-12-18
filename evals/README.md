@@ -39,6 +39,11 @@ account if that matters to you.
 
 ## Read this before quoting any number
 
+This harness checks the pipeline end to end: routing, calls, scoring, cost and the report. The
+task set does not separate the models: in a first live run the cheapest route passed almost every
+task. So it supports no claim about which strategy or which model is better. Separating them would
+take harder tasks, and that has not been done.
+
 In mock mode the simulated provider returns the reference answer or a wrong answer from a hash,
 at the same rate for every route. The committed `report.md` therefore shows only that the harness
 runs and reports; it says nothing about any real model or about which strategy is better.
