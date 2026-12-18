@@ -15,6 +15,21 @@
 #
 # review_max_tokens is the output limit of the cross-family review call.
 # Default 1500 (600 cut a live reviewer reply off).
+#
+# commands: rules for the run_command tool of agent workers. This is NOT a
+# sandbox: an allowed command such as python can still do anything the user
+# running earnedroute can do. Commands run in the workspace folder, without a
+# shell, with a timeout, and with a minimal environment that holds no keys.
+#   allow        command prefixes (whole words) that run without asking
+#   deny         commands that are always refused
+#   other commands ask the approval callback first (CLI: stdin, --yes, --no-approve)
+#   allow_shell  if true, shell syntax (pipes, ;, >) is allowed, always with approval
+#   env_allow    extra environment variables to pass (names that look like
+#                secrets, such as *_API_KEY or *_TOKEN, are never passed)
+#
+# agent: limits for one agent worker. max_steps caps its model calls,
+# context_chars is the history size above which older tool results are
+# shortened, max_tokens is the output limit of each call.
 default: needs_approval
 actions:
   generate: auto
@@ -26,3 +41,13 @@ actions:
   delete_data: forbidden
 max_output_tokens: 4000
 review_max_tokens: 1500
+commands:
+  allow: [python, python3, pytest, ruff, ls, cat, git status, git diff]
+  deny: [sudo, su, doas, dd, mkfs, shutdown, reboot, poweroff, halt]
+  allow_shell: false
+  timeout_s: 60
+  env_allow: []
+agent:
+  max_steps: 20
+  context_chars: 60000
+  max_tokens: 2048

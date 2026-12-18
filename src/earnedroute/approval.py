@@ -24,6 +24,15 @@ FORBIDDEN = "forbidden"
 MODES = (AUTO, NEEDS_APPROVAL, FORBIDDEN)
 DEFAULT_MAX_OUTPUT_TOKENS = 4000  # cap for the retry of a reply cut off at max_tokens
 DEFAULT_REVIEW_MAX_TOKENS = 1500  # output limit of the cross-family review call
+# Commands an agent worker may run without asking. A prefix matches whole words:
+# "git status" allows "git status --short" but not "git push".
+DEFAULT_ALLOWED_COMMANDS = ("python", "python3", "pytest", "ruff", "ls", "cat", "git status", "git diff")
+# Commands that are always refused, even with approval.
+DEFAULT_DENIED_COMMANDS = ("sudo", "su", "doas", "dd", "mkfs", "shutdown", "reboot", "poweroff", "halt")
+DEFAULT_COMMAND_TIMEOUT_S = 60.0
+DEFAULT_AGENT_MAX_STEPS = 20
+DEFAULT_AGENT_CONTEXT_CHARS = 60_000
+DEFAULT_AGENT_MAX_TOKENS = 2048
 
 
 class PolicyError(ValueError):
@@ -69,6 +78,67 @@ class GateResult:
     note: str = ""
 
 
+def _str_list(data: dict, key: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    value = data.get(key, list(default))
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+        raise PolicyError(f"'{key}' must be a list of non-empty strings")
+    return tuple(v.strip() for v in value)
+
+
+def _positive(data: dict, key: str, default: float, kind: type = int) -> Any:
+    value = data.get(key, default)
+    ok_types = (int, float) if kind is float else (int,)
+    if isinstance(value, bool) or not isinstance(value, ok_types) or value <= 0:
+        raise PolicyError(f"'{key}' must be a positive {'number' if kind is float else 'integer'}")
+    return kind(value)
+
+
+@dataclass(frozen=True)
+class CommandPolicy:
+    """Rules for the run_command tool of agent workers. This is not a sandbox."""
+
+    allow: tuple[str, ...] = DEFAULT_ALLOWED_COMMANDS  # run without asking
+    deny: tuple[str, ...] = DEFAULT_DENIED_COMMANDS  # always refused
+    allow_shell: bool = False  # if true, shell syntax is allowed but always needs approval
+    timeout_s: float = DEFAULT_COMMAND_TIMEOUT_S
+    env_allow: tuple[str, ...] = ()  # extra environment variables passed to commands (never secrets)
+
+    @classmethod
+    def from_dict(cls, data: Any) -> CommandPolicy:
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise PolicyError("'commands' must be a mapping")
+        shell = data.get("allow_shell", False)
+        if not isinstance(shell, bool):
+            raise PolicyError("'commands.allow_shell' must be true or false")
+        return cls(allow=_str_list(data, "allow", DEFAULT_ALLOWED_COMMANDS),
+                   deny=_str_list(data, "deny", DEFAULT_DENIED_COMMANDS), allow_shell=shell,
+                   timeout_s=_positive(data, "timeout_s", DEFAULT_COMMAND_TIMEOUT_S, float),
+                   env_allow=_str_list(data, "env_allow", ()))
+
+
+@dataclass(frozen=True)
+class AgentPolicy:
+    """Limits for one agent worker."""
+
+    max_steps: int = DEFAULT_AGENT_MAX_STEPS  # model calls per agent, not counting the truncation retry
+    context_chars: int = DEFAULT_AGENT_CONTEXT_CHARS  # above this, older tool results are shortened
+    max_tokens: int = DEFAULT_AGENT_MAX_TOKENS  # output limit of each agent model call
+
+    @classmethod
+    def from_dict(cls, data: Any) -> AgentPolicy:
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise PolicyError("'agent' must be a mapping")
+        return cls(max_steps=_positive(data, "max_steps", DEFAULT_AGENT_MAX_STEPS),
+                   context_chars=_positive(data, "context_chars", DEFAULT_AGENT_CONTEXT_CHARS),
+                   max_tokens=_positive(data, "max_tokens", DEFAULT_AGENT_MAX_TOKENS))
+
+
 @dataclass(frozen=True)
 class Policy:
     actions: dict[str, str] = field(default_factory=dict)
@@ -78,6 +148,8 @@ class Policy:
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     # Output limit of the reviewer call; a reply cut off here is retried under max_output_tokens.
     review_max_tokens: int = DEFAULT_REVIEW_MAX_TOKENS
+    commands: CommandPolicy = field(default_factory=CommandPolicy)
+    agent: AgentPolicy = field(default_factory=AgentPolicy)
 
     def mode_for(self, action_type: str) -> str:
         return self.actions.get(action_type, self.default)
@@ -105,7 +177,9 @@ class Policy:
         if isinstance(review, bool) or not isinstance(review, int) or review < 1:
             raise PolicyError("'review_max_tokens' must be a positive integer")
         return cls(actions={str(k): str(v) for k, v in actions.items()}, default=default,
-                   pins={str(k): v for k, v in pins.items()}, max_output_tokens=cap, review_max_tokens=review)
+                   pins={str(k): v for k, v in pins.items()}, max_output_tokens=cap, review_max_tokens=review,
+                   commands=CommandPolicy.from_dict(data.get("commands")),
+                   agent=AgentPolicy.from_dict(data.get("agent")))
 
 
 def load_policy(path: str | Path) -> Policy:
