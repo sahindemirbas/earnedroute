@@ -21,7 +21,7 @@ from earnedroute.planner import load_job
 from earnedroute.providers.mock import MockProvider
 from earnedroute.roster import load_roster
 
-from .conftest import POLICY_YAML, ROOT, ROSTER_YAML
+from .conftest import POLICY_YAML, ROOT, ROSTER_YAML, make_roster, route
 
 PUBLIC = ROOT / "evals" / "public"
 sys.path.insert(0, str(PUBLIC))
@@ -214,7 +214,7 @@ def test_mock_end_to_end(tmp_path):
     report = json.loads((tmp_path / "report.json").read_text())
     assert report["simulated"] is True
     rows = {(r["task_id"], r["strategy"]): r for r in report["results"]}
-    assert len(rows) == 9
+    assert len(rows) == 16
     # Solved by the cheap route at once.
     assert rows[("double-it", "cheapest")]["solved"] and rows[("double-it", "by_role")]["escalations"] == 0
     # Solved only after escalation.
@@ -225,14 +225,95 @@ def test_mock_end_to_end(tmp_path):
     # Claimed success, review passed on an edited test file, independent grading failed.
     initials = rows[("initials", "by_role")]
     assert initials["review_status"] == "passed" and not initials["solved"] and initials["test_changed"]
+    # cheap_first: the same paths through the orchestrator's own review and escalation.
+    clamp = rows[("clamp-range", "cheap_first")]
+    assert clamp["solved"] and clamp["escalations"] == 1 and clamp["rejections"] == 2
+    assert clamp["routes_used"] == ["mock-small-a", "mock-large-a"] and clamp["route"] == "mock-large-a"
+    assert clamp["reviewer_cost_usd"] > 0 and clamp["evidence"] == "current"
+    weakened = rows[("initials", "cheap_first")]
+    assert weakened["review_status"] == "passed" and not weakened["solved"] and weakened["test_changed"]
+    assert weakened["review_checks_passed"] == 1  # the reviewer ran the edited tests and they passed
+    # A reviewer that trusted the claim: accepted with no check receipt behind it.
+    trusted = rows[("leap-year", "cheap_first")]
+    assert trusted["review_status"] == "passed" and not trusted["solved"] and not trusted["test_changed"]
+    assert trusted["review_checks"] == 0 and trusted["evidence"] is None
     summary = {s["strategy"]: s for s in report["summary"]}
-    assert (summary["cheapest"]["solved"], summary["strongest"]["solved"], summary["by_role"]["solved"]) == (1, 3, 2)
-    assert summary["by_role"]["false_accepts"] == 1 and summary["by_role"]["escalations"] == 1
+    assert [summary[s]["solved"] for s in ("cheapest", "strongest", "by_role", "cheap_first")] == [1, 4, 2, 2]
+    assert summary["by_role"]["false_accepts"] == 2 and summary["by_role"]["escalations"] == 1
+    first = summary["cheap_first"]
+    assert (first["false_accepts"], first["escalations"], first["rejections"]) == (2, 1, 2)
+    assert first["final_routes"] == {"mock-large-a": 1, "mock-small-a": 3}
+    assert (first["accepted"], first["accepted_with_passing_check"]) == (4, 3)
+    assert 0 < first["reviewer_share"] < 1 and first["cost_per_solved"] == pytest.approx(first["cost_usd"] / 2)
+    assert summary["cheapest"]["reviewer_share"] == 0.0 and report["reading"].startswith("Simulated")
     md = (tmp_path / "report.md").read_text()
-    assert bench.MOCK_BANNER in md and "What this does and does not show" in md
-    assert "Sample size: 3 tasks" in md and "Repeats: 1" in md and bench.load_pin()["sha"] in md
+    assert bench.MOCK_BANNER in md and "What this does and does not show" in md and "## Reading the result" in md
+    assert "Sample size: 4 tasks" in md and "Repeats: 1" in md and bench.load_pin()["sha"] in md
+    assert "| Task | cheapest | strongest | by_role | cheap_first |" in md
     # A second run resumes and repeats nothing.
     again = subprocess.run([sys.executable, str(PUBLIC / "run_public.py"), "--mock", "--out-dir", str(tmp_path)],
                            env=env, capture_output=True, text=True, timeout=600, cwd=tmp_path)
-    assert again.returncode == 0 and "9 runs were already in results.jsonl" in again.stdout
+    assert again.returncode == 0 and "16 runs were already in results.jsonl" in again.stdout
+    shutil.rmtree(tmp_path / "work", ignore_errors=True)
+
+
+def test_cheap_first_is_not_in_the_older_harness():
+    from earnedroute.evaluation import STRATEGIES
+    assert "cheap_first" not in STRATEGIES and bench.PUBLIC_STRATEGIES == (*STRATEGIES, "cheap_first")
+
+
+def test_adding_cheap_first_to_an_earlier_out_dir_resumes(tmp_path):
+    old = _run(tmp_path, strategies=("cheapest", "strongest", "by_role"))
+    assert len(old.results) == 3
+    # Rows written before cheap_first existed carry none of the new fields; they must still load.
+    legacy = []
+    for line in (tmp_path / "results.jsonl").read_text().splitlines():
+        row = json.loads(line)
+        for key in ("reviewer_cost_usd", "review_checks", "review_checks_passed", "evidence"):
+            row.pop(key)
+        legacy.append(json.dumps(row))
+    (tmp_path / "results.jsonl").write_text("\n".join(legacy) + "\n")
+    new = _run(tmp_path, strategies=("cheap_first",))
+    assert new.skipped == 0 and new.strategies == bench.PUBLIC_STRATEGIES
+    lines = (tmp_path / "results.jsonl").read_text().splitlines()
+    assert [json.loads(ln)["strategy"] for ln in lines] == ["cheapest", "strongest", "by_role", "cheap_first"]
+    text = bench.render_report(new, simulated=True, pin=bench.load_pin(), date="2026-01-01")
+    assert "| Task | cheapest | strongest | by_role | cheap_first |" in text
+    assert "| double-it | 1/1 | 1/1 | 1/1 | 1/1 |" in text
+    assert "1 not recorded" in text  # the old by_role row has no receipt fields
+    again = _run(tmp_path, strategies=bench.PUBLIC_STRATEGIES)
+    assert again.skipped == 4 and len((tmp_path / "results.jsonl").read_text().splitlines()) == 4
+
+
+def test_cheap_first_climbs_the_whole_escalate_to_chain(tmp_path):
+    from mock_agents import CLAMP_RIGHT, CLAMP_WRONG, REVIEW, _solve, _write
+
+    from earnedroute.providers.mock import MockScenario, final_turn, tool_turn
+
+    # As in a live roster: coding defaults to the strongest route, the cheap route starts a chain.
+    roster = make_roster(
+        route("small-a", "alpha", 1, 0.1, 0.5, ["extraction"], escalate_to="mid-a"),
+        route("mid-a", "alpha", 2, 1.0, 5.0, ["drafting"], escalate_to="big-a"),
+        route("big-a", "alpha", 3, 4.0, 20.0, ["coding", "reasoning"]),
+        route("check-b", "beta", 2, 1.5, 7.5, ["review"]),
+        orchestrator="big-a",
+    )
+    assert bench.cheap_first_route(roster, {"mock": MockProvider()}).name == "small-a"
+    wrong = MockScenario(agent_script=(tool_turn(_write("clamp_range.py", CLAMP_WRONG)), final_turn("Done.")),
+                         revision_script=(tool_turn(_write("clamp_range.py", CLAMP_WRONG)), final_turn("Fixed.")))
+    scenarios = {"small-a": wrong, "mid-a": wrong, "check-b": MockScenario(review_script=REVIEW),
+                 "big-a": MockScenario(agent_script=_solve("clamp_range.py", CLAMP_RIGHT, "Tests pass."))}
+    exercise = bench.load_exercise(PRACTICE, "clamp-range")
+
+    def run(strategy):
+        return bench.run_one("clamp-range", exercise, strategy, 1, roster, {"mock": MockProvider(scenarios)},
+                             load_policy(POLICY_YAML), tmp_path / "work", budget_usd=1.0, grade_timeout_s=60)
+
+    first = run("cheap_first")
+    assert first.solved and first.routes_used == ["small-a", "mid-a", "big-a"] and first.route == "big-a"
+    assert (first.escalations, first.review_status, first.evidence) == (2, "passed", "current")
+    assert first.rejections == 4 and first.review_checks_passed >= 1
+    # by_role starts on the roster default for coding, the strongest route, and needs no escalation.
+    role = run("by_role")
+    assert role.solved and role.routes_used == ["big-a"] and role.escalations == 0
     shutil.rmtree(tmp_path / "work", ignore_errors=True)

@@ -32,8 +32,9 @@ import sys
 import tarfile
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -46,7 +47,8 @@ from earnedroute.memory import Memory
 from earnedroute.orchestrator import Orchestrator, RunResult
 from earnedroute.planner import Job, Subtask, load_job
 from earnedroute.providers.base import Provider
-from earnedroute.roster import Roster
+from earnedroute.receipts import PASSED
+from earnedroute.roster import Roster, Route
 from earnedroute.selection import RouteSelector
 from earnedroute.tools import RUN_COMMAND_ACTION
 
@@ -63,14 +65,19 @@ OUTPUT_LIMIT_BYTES = 64 * 1024
 TEST_COMMAND = "python3 -m pytest -q -p no:cacheprovider"
 # Files that can change how pytest collects or runs tests. If the agent adds one, grading removes it.
 PYTEST_CONFIG_FILES = ("conftest.py", "pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini")
+# cheap_first lives here only: adding it to evaluation.STRATEGIES would change what evals/run_eval.py runs.
+PUBLIC_STRATEGIES = (*STRATEGIES, "cheap_first")
 STRATEGY_LABELS = {
     "strongest": "every task on the strongest route (single model, no review, no escalation)",
     "cheapest": "every task on the cheapest route (single model, no review, no escalation)",
-    "by_role": "earnedroute routing (roster default for coding, cross-family review, escalation)",
+    "by_role": "earnedroute routing (roster default for coding, cross-family review, one escalation step)",
+    "cheap_first": "the worker starts on the cheapest route that has a reviewer of another family; cross-family "
+                   "review; on a rejection the subtask escalates up the roster's escalate_to chain, one step at a "
+                   "time, until a route passes review, the chain ends or the run budget is spent",
 }
 
 MOCK_BANNER = (
-    "SIMULATED. These numbers come from the mock provider with scripted agents on three synthetic "
+    "SIMULATED. These numbers come from the mock provider with scripted agents on four synthetic "
     "toy exercises. They prove only that the pipeline runs end to end. They say nothing about any "
     "model or strategy."
 )
@@ -81,7 +88,9 @@ SCOPE_NOTE = (
     "other languages, other kinds of work or private code. The sample is small, so the intervals are "
     "wide and a difference that the paired test does not support should be read as no difference. "
     "Public exercises may be in the training data of the models, which can inflate solve rates for "
-    "every strategy. The by_role strategy tests the operator's roster defaults, not routing in general."
+    "every strategy. The by_role strategy tests the operator's roster defaults, not routing in general. The "
+    "cheap_first strategy tests one policy (start on the cheapest route, escalate on a reviewer's rejection) "
+    "with this roster's prices, escalation chain and reviewer, not routing in general."
 )
 
 
@@ -345,6 +354,11 @@ class BenchResult:
     cost_usd: float
     latency_s: float
     error: str | None = None
+    # Added with cheap_first; None in rows written before (not recorded).
+    reviewer_cost_usd: float | None = None  # model calls made by reviewer agents
+    review_checks: int | None = None  # commands the reviewer ran, from the check receipts
+    review_checks_passed: int | None = None  # of those, pytest commands that exited 0
+    evidence: str | None = None  # current or stale: the last passing check ran on the final files
 
     @property
     def key(self) -> tuple[str, str, int]:
@@ -358,14 +372,36 @@ def reject_commands_off_list(action: ProposedAction) -> ApprovalDecision:
     return ApprovalDecision.approve("benchmark run")
 
 
+def cheap_first_route(roster: Roster, providers: Mapping[str, Provider]) -> Route | None:
+    """The cheapest usable route (input plus output price) that a reviewer of another family can check."""
+    selector = RouteSelector(roster, available_providers=providers.keys())
+    pool = [r for r in roster.routes if selector.usable(r) and selector.reviewers(r)]
+    return min(pool, key=lambda r: (r.input_cost_per_mtok + r.output_cost_per_mtok, r.tier, r.name), default=None)
+
+
+def max_escalations_for(strategy: str, roster: Roster) -> int:
+    """Escalation steps per subtask: cheap_first may climb the whole chain, by_role keeps the default single step.
+
+    The chain ends by itself: every step goes to a higher tier and a route is never tried twice."""
+    return max(1, len(roster.routes)) if strategy == "cheap_first" else 1
+
+
 def strategy_job(job: Job, strategy: str, roster: Roster, providers: Mapping[str, Provider]) -> tuple[Job, bool]:
     """The job for one strategy and whether review and escalation are on.
 
     strongest and cheapest pin the subtask to one route (shared select_route from evaluation.py)
     and turn review and escalation off, so they are true single-model baselines. by_role leaves
-    the route to earnedroute (roster default, pins) with cross-family review and escalation."""
+    the route to earnedroute (roster default, pins) with cross-family review and escalation.
+    cheap_first pins the first attempt to the cheapest route with a reviewer of another family and
+    leaves review and escalation to the orchestrator, as in a normal run."""
     if strategy == "by_role":
         return job, True
+    if strategy == "cheap_first":
+        start = cheap_first_route(roster, providers)
+        if start is None:
+            raise ValueError("no route available for strategy cheap_first (it needs a reviewer of another family)")
+        subtasks = tuple(replace(s, route=start.name, reason="benchmark strategy cheap_first") for s in job.subtasks)
+        return replace(job, subtasks=subtasks), True
     selector = RouteSelector(roster, available_providers=providers.keys())
     probe = Subtask(id="probe", prompt="", task_type="coding")
     route = select_route(strategy, probe, selector)  # type: ignore[arg-type]
@@ -379,10 +415,11 @@ def load_results(path: str | Path) -> list[BenchResult]:
     path = Path(path)
     if not path.exists():
         return []
+    known = {f.name for f in fields(BenchResult)}
     rows = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
-            rows.append(BenchResult(**json.loads(line)))
+            rows.append(BenchResult(**{k: v for k, v in json.loads(line).items() if k in known}))
     return rows
 
 
@@ -408,15 +445,19 @@ def run_one(task_id: str, exercise: Exercise, strategy: str, repeat: int, roster
                 routes.append(name)
 
     start = time.perf_counter()
+    reviewer_cost = 0.0
     with Memory() as memory:  # a fresh ledger per run: runs do not influence each other
         orch = Orchestrator(roster, providers, memory=memory, policy=policy, approval=reject_commands_off_list,
                             sleep=lambda s: None, runs_dir=run_dir / "runs", review_enabled=full,
-                            escalation_enabled=full, on_event=on_event)
+                            escalation_enabled=full, max_escalations=max_escalations_for(strategy, roster),
+                            on_event=on_event)
         try:
             result: RunResult | None = orch.run(job, run_id="bench")
             error = None
         except Exception as exc:  # recorded, the benchmark goes on with the next run
             result, error = None, f"{exc.__class__.__name__}: {exc}"
+        reviewer_cost = sum(float(e.data.get("cost_usd") or 0.0) for e in memory.get_audit("bench")
+                            if e.event == "model_call" and e.data.get("role") == "reviewer")
     latency = time.perf_counter() - start
     if result is None or result.workspace is None:
         return BenchResult(task_id, strategy, repeat, None, routes, "error", False, "not graded", False, False,
@@ -425,10 +466,14 @@ def run_one(task_id: str, exercise: Exercise, strategy: str, repeat: int, roster
     grade = grade_workspace(result.workspace, exercise, grade_timeout_s)
     summary = grade.summary + (f" (removed agent-added {', '.join(grade.removed_config)})"
                                if grade.removed_config else "")
+    checks = [c for c in (sub.checks if sub else []) if c.get("kind") == "review_command"]
     return BenchResult(task_id, strategy, repeat, sub.route if sub else None, routes or ([sub.route] if sub and
                        sub.route else []), result.status, grade.passed, summary, grade.test_changed,
                        grade.test_deleted, sub.review_status if sub else "not_run", counts["rejections"],
-                       counts["escalations"], result.spent_usd, latency, sub.error if sub else None)
+                       counts["escalations"], result.spent_usd, latency, sub.error if sub else None,
+                       reviewer_cost_usd=reviewer_cost, review_checks=len(checks),
+                       review_checks_passed=sum(c.get("state") == PASSED and "pytest" in str(c.get("command"))
+                                                for c in checks), evidence=result.evidence)
 
 
 @dataclass
@@ -443,25 +488,28 @@ class BenchRun:
 
 def run_benchmark(task_ids: list[str], practice_dir: str | Path, roster: Roster,
                   providers_for: Callable[[str], Mapping[str, Provider]], policy: Policy, *,
-                  results_path: str | Path, work_dir: str | Path, strategies: Iterable[str] = STRATEGIES,
+                  results_path: str | Path, work_dir: str | Path, strategies: Iterable[str] = PUBLIC_STRATEGIES,
                   repeats: int = 1, max_cost_usd: float | None = None, task_budget_usd: float = 0.50,
                   grade_timeout_s: float = GRADE_TIMEOUT_S,
                   progress: Callable[[str], None] | None = None) -> BenchRun:
     """Run every task under every strategy `repeats` times, appending each finished run to results_path.
 
     Runs already in results_path are not repeated. max_cost_usd is checked before every run against
-    the cost of all runs in the file (this session and earlier ones)."""
+    the cost of all runs in the file (this session and earlier ones). The report covers the strategies
+    asked for and every strategy already in the file, so a later session can add a strategy."""
     strategies = tuple(strategies)
-    unknown = [s for s in strategies if s not in STRATEGIES]
+    unknown = [s for s in strategies if s not in PUBLIC_STRATEGIES]
     if unknown or not strategies:
-        raise ValueError(f"unknown or empty strategies {unknown}; choose from {STRATEGIES}")
+        raise ValueError(f"unknown or empty strategies {unknown}; choose from {PUBLIC_STRATEGIES}")
     if repeats < 1:
         raise ValueError("repeats must be at least 1")
     results_path, work_dir = Path(results_path), Path(work_dir)
     results_path.parent.mkdir(parents=True, exist_ok=True)
     existing = load_results(results_path)
     done = {r.key for r in existing}
-    run = BenchRun(list(existing), list(task_ids), strategies, repeats)
+    present = {r.strategy for r in existing if r.task_id in task_ids} | set(strategies)
+    shown = tuple(s for s in PUBLIC_STRATEGIES if s in present)
+    run = BenchRun(list(existing), list(task_ids), shown, repeats)
     exercises = {t: load_exercise(practice_dir, t) for t in task_ids}
     for repeat in range(1, repeats + 1):
         for strategy in strategies:
@@ -524,10 +572,25 @@ class StrategyStats:
     false_rejects: int  # final review failed, independent grading passed
     test_changed: int
     errors: int
+    final_routes: dict[str, int] = field(default_factory=dict)  # route the subtask ended on, runs per route
+    reviewer_cost_usd: float | None = None  # None when no run of the strategy recorded it
+    accepted: int = 0  # runs whose final review passed
+    accepted_receipts_known: int = 0  # of those, runs written with check receipts recorded
+    accepted_with_passing_check: int = 0  # of those, runs whose last passing check receipt matches the final files
 
     @property
     def rate(self) -> float:
         return self.solved / self.runs if self.runs else 0.0
+
+    @property
+    def cost_per_solved(self) -> float | None:
+        return self.cost_usd / self.solved if self.solved else None
+
+    @property
+    def reviewer_share(self) -> float | None:
+        if self.reviewer_cost_usd is None or self.cost_usd <= 0:
+            return None
+        return self.reviewer_cost_usd / self.cost_usd
 
 
 def strategy_stats(results: list[BenchResult], strategy: str) -> StrategyStats:
@@ -535,12 +598,20 @@ def strategy_stats(results: list[BenchResult], strategy: str) -> StrategyStats:
     solved = sum(r.solved for r in rows)
     low, high = wilson_interval(solved, len(rows))
     reviewed = [r for r in rows if r.review_status in ("passed", "failed")]
+    # Single-model runs have no reviewer, so their reviewer cost is 0 even in rows written before it was recorded.
+    rev_costs = [r.reviewer_cost_usd if r.reviewer_cost_usd is not None else
+                 (0.0 if r.review_status == "disabled" else None) for r in rows]
+    accepted = [r for r in rows if r.review_status == "passed"]
+    known = [r for r in accepted if r.review_checks_passed is not None]
     return StrategyStats(
         strategy, len(rows), solved, low, high, sum(r.cost_usd for r in rows), sum(r.latency_s for r in rows),
         sum(r.escalations for r in rows), sum(r.rejections for r in rows), len(reviewed),
         sum(r.review_status == "passed" and not r.solved for r in rows),
         sum(r.review_status == "failed" and r.solved for r in rows),
-        sum(r.test_changed for r in rows), sum(r.status == "error" for r in rows))
+        sum(r.test_changed for r in rows), sum(r.status == "error" for r in rows),
+        dict(sorted(Counter(r.route or "none" for r in rows).items())),
+        None if not rows or any(c is None for c in rev_costs) else sum(c or 0.0 for c in rev_costs),
+        len(accepted), len(known), sum(r.evidence == "current" for r in known))
 
 
 def paired(results: list[BenchResult], a: str, b: str) -> dict[str, Any]:
@@ -581,6 +652,68 @@ def summary_table(run: BenchRun) -> str:
     return "\n".join(lines)
 
 
+def review_table(run: BenchRun) -> str:
+    head = ("| Strategy | Escalations | Rejections | False accepts | False rejects | Final route (runs) "
+            "| Reviewer cost share | USD per solved task | Accepted runs | Accepted with a passing check receipt |")
+    lines = [head, "|" + "---|" * (head.count("|") - 1)]
+    for strategy in run.strategies:
+        s = strategy_stats(run.results, strategy)
+        if not s.runs:
+            continue
+        rev = s.reviewed > 0
+        routes = ", ".join(f"{name} {n}" for name, n in s.final_routes.items())
+        share = "n/a" if s.reviewer_share is None else f"{s.reviewer_share:.0%}"
+        per_solved = "n/a" if s.cost_per_solved is None else f"{s.cost_per_solved:.4f}"
+        if not rev:
+            receipts = "n/a"
+        elif s.accepted_receipts_known < s.accepted:
+            receipts = (f"{s.accepted_with_passing_check} of {s.accepted_receipts_known} recorded "
+                        f"({s.accepted - s.accepted_receipts_known} not recorded)")
+        else:
+            receipts = f"{s.accepted_with_passing_check}"
+        lines.append(f"| {strategy} | {s.escalations} | {s.rejections} | {s.false_accepts if rev else 'n/a'} "
+                     f"| {s.false_rejects if rev else 'n/a'} | {routes} | {share} | {per_solved} "
+                     f"| {s.accepted if rev else 'n/a'} | {receipts} |")
+    return "\n".join(lines)
+
+
+def reading(run: BenchRun, *, simulated: bool) -> str:
+    """A few sentences drawn only from the numbers: no claim the numbers do not carry."""
+    stats = [strategy_stats(run.results, s) for s in run.strategies]
+    stats = [s for s in stats if s.runs]
+    if not stats:
+        return "No finished runs."
+    top = max(s.rate for s in stats)
+    best = [s for s in stats if s.rate == top]
+    low = min(s.ci_low for s in best)
+    close = [s for s in stats if s.ci_high >= low]
+    cheap = min(close, key=lambda s: (s.cost_usd / s.runs, s.strategy))
+    dear = max(close, key=lambda s: s.cost_usd / s.runs)
+    out = [("Simulated numbers, so this paragraph only shows how the text is built. " if simulated else "")
+           + f"The highest solve rate was {top:.0%} ({', '.join(f'{s.strategy} {s.solved}/{s.runs}' for s in best)})."]
+    others = [s.strategy for s in close if s not in best]
+    out.append(("Strategies whose 95% interval overlaps the best one: " + ", ".join(others) + ". "
+                if others else "No other strategy's 95% interval overlaps the best one. ")
+               + "An overlap is a rough guide, not a test.")
+    ratio = (dear.cost_usd / dear.runs) / (cheap.cost_usd / cheap.runs) if cheap.cost_usd > 0 else None
+    out.append("Among the best and those that overlap it, the lowest cost per run was "
+               f"{cheap.strategy} ({cheap.cost_usd / cheap.runs:.4f} USD)"
+               + (f"; the highest was {dear.strategy} ({dear.cost_usd / dear.runs:.4f} USD, "
+                  f"{ratio:.1f} times as much)." if dear is not cheap and ratio else "."))
+    names = [s.strategy for s in stats]
+    sig = [p for i, a in enumerate(names) for b in names[i + 1:]
+           for p in [paired(run.results, a, b)] if p["pairs"] and p["p_value"] < 0.05]
+    out.append("No paired difference in solve rate reached p < 0.05." if not sig else
+               "Paired differences with p < 0.05: " + "; ".join(
+                   f"{p['a']} vs {p['b']} ({p['only_a']} against {p['only_b']}, p = {p['p_value']:.4f})"
+                   for p in sig) + ".")
+    for s in stats:
+        if s.reviewed:
+            out.append(f"{s.strategy} over {s.runs} runs: escalations {s.escalations}, rejections {s.rejections}, "
+                       f"false accepts {s.false_accepts}, false rejects {s.false_rejects}.")
+    return " ".join(out)
+
+
 def render_report(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], roster: Roster | None = None,
                   source: str = "", date: str | None = None) -> str:
     date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -606,6 +739,13 @@ def render_report(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], ros
               "false reject is a run whose final review failed but whose grading passed. Both are n/a for the "
               "single-model strategies, which run without review. Test changed counts runs where the agent "
               "modified or deleted the test file; grading always uses the original file.", "",
+              "## Review, escalation and check receipts", "", review_table(run), "",
+              "Final route is the route the subtask ended on. Reviewer cost share is the part of the cost spent on "
+              "reviewer agents. An accepted run is one whose final review passed. The last column counts accepted runs "
+              "whose last passing check receipt (a command the reviewer ran that exited 0) was taken on exactly the "
+              "final files. The verdict itself is the reviewer model's reply; the receipts show whether a passing "
+              "check stands behind it.",
+              "", "## Reading the result", "", reading(run, simulated=simulated), "",
               "## Paired comparison", "",
               "Pairs are runs of the same task and repeat. The p-value is an exact two-sided sign test "
               "(exact McNemar) on the pairs where only one strategy solved the task.", "",
@@ -645,8 +785,10 @@ def report_dict(run: BenchRun, *, simulated: bool, pin: Mapping[str, Any], date:
         "benchmark": dict(pin), "date": date or datetime.now(timezone.utc).strftime("%Y-%m-%d"),
         "task_ids": run.task_ids, "repeats": run.repeats, "strategies": list(run.strategies),
         "stopped": run.stopped,
-        "summary": [{**asdict(strategy_stats(run.results, s)), "rate": round(strategy_stats(run.results, s).rate, 4)}
-                    for s in strategies],
+        "summary": [{**asdict(st), "rate": round(st.rate, 4), "reviewer_share": st.reviewer_share,
+                     "cost_per_solved": st.cost_per_solved}
+                    for st in (strategy_stats(run.results, s) for s in strategies)],
+        "reading": reading(run, simulated=simulated),
         "paired": [paired(run.results, a, b) for i, a in enumerate(strategies) for b in strategies[i + 1:]],
         "results": [asdict(r) for r in run.results],
     }

@@ -1,15 +1,18 @@
-"""Run the fixed sample of public benchmark exercises in agent mode under three strategies.
+"""Run the fixed sample of public benchmark exercises in agent mode under four strategies.
 
     python evals/public/run_public.py --mock
     python evals/public/fetch_benchmark.py
     python evals/public/run_public.py --roster evals/roster_live.yaml --repeats 1 --max-cost 5.00
+    python evals/public/run_public.py --roster evals/roster_live.yaml --strategies cheap_first --max-cost 7.00
 
 Mock mode needs no network, no keys and no download: it runs scripted mock agents on three
 synthetic fixture exercises and proves only that the pipeline works. Live mode runs the task ids
 in task_ids.txt from the fetched cache on the roster's enabled routes and costs money.
 
 Results are appended to OUT_DIR/results.jsonl, one line per finished task, strategy and repeat;
-a rerun skips what is already there (--fresh starts over). The report goes to OUT_DIR/report.md
+a rerun skips what is already there (--fresh starts over). A later session can add a strategy with
+--strategies; the report then covers every strategy in the results file. --max-cost counts the cost
+of all runs in the file, earlier sessions included. The report goes to OUT_DIR/report.md
 and OUT_DIR/report.json. Model-written code runs in a subprocess with a timeout: that is not a
 security sandbox.
 """
@@ -30,10 +33,12 @@ from bench import (  # noqa: E402
     EXERCISES_SUBDIR,
     FIXTURE_ROOT,
     MOCK_BANNER,
+    PUBLIC_STRATEGIES,
     TASK_LIST_FILE,
     list_exercises,
     load_pin,
     read_task_list,
+    review_table,
     run_benchmark,
     summary_table,
     write_report,
@@ -41,7 +46,6 @@ from bench import (  # noqa: E402
 from mock_agents import scenarios_for  # noqa: E402
 
 from earnedroute.approval import load_policy  # noqa: E402
-from earnedroute.evaluation import STRATEGIES  # noqa: E402
 from earnedroute.providers import build_providers  # noqa: E402
 from earnedroute.providers.mock import MockProvider  # noqa: E402
 from earnedroute.roster import load_roster  # noqa: E402
@@ -54,8 +58,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--policy", default=str(ROOT / "config" / "policy.yaml"))
     parser.add_argument("--exercises", default=None, help="practice folder; default: fixtures (mock) or the cache")
     parser.add_argument("--task-list", default=str(TASK_LIST_FILE))
-    parser.add_argument("--strategies", default=",".join(STRATEGIES),
-                        help=f"comma separated subset of {','.join(STRATEGIES)}")
+    parser.add_argument("--strategies", default=",".join(PUBLIC_STRATEGIES),
+                        help=f"comma separated subset of {','.join(PUBLIC_STRATEGIES)}")
     parser.add_argument("--limit", type=int, default=None, help="run only the first N tasks")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--max-cost", type=float, default=None, help="hard stop in USD; writes a partial report")
@@ -69,9 +73,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
     strategies = tuple(s.strip() for s in args.strategies.split(",") if s.strip())
-    unknown = [s for s in strategies if s not in STRATEGIES]
+    unknown = [s for s in strategies if s not in PUBLIC_STRATEGIES]
     if unknown or not strategies:
-        parser.error(f"--strategies: unknown {unknown}; choose from {','.join(STRATEGIES)}")
+        parser.error(f"--strategies: unknown {unknown}; choose from {','.join(PUBLIC_STRATEGIES)}")
 
     # Commands the agents run (python3 -m pytest) use the interpreter running this script.
     os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")
@@ -111,7 +115,8 @@ def main(argv: list[str] | None = None) -> int:
     steps = policy.agent.max_steps
     print(f"Public benchmark ({'mock' if args.mock else 'live'}): {len(task_ids)} tasks x {len(strategies)} "
           f"strategies x {args.repeats} repeats = {runs} runs. Each single-model run makes up to {steps} agent "
-          f"calls; a by_role run up to about {6 * steps} (worker, revision, escalation and their reviews).")
+          f"calls; a by_role run up to about {6 * steps} (worker, revision, escalation and their reviews); a "
+          f"cheap_first run about {4 * steps} per route it climbs (worker, revision and their reviews).")
     run = run_benchmark(task_ids, practice, roster, providers_for, policy, results_path=results_path,
                         work_dir=out_dir / "work", strategies=strategies, repeats=args.repeats,
                         max_cost_usd=args.max_cost, task_budget_usd=args.task_budget,
@@ -124,6 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     if run.stopped:
         print(f"PARTIAL: {run.stopped}")
     print(summary_table(run))
+    print(review_table(run))
     print(f"Wrote {md} and {js}")
     return 0
 

@@ -1,0 +1,17 @@
+{
+  "authors": [
+    "earnedroute"
+  ],
+  "files": {
+    "solution": [
+      "leap_year.py"
+    ],
+    "test": [
+      "leap_year_test.py"
+    ],
+    "example": [
+      ".meta/example.py"
+    ]
+  },
+  "blurb": "Whether a year is a leap year."
+}
