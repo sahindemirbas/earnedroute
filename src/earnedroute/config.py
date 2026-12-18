@@ -9,8 +9,11 @@ can run the sample job without any key.
 from __future__ import annotations
 
 from importlib import resources
-from importlib.resources.abc import Traversable
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # importlib.resources.abc exists only from Python 3.11
+    from importlib.abc import Traversable
 
 KINDS = ("roster", "policy", "sample_job")
 
