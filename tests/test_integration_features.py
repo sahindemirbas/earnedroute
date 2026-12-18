@@ -200,9 +200,9 @@ def test_lessons_injected_and_uses_recorded_under_parallel(two_family_roster):
 
 
 def test_probe_counter_follows_plan_order_under_parallel(two_family_roster, monkeypatch):
-    import earnedroute.orchestrator as orchestrator_module
+    import earnedroute.assignment as assignment_module
 
-    plain = orchestrator_module.estimate_subtask
+    plain = assignment_module.estimate_subtask
     later_went = threading.Event()
 
     def slow_first(subtask, **kwargs):  # s0 reaches the probe counter late unless assignment is ordered
@@ -212,7 +212,7 @@ def test_probe_counter_follows_plan_order_under_parallel(two_family_roster, monk
             later_went.set()
         return plain(subtask, **kwargs)
 
-    monkeypatch.setattr(orchestrator_module, "estimate_subtask", slow_first)
+    monkeypatch.setattr(assignment_module, "estimate_subtask", slow_first)
     policy = Policy.from_dict({"actions": {"generate": "auto"}, "parallel": {"max_workers": 2},
                                "routing": {"probe_every": 2}})
     for _ in range(3):
