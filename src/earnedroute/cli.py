@@ -322,7 +322,8 @@ def _cmd_agent(args: argparse.Namespace) -> int:
 
 def format_roster(roster: Roster, demotions: dict[str, set[str]] | None = None) -> str:
     demotions = demotions or {}
-    header = (f"{'Route':<22} {'Provider':<10} {'Family':<8} {'Tier':>4} {'In/Mtok':>8} {'Out/Mtok':>9}  "
+    pw = max([10] + [len(r.provider) for r in roster.routes])
+    header = (f"{'Route':<22} {'Provider':<{pw}} {'Family':<8} {'Tier':>4} {'In/Mtok':>8} {'Out/Mtok':>9}  "
               f"{'Default for':<46} Notes")
     lines = [header, "-" * len(header)]
     for r in sorted(roster.by_tier(), key=lambda r: not r.enabled):
@@ -331,17 +332,22 @@ def format_roster(roster: Roster, demotions: dict[str, set[str]] | None = None) 
             notes.append("orchestrator")
         if not r.enabled:
             notes.append("disabled")
-        if not r.price_verified:
+        if r.billing == "subscription":
+            notes.append("subscription")
+        elif not r.price_verified:
             notes.append("price unverified")
         if r.escalate_to:
             notes.append(f"escalates to {r.escalate_to}")
         if demotions.get(r.name):
             notes.append("DEMOTED for " + ", ".join(sorted(demotions[r.name])))
-        lines.append(f"{r.name:<22} {r.provider:<10} {r.family:<8} {r.tier:>4} {r.input_cost_per_mtok:>8.2f} "
+        lines.append(f"{r.name:<22} {r.provider:<{pw}} {r.family:<8} {r.tier:>4} {r.input_cost_per_mtok:>8.2f} "
                      f"{r.output_cost_per_mtok:>9.2f}  {', '.join(r.default_for) or '-':<46} "
                      f"{'; '.join(notes)}".rstrip())
     lines.append("")
     lines.append("Prices are USD per million tokens. Tier 1 is the cheapest. use_for and avoid texts: --long.")
+    if any(r.billing == "subscription" for r in roster.routes):
+        lines.append("Subscription routes are paid by a flat plan: no per-token price, cost shows as 0 USD "
+                     "(not free; plan limits apply). Tokens are still counted.")
     return "\n".join(lines)
 
 
@@ -439,6 +445,9 @@ SMOKE_PROMPT = "Reply with the single word OK."
 
 
 def explain_error(exc: ProviderError, route) -> str:
+    if getattr(route, "billing", "metered") == "subscription":
+        # Subscription providers scrub tokens from their errors; the vendor detail is the useful part.
+        return str(exc)[:300]
     if isinstance(exc, AuthError):
         return f"key rejected or not permitted (HTTP {exc.status_code})"
     if isinstance(exc, ProviderTimeout):
@@ -468,7 +477,8 @@ def run_smoke(roster: Roster, providers: dict, skipped: dict[str, str] | None = 
             rows.append((r.name, "failed", explain_error(exc, r)))
             continue
         cost = r.estimate_cost(resp.input_tokens, resp.output_tokens)
-        rows.append((r.name, "ok", f"{resp.input_tokens}+{resp.output_tokens} tokens, {cost:.6f} USD, "
+        price = "0 USD (subscription, not metered)" if r.billing == "subscription" else f"{cost:.6f} USD"
+        rows.append((r.name, "ok", f"{resp.input_tokens}+{resp.output_tokens} tokens, {price}, "
                                    f"reply: {' '.join(resp.text.split())[:40]}"))
     return rows
 
@@ -488,6 +498,7 @@ def _cmd_smoke(args: argparse.Namespace) -> int:
 
 def _cmd_init(args: argparse.Namespace) -> int:
     report = init_project(args.dir, env=os.environ, force=args.force, mock_only=args.mock_only,
+                          subscription=args.subscription,
                           openai_model=args.openai_model, ollama_model=args.ollama_model)
     print(f"Project folder: {report.directory}")
     print(f"Wrote: {', '.join(report.written) or 'nothing'}")
@@ -762,6 +773,8 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--dir", default=".", help="target folder (default: current folder)")
     init.add_argument("--force", action="store_true", help="overwrite existing files")
     init.add_argument("--mock-only", action="store_true", help="ignore keys in the environment")
+    init.add_argument("--subscription", action="store_true",
+                      help="add subscription routes (Claude, GPT, Gemini) for each official CLI you are signed in to")
     init.add_argument("--openai-model", help="add an OpenAI route with this model id (needs OPENAI_API_KEY)")
     init.add_argument("--ollama-model", help="add an Ollama route with this model id (needs OLLAMA_HOST)")
     init.set_defaults(func=_cmd_init)

@@ -12,13 +12,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from .config import packaged_default
-from .providers import LIVE_PROVIDER_ENV
+from .providers import LIVE_PROVIDER_ENV, login_problem
+
+SUBSCRIPTION_ROSTER = resources.files("earnedroute").joinpath("defaults", "roster_subscription.yaml")
 
 # Live routes init can enable. Model ids were confirmed with a real call on
 # 2026-12-17 and prices read from the vendor pages that day; check both again.
@@ -103,8 +106,18 @@ class InitReport:
     notes: list[str] = field(default_factory=list)
 
 
+def subscription_routes(env: Mapping[str, str]) -> tuple[list[dict[str, Any]], str, list[str]]:
+    """Routes of the packaged subscription roster whose CLI is signed in, its orchestrator, and notes."""
+    data = yaml.safe_load(SUBSCRIPTION_ROSTER.read_text(encoding="utf-8"))
+    problems = {p: login_problem(p, env) for p in {r["provider"] for r in data["routes"]}}
+    routes = [r for r in data["routes"] if not problems[r["provider"]]]
+    notes = [f"subscription routes for {p} left out: {why}" for p, why in sorted(problems.items()) if why]
+    return routes, data["orchestrator"], notes
+
+
 def build_roster(env: Mapping[str, str], *, mock_only: bool = False, openai_model: str | None = None,
-                 ollama_model: str | None = None) -> tuple[dict[str, Any], list[str]]:
+                 ollama_model: str | None = None, subscription: bool = False,
+                 notes: list[str] | None = None) -> tuple[dict[str, Any], list[str]]:
     data = yaml.safe_load(packaged_default("roster").read_text(encoding="utf-8"))
     routes = [r for r in data["routes"] if r["provider"] == "mock"]
     live: list[dict[str, Any]] = []
@@ -123,12 +136,20 @@ def build_roster(env: Mapping[str, str], *, mock_only: bool = False, openai_mode
                              "default_for": ["extraction", "drafting", "review"],
                              "use_for": "Fill in from your own experience with the model.",
                              "avoid": "Fill in from your own experience with the model."})
+    preferred = None
+    if subscription and not mock_only:
+        sub, preferred, sub_notes = subscription_routes(env)
+        live += sub
+        if notes is not None:
+            notes += sub_notes
     names = {r["name"] for r in live}
     for r in live:  # drop escalation targets that were not enabled
         if r.get("escalate_to") and r["escalate_to"] not in names:
             del r["escalate_to"]
     orchestrator = data["orchestrator"]
-    if live:
+    if preferred in names:
+        orchestrator = preferred
+    elif live:
         orchestrator = max(live, key=lambda r: (r["tier"], r["pricing"]["output_per_mtok"]))["name"]
     return {"orchestrator": orchestrator, "routes": routes + live}, [r["name"] for r in live]
 
@@ -142,12 +163,14 @@ HEADER = """# Role roster written by `earnedroute init`. Edit freely, then run `
 
 
 def init_project(directory: str | Path, *, env: Mapping[str, str], force: bool = False, mock_only: bool = False,
-                 openai_model: str | None = None, ollama_model: str | None = None) -> InitReport:
+                 openai_model: str | None = None, ollama_model: str | None = None,
+                 subscription: bool = False) -> InitReport:
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
     report = InitReport(target)
     roster, report.live_enabled = build_roster(env, mock_only=mock_only, openai_model=openai_model,
-                                               ollama_model=ollama_model)
+                                               ollama_model=ollama_model, subscription=subscription,
+                                               notes=report.notes)
     files = {
         "roster.yaml": HEADER + "\n" + yaml.safe_dump(roster, sort_keys=False, width=110),
         "policy.yaml": packaged_default("policy").read_text(encoding="utf-8"),
