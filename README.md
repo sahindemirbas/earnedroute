@@ -176,6 +176,14 @@ earnedroute dashboard --db demo/dashboard-demo.db
 To set up your own roster, policy and live routes, see [docs/setup.md](docs/setup.md). The package
 is not on PyPI; install it from the git URL.
 
+### Subscription providers
+
+No API keys? `openai-codex`, `anthropic-oauth` and `antigravity` use your ChatGPT (with Codex),
+Claude and Google AI plans through the official CLIs' sign-ins, and `evals/roster_subscription.yaml`
+is an 11-route roster for them. Their cost shows as 0 USD, which means "paid by the plan", not
+free. GPT routes need a ChatGPT plan that includes Codex. See
+[docs/setup.md](docs/setup.md#3b-subscription-providers-no-api-keys), including the terms-of-service note.
+
 ## How a run works
 
 ```mermaid

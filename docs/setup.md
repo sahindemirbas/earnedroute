@@ -120,6 +120,67 @@ families with an enabled route that lists `review` in `default_for`; otherwise o
 `unreviewed` and is not graded. A cheap model from the second family is usually enough as a
 reviewer for extraction and classification. Use a stronger reviewer for reasoning and code.
 
+## 3b. Subscription providers (no API keys)
+
+Instead of API keys you can use the plans you already pay for, through each vendor's official CLI
+sign-in. Three opt-in providers do this:
+
+| Provider | Models | Sign-in it reads | How it calls the model |
+|---|---|---|---|
+| `openai-codex` | GPT (`gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6.3-astra`) | `~/.codex/auth.json` from `codex login` (ChatGPT sign-in; `$CODEX_HOME` respected) | `POST https://chatgpt.com/backend-api/codex/responses`, streamed, `store: false`, native tool calls |
+| `anthropic-oauth` | Claude (`claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2`) | `~/.claude/.credentials.json` from `claude` /login (`$CLAUDE_CONFIG_DIR` respected), or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` | Messages API with a Bearer token and the Claude Code headers; native tool use |
+| `antigravity` | Gemini (`gemini-4-hydrogen`, `-neon`, `-argon`, `-carbon`) | the `agy` CLI's own login (`agy login`) | runs `agy --output-format stream-json` once per call |
+
+**GPT routes need a ChatGPT plan that includes Codex.** Without one, `codex login` may still
+succeed, but calls fail (HTTP 400 `model_not_found` "not supported when using Codex with a ChatGPT
+account", or 401/403). In the live check on an account without a paid plan only `gpt-6-luna`
+answered; `gpt-6.1-terra`, `gpt-6.1-sol` and `gpt-6.3-astra` returned that HTTP 400 (see
+`evals/subscription_smoke.md`). The routes stay enabled: at run time a failing route is recorded
+and the call fails over to the next route in the chain, it does not stop the run.
+
+Sign in once per CLI, on the machine that runs earnedroute:
+
+- **GPT:** `codex login` and choose "Sign in with ChatGPT" (an API-key login does not count).
+- **Claude:** either run `claude` and sign in with `/login`, which writes
+  `~/.claude/.credentials.json`, or run `claude setup-token` and export the printed token as
+  `CLAUDE_CODE_OAUTH_TOKEN` (the variable wins over the file). Useful where the CLI stores its login
+  elsewhere and the file holds empty tokens, as on the test machine here.
+- **Gemini:** `agy login` (Google sign-in). `agy models` lists the models your plan serves.
+
+`evals/roster_subscription.yaml` mirrors an 11-role model map (4 GPT, 4 Gemini, 3 Claude). Use it
+directly, or let `earnedroute init --subscription` add the routes of every CLI you are signed in to.
+`gemini-4-argon` is in the roster but `enabled: false`: agy 1.6.1 does not know that model.
+
+```bash
+earnedroute roster --check --roster evals/roster_subscription.yaml
+earnedroute smoke --roster evals/roster_subscription.yaml
+```
+
+**Missing sign-ins do not break the roster.** A provider whose CLI is not signed in (or whose
+token has expired) is skipped with the command to run, like a route with a missing API key. Every
+task type keeps a route when one family is gone: `gpt-6.1-sol` is the default reviewer, and when
+GPT is unavailable or fails, Claude work is reviewed by `gemini-4-carbon` and Gemini work by a
+Claude route (the reviewer is always from another family). This is tested in
+`tests/test_subscription_providers.py`.
+
+Design choices:
+
+- **Tokens.** Read from the CLI's file at every call; never copied, logged or written to the
+  ledger, and scrubbed from every error. earnedroute **does not refresh**: refresh tokens rotate and
+  the CLIs refresh on their own schedule, so writing back would race them. An expired token fails
+  with "run `codex` / `claude` once to refresh". Nothing under `~/.codex` or `~/.claude` is written.
+- **agy.** The token file is never opened; it is symlinked into a temporary private `HOME`, with an
+  empty working folder. In agent mode tools are offered as a `<tool_call>{json}</tool_call>` text
+  protocol and parsed into normal tool calls, so earnedroute's own tool loop and sandbox run them.
+  agy's native tools are never allowed: the first native tool step kills the process and fails the call.
+  Model ids are passed as written (`gemini-4-hydrogen`), with `--effort` only when a role sets one;
+  agy accepts bare ids as well as its `-low/-medium/-high` suffixed names, so no suffix is added.
+- **Billing.** Routes say `billing: subscription`. Cost shows as **0 USD, which is not free**: the
+  plan's flat fee and usage limits apply. Token counts are still recorded. The cost-saving numbers
+  in this README are for metered API prices and say nothing about subscription limits.
+- **Terms.** Using subscription OAuth outside the vendor's own app may break that vendor's terms of
+  service. These providers are opt-in; you decide whether to use them.
+
 ## 4. Pins, output limits and the policy file
 
 `policy.yaml` decides which actions run automatically, need approval or are forbidden. It also

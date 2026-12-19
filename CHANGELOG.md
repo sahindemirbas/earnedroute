@@ -12,6 +12,12 @@ All notable changes to this project are listed here. The format follows
   a new subtask field for reviewer-only files. A first live run is recorded in
   `evals/public/results/2026-12-18-hidden/`.
 
+- Subscription providers without API keys: `openai-codex` (ChatGPT login of the Codex CLI;
+  needs a plan that includes Codex), `anthropic-oauth` (Claude Code login) and `antigravity`
+  (Google's `agy` CLI), with native or emulated tool calls. A missing or expired sign-in skips the
+  routes with the command to run. New `billing: subscription` route field, `init --subscription`,
+  and `evals/roster_subscription.yaml` (11 routes, cross-family reviewer fallback).
+
 ### Changed
 
 - `orchestrator.py` is split into assignment, escalation, review and run type modules, with no
