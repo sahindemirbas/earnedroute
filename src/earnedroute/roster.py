@@ -20,7 +20,9 @@ import yaml
 
 from .roles import ROSTER_ROLES, RolesPolicyError, parse_route_effort
 
-KNOWN_PROVIDERS = frozenset({"mock", "anthropic", "openai", "gemini", "ollama", "openai_compatible"})
+KNOWN_PROVIDERS = frozenset({"mock", "anthropic", "openai", "gemini", "ollama", "openai_compatible",
+                             "openai-codex", "anthropic-oauth", "antigravity"})
+BILLING_MODES = ("metered", "subscription")
 PLACEHOLDER_ID = "SET-ME"
 TASK_TYPES = ("extraction", "classification", "reasoning", "drafting", "coding", "review")
 DEFAULT_TIMEOUT_S = 60.0
@@ -52,6 +54,8 @@ class Route:
     base_url: str | None = None  # custom endpoint (OpenAI-compatible gateways, local servers)
     api_key_env: str | None = None  # environment variable holding this route's key
     effort: dict[str, str] = field(default_factory=dict, compare=False)  # role to effort override
+    # "subscription": paid by a flat plan, no per-token price; cost shows as 0 but tokens are still counted.
+    billing: str = "metered"
 
     @property
     def provider_key(self) -> str:
@@ -205,7 +209,13 @@ def parse_roster(data: Any) -> Roster:
             errors.append(str(exc))
             effort = {}
 
+        billing = entry.get("billing", "metered")
+        if billing not in BILLING_MODES:
+            errors.append(f"{where}: 'billing' must be one of {', '.join(BILLING_MODES)}")
+            billing = "metered"
         pricing = entry.get("pricing")
+        if pricing is None and billing == "subscription":
+            pricing = {"input_per_mtok": 0.0, "output_per_mtok": 0.0, "source": "subscription"}
         in_cost = out_cost = 0.0
         verified, source = True, ""
         if not isinstance(pricing, dict):
@@ -240,6 +250,7 @@ def parse_roster(data: Any) -> Roster:
                 base_url=base_url if isinstance(base_url, str) else None,
                 api_key_env=api_key_env if isinstance(api_key_env, str) else None,
                 effort=effort,
+                billing=billing,
             )
         )
 
@@ -316,7 +327,8 @@ def check_roster(roster: Roster) -> list[str]:
         if r.tier < top_tier and r.default_for and all(sel.escalation(r, t) is None for t in r.default_for):
             warnings.append(f"route '{r.name}': no escalation target (set escalate_to or add a stronger "
                             "route for its task types)")
-        if r.provider not in ("mock", "ollama") and (not r.price_verified or r.list_price == 0):
+        if (r.provider not in ("mock", "ollama") and r.billing != "subscription"
+                and (not r.price_verified or r.list_price == 0)):
             warnings.append(f"route '{r.name}': price missing or unverified, cost and budget figures "
                             "will be wrong")
     if roster.orchestrator is None:

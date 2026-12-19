@@ -6,7 +6,10 @@ import os
 import re
 from collections.abc import Mapping
 
+from ._oauth import login_problem
 from .anthropic import AnthropicProvider
+from .anthropic_oauth import AnthropicOAuthProvider
+from .antigravity import AntigravityProvider
 from .base import (
     AuthError,
     CompletionRequest,
@@ -19,6 +22,7 @@ from .base import (
     ToolCall,
     ToolSpec,
 )
+from .codex import OpenAICodexProvider
 from .gemini import GeminiProvider
 from .mock import MockProvider, MockScenario, MockTurn, final_turn, tool_turn
 from .ollama import OllamaProvider, normalise_host
@@ -31,7 +35,13 @@ PROVIDER_CLASSES: dict[str, type[Provider]] = {
     "gemini": GeminiProvider,
     "ollama": OllamaProvider,
     "openai_compatible": OpenAICompatibleProvider,
+    "openai-codex": OpenAICodexProvider,
+    "anthropic-oauth": AnthropicOAuthProvider,
+    "antigravity": AntigravityProvider,
 }
+
+# Opt-in providers that use a subscription through the vendor's own CLI sign-in instead of an API key.
+SUBSCRIPTION_PROVIDERS = frozenset({"openai-codex", "anthropic-oauth", "antigravity"})
 
 # A live provider counts as configured when this environment variable is set.
 LIVE_PROVIDER_ENV = {
@@ -89,6 +99,14 @@ def build_providers(roster, *, mock: bool = False, env: Mapping[str, str] | None
         if missing:
             skipped[route.name] = "missing variable for base_url: set " + ", ".join(missing)
             continue
+        if route.provider in SUBSCRIPTION_PROVIDERS:
+            # Signed in with the official CLI or skipped with what to run; tokens stay in the CLI's files.
+            problem = login_problem(route.provider, env)
+            if problem:
+                skipped[route.name] = problem
+            elif route.provider_key not in providers:
+                providers[route.provider_key] = PROVIDER_CLASSES[route.provider](base_url=base_url, env=env)
+            continue
         if route.provider == "ollama":
             # Ollama needs no key: the route's base_url or OLLAMA_HOST configures it.
             host = base_url or env.get(LIVE_PROVIDER_ENV["ollama"])
@@ -119,7 +137,9 @@ def build_provider(name: str) -> Provider:
 
 
 __all__ = [
+    "AnthropicOAuthProvider",
     "AnthropicProvider",
+    "AntigravityProvider",
     "AuthError",
     "CompletionRequest",
     "CompletionResponse",
@@ -131,12 +151,14 @@ __all__ = [
     "MockTurn",
     "OllamaProvider",
     "OpenAICompatibleProvider",
+    "OpenAICodexProvider",
     "OpenAIProvider",
     "PROVIDER_CLASSES",
     "Provider",
     "ProviderError",
     "ProviderTimeout",
     "RateLimitError",
+    "SUBSCRIPTION_PROVIDERS",
     "ToolCall",
     "ToolSpec",
     "build_provider",
