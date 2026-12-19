@@ -1,0 +1,207 @@
+# Subscription roster: the 11 roles of the Hermes model map, through the vendors' own CLI sign-ins.
+# Opt-in. No API keys: GPT uses the Codex CLI's ChatGPT login (needs a ChatGPT plan that includes Codex),
+# Claude uses the Claude Code login, Gemini runs Google's `agy` CLI. A provider whose CLI is not signed in
+# is skipped with the reason, and the other families cover its task types (see docs/setup.md).
+# billing: subscription means a flat plan: cost shows as 0 USD, which is not "free" (plan limits apply).
+# Tiers order strength for escalation; no two routes share a tier for the same task type, because with
+# all prices at 0 a tie would leave the default to name order.
+# Using subscription OAuth outside the vendor's own app may be against that vendor's terms; you decide.
+orchestrator: claude-opus-5-5
+routes:
+- name: gpt-6-luna
+  provider: openai-codex
+  family: gpt
+  model_id: gpt-6-luna
+  tier: 1
+  billing: subscription
+  pricing:
+    input_per_mtok: 0.0
+    output_per_mtok: 0.0
+    verified: true
+    source: subscription plan, no per-token price
+  default_for:
+  - extraction
+  timeout_s: 120
+  use_for: 'Bulk mechanical work and JSON extraction from plain documents. (Hermes role: luna.)'
+  avoid: Writing or changing code; judgement calls.
+  escalate_to: gpt-6.1-terra
+- name: gpt-6.1-terra
+  provider: openai-codex
+  family: gpt
+  model_id: gpt-6.1-terra
+  tier: 2
+  billing: subscription
+  pricing:
+    input_per_mtok: 0.0
+    output_per_mtok: 0.0
+    verified: true
+    source: subscription plan, no per-token price
+  default_for:
+  - extraction
+  - classification
+  timeout_s: 120
+  use_for: 'Parsing, classification, structured JSON output, summaries, claim checking. (Hermes role: terra.)'
+  avoid: Code changes and open-ended design.
+  escalate_to: gpt-6.1-sol
+- name: gpt-6.1-sol
+  provider: openai-codex
+  family: gpt
+  model_id: gpt-6.1-sol
+  tier: 3
+  billing: subscription
+  pricing:
+    input_per_mtok: 0.0
+    output_per_mtok: 0.0
+    verified: true
+    source: subscription plan, no per-token price
+  default_for:
+  - review
+  timeout_s: 180
+  use_for: 'Quality checks: code review, audits, verifying tests and results. Default reviewer of Claude and Gemini
+    work. (Hermes role: sol.)'
+  avoid: Long creative drafting.
+  escalate_to: gpt-6.3-astra
+- name: gpt-6.3-astra
+  provider: openai-codex
+  family: gpt
+  model_id: gpt-6.3-astra
+  tier: 4
+  billing: subscription
+  pricing:
+    input_per_mtok: 0.0
+    output_per_mtok: 0.0
+    verified: true
+    source: subscription plan, no per-token price
+  default_for:
+  - reasoning
+  timeout_s: 300
+  use_for: 'Second opinion on hard problems: difficult reasoning, maths, 3D and interactive code. (Hermes role:
+    astra.)'
+  avoid: Simple bulk work; it is slow for that.
+  escalate_to: claude-fable-5-2
+- name: gemini-4-hydrogen
+  provider: antigravity
+  family: gemini
+  model_id: gemini-4-hydrogen
+  tier: 1
+  billing: subscription
+  pricing:
+    input_per_mtok: 0.0
+    output_per_mtok: 0.0
+    verified: true
+    source: subscription plan, no per-token price
+  default_for:
+  - classification
+  timeout_s: 180
+  use_for: 'Fast executor: boilerplate, tests, mechanical edits, quick classification. (Hermes role: hydrogen.)'
+  avoid: Design decisions and subtle debugging.
+  escalate_to: gemini-4-neon
+- name: gemini-4-neon
+  provider: antigravity
+  family: gemini
+  model_id: gemini-4-neon
+  tier: 2
+  billing: subscription
+  pricing:
+    input_per_mtok: 0.0
+    output_per_mtok: 0.0
+    verified: true
+    source: subscription plan, no per-token price
+  default_for: []
+  timeout_s: 240
+  use_for: 'Web research summaries and web/UI code; backup coder. (Hermes role: neon.)'
+  avoid: Security-sensitive code; long multi-file refactors.
+  escalate_to: claude-opus-5-5
+# Disabled: agy 1.6.1 does not know gemini-4-argon (`agy models` lists hydrogen, neon, carbon and helium
+# only). Kept to mirror the Hermes role map; enable it once agy serves the model. gemini-4-carbon reviews instead.
+- name: gemini-4-argon
+  enabled: false
+  provider: antigravity
+  family: gemini
+  model_id: gemini-4-argon
+  tier: 4
+  billing: subscription
+  pricing:
+    input_per_mtok: 0.0
+    output_per_mtok: 0.0
+    verified: true
+    source: subscription plan, no per-token price
+  default_for: []
+  timeout_s: 240
+  use_for: 'Review and second opinion on code, multilingual text, memory and rule reviews. (Hermes role: argon.)'
+  avoid: Writing code from scratch.
+  escalate_to: claude-fable-5-2
+- name: gemini-4-carbon
+  provider: antigravity
+  family: gemini
+  model_id: gemini-4-carbon
+  tier: 4
+  billing: subscription
+  pricing:
+    input_per_mtok: 0.0
+    output_per_mtok: 0.0
+    verified: true
+    source: subscription plan, no per-token price
+  default_for:
+  - extraction
+  - drafting
+  - review
+  timeout_s: 360
+  use_for: 'Long synthesis and long context, writing that must follow rules to the letter, security audits. Reviewer
+    of Claude work when GPT is not available. (Hermes role: carbon.)'
+  avoid: Anything urgent; it is slow.
+  escalate_to: claude-fable-5-2
+- name: claude-sonnet-5-5
+  provider: anthropic-oauth
+  family: claude
+  model_id: claude-sonnet-5-5
+  tier: 2
+  billing: subscription
+  pricing:
+    input_per_mtok: 0.0
+    output_per_mtok: 0.0
+    verified: true
+    source: subscription plan, no per-token price
+  default_for:
+  - drafting
+  timeout_s: 120
+  use_for: 'Simple repetitive work and dialogue text. (Hermes role: sonnet.)'
+  avoid: Multi-file code changes and hard debugging.
+  escalate_to: claude-opus-5-5
+- name: claude-opus-5-5
+  provider: anthropic-oauth
+  family: claude
+  model_id: claude-opus-5-5
+  tier: 3
+  billing: subscription
+  pricing:
+    input_per_mtok: 0.0
+    output_per_mtok: 0.0
+    verified: true
+    source: subscription plan, no per-token price
+  default_for:
+  - coding
+  - reasoning
+  timeout_s: 240
+  use_for: 'Default implementation worker: features, multi-file work, hard debugging. (Hermes role: opus.)'
+  avoid: Bulk mechanical extraction; cheaper routes do it.
+  escalate_to: claude-fable-5-2
+- name: claude-fable-5-2
+  provider: anthropic-oauth
+  family: claude
+  model_id: claude-fable-5-2
+  tier: 5
+  billing: subscription
+  pricing:
+    input_per_mtok: 0.0
+    output_per_mtok: 0.0
+    verified: true
+    source: subscription plan, no per-token price
+  default_for:
+  - reasoning
+  - coding
+  - review
+  timeout_s: 300
+  use_for: 'Planning, design and architecture; the hardest work. Reviewer of Gemini and GPT work as a last resort.
+    (Hermes role: fable.)'
+  avoid: Routine work; keep it for the hard cases.
