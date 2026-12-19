@@ -19,7 +19,9 @@ solved 21 of 22 tasks on 2026-12-18, so review and escalation never fired. In th
 review strategies have information the single-model strategies lack, and that is what it
 measures: what a checker holding tests the worker cannot see adds, as CI does. It is not a
 comparison of the models on equal terms. The first live run (2026-12-18) is in
-[evals/public/results/2026-12-18-hidden](../evals/public/results/2026-12-18-hidden/README.md). See
+[evals/public/results/2026-12-18-hidden](../evals/public/results/2026-12-18-hidden/README.md), and
+the three-repeat run that extends it is in
+[evals/public/results/2026-12-19-hidden-3x](../evals/public/results/2026-12-19-hidden-3x/README.md). See
 [evals/public/README.md](../evals/public/README.md#hidden-acceptance-tests).
 
 The smoke suite does not separate the models (in the live run below the cheapest route passed every

@@ -10,7 +10,8 @@ All notable changes to this project are listed here. The format follows
 
 - Hidden acceptance tests mode for the public benchmark (`run_public.py --hidden-tests`), built on
   a new subtask field for reviewer-only files. A first live run is recorded in
-  `evals/public/results/2026-12-18-hidden/`.
+  `evals/public/results/2026-12-18-hidden/`, and a three-repeat run that extends it in
+  `evals/public/results/2026-12-19-hidden-3x/` (cheap_first 65/66, strongest 66/66, cheapest 31/66).
 
 - Subscription providers without API keys: `openai-codex` (ChatGPT login of the Codex CLI;
   needs a plan that includes Codex), `anthropic-oauth` (Claude Code login) and `antigravity`
@@ -19,6 +20,9 @@ All notable changes to this project are listed here. The format follows
   and `evals/roster_subscription.yaml` (11 routes, cross-family reviewer fallback).
 
 ### Changed
+
+- The README leads with the three-repeat hidden-tests result; the visible-tests run moved to
+  `docs/benchmark-visible.md`.
 
 - The code base is formatted with `ruff format`, CI checks the formatting, and the dev extra pins
   ruff to 0.17 so the check does not move with new ruff style releases. No behaviour change.

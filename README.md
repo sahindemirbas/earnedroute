@@ -7,10 +7,10 @@ from another provider check the result by running the tests itself. A failed che
 a stronger model, and every checked outcome is recorded, so a cheap model keeps the work it handles
 well. The live benchmark below reports what this saved and where it did not pay off.
 
-Finding so far: on 22 public Python exercises with the tests held back from the worker, starting on
-the cheap model and letting a reviewer run the hidden tests solved 21/22 for 1.27 USD, against
-22/22 for 2.09 USD with the strongest model alone and 12/22 for the cheap model alone. One repeat,
-so read it as a first measurement, not a settled result.
+Finding so far: on 22 public Python exercises with the tests held back from the worker, over three
+repeats, starting on the cheap model and letting a reviewer run the hidden tests solved 65/66 runs
+for 58% of the per-run cost of the strongest model alone (66/66). The cheap model alone solved
+31/66. It is a small public sample, so read it as a measurement on these tasks, not a general claim.
 
 It is a Python library and CLI. Each subtask goes to a model route chosen for its role, and a
 route from a different model family must accept the result. Every checked outcome goes into a ledger per route and task type. The idea is that
@@ -30,76 +30,45 @@ The dashboard on demo data from `scripts/dashboard_demo.py`. Everything in it is
 
 ### Hidden acceptance tests
 
-A live run on 2026-12-18 in the harness's hidden acceptance tests mode: the same 22 Python
-exercises, but the test file is kept out of the worker's workspace and only the reviewer has it.
-One repeat, real providers, 0.30 USD budget per run, `review.require_receipt` on.
+A live run in the harness's hidden acceptance tests mode: 22 Python exercises from
+Aider-AI/polyglot-benchmark, with the test file kept out of the worker's workspace so that only the
+reviewer has it. Three repeats (66 runs per strategy), real providers, 0.30 USD budget per run,
+`review.require_receipt` on. Repeat 1 ran on 2026-12-18, repeats 2 and 3 on 2026-12-19.
 
-| Strategy | What runs | Solved | Total cost USD | Mean time per run |
-|---|---|---|---|---|
-| cheapest | `claude-haiku-5-5` alone, no tests, no review | 12/22 | 0.0870 | 20.3 s |
-| strongest | `claude-opus-5-5` alone, no tests, no review | 22/22 | 2.0934 | 19.6 s |
-| cheap_first | cheap route works, a cross-family reviewer runs the hidden tests, rejection escalates | 21/22 | 1.2734 | 47.5 s |
+| Strategy | What runs | Solved | Wilson 95% | Total cost USD | USD per run | Mean time per run |
+|---|---|---|---|---|---|---|
+| cheapest | `claude-haiku-5-5` alone, no tests, no review | 31/66 | 0.35-0.59 | 0.2450 | 0.0037 | 19.3 s |
+| strongest | `claude-opus-5-5` alone, no tests, no review | 66/66 | 0.94-1.00 | 6.3032 | 0.0955 | 19.4 s |
+| cheap_first | cheap route works, a cross-family reviewer runs the hidden tests, rejection escalates | 65/66 | 0.92-1.00 | 3.6668 | 0.0556 | 59.3 s |
 
 What this shows, and what it does not:
 
 - This mode is not a comparison of the models on equal terms. The review strategy has tests the
   single-model strategies never see. What it measures is what a checker holding tests the worker
   cannot see adds, the way CI does.
-- With that checker the cheap model went from 12/22 to 21/22 (exact sign test against cheapest
-  alone, 9 against 0, p = 0.0039). Against the strongest model alone the difference is one task
-  and not significant (p = 1.0).
-- `cheap_first` cost 61% of strongest-alone (0.058 against 0.095 USD per run). The reviewer was
-  75% of its cost, so a cheaper reviewer is the obvious lever.
-- The review path was exercised this time: 13 rejections over 11 tasks. On 10 of those tasks the
-  cheap route revised its work and passed, so most of the gain came from the rejection and
-  revision loop, not from escalation. There were 2 escalations, both to `claude-sonnet-5-5`.
-- The one miss, paasio, was rejected twice, escalated, and ran out of its 0.30 USD run budget on
-  the second route before a review. A larger run budget might have solved it; that was not tried.
+- With that checker the cheap model went from 31/66 to 65/66 (exact sign test on paired runs
+  against cheapest alone, 34 against 0, p < 0.0001). Against the strongest model alone the
+  difference is one run and not significant (p = 1.0).
+- `cheap_first` cost 58% of strongest-alone per run (0.056 against 0.095 USD) and took about three
+  times as long. The reviewer was 77% of its cost, so a cheaper reviewer is the obvious lever.
+- The review path did the work: 41 rejections over 37 runs, and in 34 of those runs the cheap route
+  revised its work and passed without escalating. 6 runs escalated to `claude-sonnet-5-5`; none
+  needed `claude-opus-5-5`.
+- The one miss is paasio in repeat 1: rejected twice, escalated, and out of its 0.30 USD run budget
+  before a review on the second route. It passed in the other two repeats.
 - Every accepted run had a passing check receipt on the final files, and grading found no false
-  accepts.
+  accepts and no false rejects.
+- Three repeats of 22 public exercises is still a small sample, and public exercises may be in the
+  models' training data.
 
-The run cost 3.45 USD. Rows, report and command:
-[evals/public/results/2026-12-18-hidden](evals/public/results/2026-12-18-hidden/README.md).
+The three repeats cost 10.22 USD. Rows, per-repeat results, report and command:
+[evals/public/results/2026-12-19-hidden-3x](evals/public/results/2026-12-19-hidden-3x/README.md).
 
 ### Visible tests
 
-A live run of the public benchmark harness on 2026-12-18: 22 Python exercises from
-Aider-AI/polyglot-benchmark, one repeat, real providers, 0.30 USD budget per run. The worker could
-see and run the test file.
-
-| Strategy | What runs | Solved | Total cost USD | Mean time per run |
-|---|---|---|---|---|
-| cheapest | `claude-haiku-5-5` alone, no review | 21/22 | 0.0641 | 10.9 s |
-| strongest | `claude-opus-5-5` alone, no review | 22/22 | 1.7105 | 11.0 s |
-| by_role | roster default for coding (the strongest route), plus cross-family review | 22/22 | 2.2306 | 21.2 s |
-| cheap_first | cheapest route works, a cross-family reviewer runs the tests, rejection escalates | 21/22 | 0.4639 | 20.0 s |
-
-What this shows, and what it does not:
-
-- No pair of strategies differs significantly. The exact sign test gives p = 1.0 for every pair
-  and the Wilson intervals overlap. It is 22 tasks and one repeat.
-- The benchmark does not separate the models. The cheapest model alone solved 21 of 22 at about
-  1/27 of the strongest model's cost. On this task set a single cheap model is the cheapest good
-  answer.
-- `by_role` with this roster cost more than the strongest model alone for the same result.
-  Sending coding to the strongest route by default and reviewing on top cannot save money. That is
-  a finding about the roster default, and it is why `cheap_first` was added.
-- `cheap_first` cost 27% of strongest-alone and 21% of `by_role`, with one task fewer solved. 85%
-  of its cost was the reviewer. The reviewer never rejected anything and no escalation fired in
-  any strategy, so the review and escalation path was not exercised by live data, and its value is
-  unproven here. All 21 accepted `cheap_first` runs had a passing check receipt on the final files,
-  and there were no false accepts.
-- Neither failure was a wrong answer. Both were replies from `claude-haiku-5-5` cut off at the
-  output limit: bowling under `cheap_first` and paasio under `cheapest`. Each run stopped there,
-  without review or escalation, and the same model solved each task under the other strategy. So
-  the cheap model solved every task on which its reply was complete, and the two misses measure
-  an output limit in the harness configuration, not model quality.
-
-The whole live run cost about 4.47 USD. The raw rows, the report and the exact commands are in
-[evals/public/results/2026-12-18](evals/public/results/2026-12-18/README.md); the harness is
-described in [evals/public/README.md](evals/public/README.md). After this run, a reply cut off at
-the output limit can move to the next route (`agent.escalate_on_truncation`, on for `cheap_first`).
-The recorded run predates that change and was not repeated.
+An earlier run in which the worker could see the test file did not separate the models: the cheap
+model alone solved 21/22 for 0.06 USD, the strongest 22/22 for 1.71 USD, and the reviewer never
+rejected anything. The table and notes are in [docs/benchmark-visible.md](docs/benchmark-visible.md).
 
 Parallel subtasks, simulated: 8 independent subtasks with 0.2 s of simulated latency per mock call
 took 3.22 s with one worker and 0.81 s with four (`scripts/measure_parallel.py`). This measures the
@@ -303,16 +272,18 @@ runs of this project.
 
 ## Limitations
 
-- The live benchmark is 22 tasks with one repeat. Nothing in it is statistically significant.
-- The review and escalation path was not exercised by live data: no rejection and no escalation
-  happened in any strategy.
+- The live benchmark is 22 public tasks. In hidden-tests mode with three repeats the review loop
+  is significantly better than the cheap model alone, but it is not distinguishable from the
+  strongest model alone, and the visible-tests run had one repeat and no significant difference.
+- Escalation fired in 6 of 66 hidden-tests runs and never reached the top route, so the full
+  escalation chain is lightly exercised by live data.
 - Effort mapping is unit-tested against each provider's documented parameter. Only what the live
   run actually sent has been seen working against a live API.
 - In agent mode a reviewer pass counts only with a passing check receipt on the reviewed files
   (`review.require_receipt`, on in the shipped policy). A reviewer that passes twice without one
   leaves the subtask unreviewed, which is safer but costs a second review call. Setting the option
-  off restores the old rule, where such a pass is accepted on the reviewer's word. The live
-  benchmark above ran before this rule existed. Single-call mode reviews are not affected.
+  off restores the old rule, where such a pass is accepted on the reviewer's word. The
+  visible-tests benchmark ran before this rule existed; the hidden-tests runs had it on. Single-call mode reviews are not affected.
 - The proxy does not support every Chat Completions feature: streaming is simulated, budgets live
   in memory, and it is text only. The full list is in [docs/proxy.md](docs/proxy.md).
 - After a SIGKILL, the temporary copy of the workspace is left behind in the system temporary
@@ -335,7 +306,7 @@ runs of this project.
 
 ## Roadmap
 
-- More repeats per task, so differences can reach significance.
+- A larger task set, including tasks outside public benchmarks.
 - A cheaper reviewer route, since the reviewer was most of `cheap_first`'s cost in hidden mode.
 - A second provider family as worker, not only as reviewer.
 - Repeat the visible-tests run with `escalate_on_truncation` on for `cheap_first`.

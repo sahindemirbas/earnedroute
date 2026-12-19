@@ -176,7 +176,9 @@ In the mock the hidden tests reject the cheap route twice on `clamp-range` and `
 escalates to the route that solves them. Those numbers are simulated.
 
 Live results: the 2026-12-18 run is recorded in
-[results/2026-12-18-hidden](results/2026-12-18-hidden/README.md) and summarised in the main README.
+[results/2026-12-18-hidden](results/2026-12-18-hidden/README.md), and the three-repeat run that
+extends it in [results/2026-12-19-hidden-3x](results/2026-12-19-hidden-3x/README.md), which the main
+README summarises.
 
 ## Reading the report
 
