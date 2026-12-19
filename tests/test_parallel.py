@@ -33,21 +33,42 @@ BASE = Policy(actions={"generate": "auto", "tool": "auto"})
 
 def parallel(policy: Policy, n: int = 2) -> Policy:
     # These tests are about merging; the default mock reviewer passes without running a check.
-    return dataclasses.replace(policy, parallel=ParallelPolicy(max_workers=n),
-                               review=dataclasses.replace(policy.review, require_receipt=False))
+    return dataclasses.replace(
+        policy, parallel=ParallelPolicy(max_workers=n), review=dataclasses.replace(policy.review, require_receipt=False)
+    )
 
 
 def orch(roster, policy, memory=None, tools=None, scenarios=None, tmp_path=None, **kwargs):
-    return Orchestrator(roster, {"mock": MockProvider(scenarios or {})}, memory=memory or Memory(), policy=policy,
-                        approval=approve_all, sleep=lambda s: None, tools=tools,
-                        runs_dir=(tmp_path / "runs") if tmp_path is not None else "runs", **kwargs)
+    return Orchestrator(
+        roster,
+        {"mock": MockProvider(scenarios or {})},
+        memory=memory or Memory(),
+        policy=policy,
+        approval=approve_all,
+        sleep=lambda s: None,
+        tools=tools,
+        runs_dir=(tmp_path / "runs") if tmp_path is not None else "runs",
+        **kwargs,
+    )
 
 
 def tool_job(ids, deps=None):
     deps = deps or {}
-    return Job(name="tools", goal="", subtasks=tuple(
-        Subtask(id=i, prompt=f"step {i}", task_type="extraction", action="tool", tool="t",
-                depends_on=tuple(deps.get(i, ()))) for i in ids))
+    return Job(
+        name="tools",
+        goal="",
+        subtasks=tuple(
+            Subtask(
+                id=i,
+                prompt=f"step {i}",
+                task_type="extraction",
+                action="tool",
+                tool="t",
+                depends_on=tuple(deps.get(i, ())),
+            )
+            for i in ids
+        ),
+    )
 
 
 def test_policy_key_parses_and_defaults_to_one():
@@ -227,11 +248,21 @@ def write_script(path, text):
 
 
 def workspace_job(a_route, b_route, deps=()):
-    return Job(name="ws", goal="", subtasks=(
-        Subtask(id="a", prompt="Write the first file.", task_type="coding", route=a_route, mode="agent"),
-        Subtask(id="b", prompt="Write the second file.", task_type="coding", route=b_route, mode="agent",
-                depends_on=tuple(deps)),
-    ))
+    return Job(
+        name="ws",
+        goal="",
+        subtasks=(
+            Subtask(id="a", prompt="Write the first file.", task_type="coding", route=a_route, mode="agent"),
+            Subtask(
+                id="b",
+                prompt="Write the second file.",
+                task_type="coding",
+                route=b_route,
+                mode="agent",
+                depends_on=tuple(deps),
+            ),
+        ),
+    )
 
 
 @pytest.fixture
@@ -243,11 +274,14 @@ def ws(tmp_path):
 
 
 def test_parallel_agents_editing_different_files_both_land(two_family_roster, ws, tmp_path):
-    scenarios = {"a-small": MockScenario(agent_script=write_script("one.txt", "one\n")),
-                 "a-large": MockScenario(agent_script=write_script("two.txt", "two\n"))}
+    scenarios = {
+        "a-small": MockScenario(agent_script=write_script("one.txt", "one\n")),
+        "a-large": MockScenario(agent_script=write_script("two.txt", "two\n")),
+    }
     memory = Memory()
-    o = orch(two_family_roster, parallel(load_policy(POLICY_YAML)), memory=memory, scenarios=scenarios,
-             tmp_path=tmp_path)
+    o = orch(
+        two_family_roster, parallel(load_policy(POLICY_YAML)), memory=memory, scenarios=scenarios, tmp_path=tmp_path
+    )
     result = o.run(workspace_job("a-small", "a-large"), workspace=ws, run_id="p1")
     assert [s.status for s in result.subtasks] == ["done", "done"], [s.error for s in result.subtasks]
     work = tmp_path / "runs" / "p1" / "workspace"
@@ -259,11 +293,14 @@ def test_parallel_agents_editing_different_files_both_land(two_family_roster, ws
 
 
 def test_same_file_conflict_is_reported_and_first_kept(two_family_roster, ws, tmp_path):
-    scenarios = {"a-small": MockScenario(agent_script=write_script("same.txt", "from a\n")),
-                 "a-large": MockScenario(agent_script=write_script("same.txt", "from b\n"))}
+    scenarios = {
+        "a-small": MockScenario(agent_script=write_script("same.txt", "from a\n")),
+        "a-large": MockScenario(agent_script=write_script("same.txt", "from b\n")),
+    }
     memory = Memory()
-    o = orch(two_family_roster, parallel(load_policy(POLICY_YAML)), memory=memory, scenarios=scenarios,
-             tmp_path=tmp_path)
+    o = orch(
+        two_family_roster, parallel(load_policy(POLICY_YAML)), memory=memory, scenarios=scenarios, tmp_path=tmp_path
+    )
     result = o.run(workspace_job("a-small", "a-large"), workspace=ws, run_id="p2")
     by_status = {s.status: s for s in result.subtasks}
     assert set(by_status) == {"done", "conflict"}
@@ -277,8 +314,10 @@ def test_same_file_conflict_is_reported_and_first_kept(two_family_roster, ws, tm
 
 
 def test_dependent_workspace_subtasks_stay_sequential(two_family_roster, ws, tmp_path):
-    scenarios = {"a-small": MockScenario(agent_script=write_script("same.txt", "from a\n")),
-                 "a-large": MockScenario(agent_script=write_script("same.txt", "from b\n"))}
+    scenarios = {
+        "a-small": MockScenario(agent_script=write_script("same.txt", "from a\n")),
+        "a-large": MockScenario(agent_script=write_script("same.txt", "from b\n")),
+    }
     o = orch(two_family_roster, parallel(load_policy(POLICY_YAML)), scenarios=scenarios, tmp_path=tmp_path)
     result = o.run(workspace_job("a-small", "a-large", deps=["a"]), workspace=ws, run_id="p3")
     assert [s.status for s in result.subtasks] == ["done", "done"]

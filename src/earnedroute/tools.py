@@ -198,7 +198,8 @@ def classify_command(command: str, policy: CommandPolicy) -> CommandDecision:
             return CommandDecision(
                 "invalid",
                 reason="shell syntax (pipes, ;, &, redirects, $(...), backticks, newlines) is not allowed: commands "
-                       "run without a shell. Run one command per run_command call, and use write_file to create files.")
+                "run without a shell. Run one command per run_command call, and use write_file to create files.",
+            )
         return CommandDecision("approve", ("/bin/sh", "-c", command), "shell command", shell=True)
     if any(_prefix_match(argv, entry) for entry in policy.allow):
         if any(_leaves_workspace(a) for a in argv[1:]):
@@ -244,13 +245,21 @@ def _kill_group(proc: subprocess.Popen) -> None:
         pass
 
 
-def execute_command(argv: list[str] | tuple[str, ...], cwd: str | Path, timeout_s: float,
-                    env: Mapping[str, str]) -> CommandRun:
+def execute_command(
+    argv: list[str] | tuple[str, ...], cwd: str | Path, timeout_s: float, env: Mapping[str, str]
+) -> CommandRun:
     """Run argv in its own process group; on timeout kill the whole group."""
     start = time.monotonic()
     try:
-        proc = subprocess.Popen(list(argv), cwd=str(cwd), env=dict(env), stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        proc = subprocess.Popen(
+            list(argv),
+            cwd=str(cwd),
+            env=dict(env),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
     except FileNotFoundError as exc:
         raise ToolError(f"command not found: {argv[0]}") from exc
     except OSError as exc:
@@ -265,8 +274,12 @@ def execute_command(argv: list[str] | tuple[str, ...], cwd: str | Path, timeout_
             out, _ = proc.communicate(timeout=5)
         except subprocess.TimeoutExpired:
             out = b""
-    return CommandRun(None if timed_out else proc.returncode, (out or b"").decode("utf-8", errors="replace"),
-                      timed_out, time.monotonic() - start)
+    return CommandRun(
+        None if timed_out else proc.returncode,
+        (out or b"").decode("utf-8", errors="replace"),
+        timed_out,
+        time.monotonic() - start,
+    )
 
 
 # ---------------------------------------------------------------- tool set
@@ -305,8 +318,9 @@ class ToolSet:
             return ToolResult(call.name, False, cap_text(f"error: {call.error}"))
         tool = self.tools.get(call.name)
         if tool is None:
-            return ToolResult(call.name, False,
-                              f"error: unknown tool '{call.name}'. Available tools: {', '.join(self.tools)}")
+            return ToolResult(
+                call.name, False, f"error: unknown tool '{call.name}'. Available tools: {', '.join(self.tools)}"
+            )
         if not isinstance(call.arguments, dict):
             return ToolResult(call.name, False, "error: tool arguments must be a JSON object")
         try:
@@ -343,35 +357,61 @@ def _schema(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
 _PATH = {"type": "string", "description": "Path relative to the workspace root."}
 
 TOOL_SPECS: dict[str, ToolSpec] = {
-    "list_dir": ToolSpec("list_dir", "List the files and folders in a workspace folder.",
-                         _schema({"path": {"type": "string", "description": "Folder, default '.'"}}, [])),
+    "list_dir": ToolSpec(
+        "list_dir",
+        "List the files and folders in a workspace folder.",
+        _schema({"path": {"type": "string", "description": "Folder, default '.'"}}, []),
+    ),
     "read_file": ToolSpec(
-        "read_file", f"Read a text file. Output is capped at {OUTPUT_CAP} characters; use a line range for long files.",
-        _schema({"path": _PATH,
-                 "start_line": {"type": "integer", "description": "First line, 1-based (optional)."},
-                 "end_line": {"type": "integer", "description": "Last line, inclusive (optional)."}}, ["path"])),
-    "write_file": ToolSpec("write_file", "Create or overwrite a text file with the given content.",
-                           _schema({"path": _PATH, "content": {"type": "string"}}, ["path", "content"])),
+        "read_file",
+        f"Read a text file. Output is capped at {OUTPUT_CAP} characters; use a line range for long files.",
+        _schema(
+            {
+                "path": _PATH,
+                "start_line": {"type": "integer", "description": "First line, 1-based (optional)."},
+                "end_line": {"type": "integer", "description": "Last line, inclusive (optional)."},
+            },
+            ["path"],
+        ),
+    ),
+    "write_file": ToolSpec(
+        "write_file",
+        "Create or overwrite a text file with the given content.",
+        _schema({"path": _PATH, "content": {"type": "string"}}, ["path", "content"]),
+    ),
     "replace_in_file": ToolSpec(
         "replace_in_file",
         "Replace one exact piece of text in a file. old_text must occur exactly once; "
         "include context to make it unique.",
-        _schema({"path": _PATH, "old_text": {"type": "string"}, "new_text": {"type": "string"}},
-                ["path", "old_text", "new_text"])),
+        _schema(
+            {"path": _PATH, "old_text": {"type": "string"}, "new_text": {"type": "string"}},
+            ["path", "old_text", "new_text"],
+        ),
+    ),
     "search": ToolSpec(
         "search",
         f"Search files for a regular expression. Returns path:line: text, at most {SEARCH_MAX_RESULTS} matches.",
-        _schema({"pattern": {"type": "string", "description": "Python regular expression."},
-                 "path": {"type": "string", "description": "Folder or file to search, default '.'"},
-                 "glob": {"type": "string", "description": "Only files whose name matches, e.g. *.py (optional)."}},
-                ["pattern"])),
+        _schema(
+            {
+                "pattern": {"type": "string", "description": "Python regular expression."},
+                "path": {"type": "string", "description": "Folder or file to search, default '.'"},
+                "glob": {"type": "string", "description": "Only files whose name matches, e.g. *.py (optional)."},
+            },
+            ["pattern"],
+        ),
+    ),
     "run_command": ToolSpec(
         "run_command",
         "Run one command in the workspace root, without a shell (no pipes, ;, && or redirects). Returns the exit "
         "code and the combined output. Some commands need human approval or are refused.",
-        _schema({"command": {"type": "string", "description": "For example: python -m pytest -q"},
-                 "timeout_s": {"type": "number", "description": "Optional, cannot exceed the policy timeout."}},
-                ["command"])),
+        _schema(
+            {
+                "command": {"type": "string", "description": "For example: python -m pytest -q"},
+                "timeout_s": {"type": "number", "description": "Optional, cannot exceed the policy timeout."},
+            },
+            ["command"],
+        ),
+    ),
 }
 
 
@@ -424,7 +464,8 @@ class WorkspaceTools:
         header = f"{self.workspace.rel(path)}: lines {first}-{last} of {len(lines)}\n"
         if len(header) + len(body) > OUTPUT_CAP:
             body = body[: OUTPUT_CAP - len(header)] + (
-                f"\n[output cut at {OUTPUT_CAP} characters; read a smaller line range with start_line and end_line]")
+                f"\n[output cut at {OUTPUT_CAP} characters; read a smaller line range with start_line and end_line]"
+            )
         return header + body
 
     def _check_writable(self, path: Path) -> None:
@@ -508,8 +549,10 @@ class WorkspaceTools:
         status = "allowed by policy"
         if decision.kind == "approve":
             if self.read_only:
-                raise ToolError(f"command refused: {decision.reason}; this read-only tool set only runs "
-                                f"commands on the allow list ({', '.join(self.commands.allow)})")
+                raise ToolError(
+                    f"command refused: {decision.reason}; this read-only tool set only runs "
+                    f"commands on the allow list ({', '.join(self.commands.allow)})"
+                )
             if self.gate is None:
                 raise ToolError(f"command refused: {decision.reason} and no approval is available")
             gate = self._review(command, decision.reason)
@@ -532,8 +575,11 @@ class WorkspaceTools:
             run = execute_command(argv, self.workspace.root, timeout, env)
         finally:
             shutil.rmtree(home, ignore_errors=True)
-        head = (f"timed out after {timeout:g} s; the process group was killed" if run.timed_out
-                else f"exit code {run.exit_code}")
+        head = (
+            f"timed out after {timeout:g} s; the process group was killed"
+            if run.timed_out
+            else f"exit code {run.exit_code}"
+        )
         return cap_text(f"$ {command}\n{head} ({status})\n{run.output}")
 
     def _review(self, command: str, reason: str) -> GateResult:
@@ -542,8 +588,12 @@ class WorkspaceTools:
         default never lets unlisted commands run unasked."""
         assert self.gate is not None
         mode = self.gate.policy.actions.get(RUN_COMMAND_ACTION, NEEDS_APPROVAL)
-        action = ProposedAction(RUN_COMMAND_ACTION, self.subtask_id, {"command": command},
-                                description=f"agent wants to run a command ({reason})")
+        action = ProposedAction(
+            RUN_COMMAND_ACTION,
+            self.subtask_id,
+            {"command": command},
+            description=f"agent wants to run a command ({reason})",
+        )
         if mode in (AUTO, FORBIDDEN):
             return self.gate.review(action)
         strict = replace(self.gate.policy, actions={RUN_COMMAND_ACTION: NEEDS_APPROVAL})
@@ -554,9 +604,15 @@ class WorkspaceTools:
         return [Tool(TOOL_SPECS[n], getattr(self, n), n in READ_ONLY_TOOL_NAMES) for n in names]
 
 
-def build_toolset(workspace: str | Path | Workspace, *, commands: CommandPolicy | None = None,
-                  gate: ApprovalGate | None = None, subtask_id: str = "agent", read_only: bool = False,
-                  parent_env: Mapping[str, str] | None = None) -> ToolSet:
+def build_toolset(
+    workspace: str | Path | Workspace,
+    *,
+    commands: CommandPolicy | None = None,
+    gate: ApprovalGate | None = None,
+    subtask_id: str = "agent",
+    read_only: bool = False,
+    parent_env: Mapping[str, str] | None = None,
+) -> ToolSet:
     """The tool set for one agent. read_only=True gives list_dir, read_file, search and run_command,
     where run_command only runs allow-listed commands (meant for a reviewer). An allowed command can
     still write files: read_only limits the tools, it does not sandbox commands."""

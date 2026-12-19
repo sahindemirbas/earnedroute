@@ -65,8 +65,15 @@ DEFAULT_BUDGET_USD = 1.0
 REDACTED = "[redacted]"
 
 REFUSAL_PHRASES = (
-    "i can't help with", "i cannot help with", "i can't assist", "i cannot assist", "i'm sorry, but i can't",
-    "i am sorry, but i cannot", "i'm unable to help", "i am unable to help", "i won't be able to help",
+    "i can't help with",
+    "i cannot help with",
+    "i can't assist",
+    "i cannot assist",
+    "i'm sorry, but i can't",
+    "i am sorry, but i cannot",
+    "i'm unable to help",
+    "i am unable to help",
+    "i won't be able to help",
     "as an ai language model, i cannot",
 )
 
@@ -103,13 +110,17 @@ class ServeConfig:
             raise ServeConfigError(f"'serve.verify' must be one of {VERIFY_MODES}")
         pacing = data.get("min_interval_s") or {}
         if not isinstance(pacing, dict) or not all(
-                isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 for v in pacing.values()):
+            isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 for v in pacing.values()
+        ):
             raise ServeConfigError("'serve.min_interval_s' must map provider keys to seconds")
-        return cls(default_task_type=str(data.get("default_task_type", "reasoning")), verify=verify,
-                   max_escalations=positive_int("max_escalations", 1, 0),
-                   max_body_bytes=positive_int("max_body_bytes", 1_000_000),
-                   default_max_tokens=positive_int("default_max_tokens", 1024),
-                   min_interval_s={str(k): float(v) for k, v in pacing.items()})
+        return cls(
+            default_task_type=str(data.get("default_task_type", "reasoning")),
+            verify=verify,
+            max_escalations=positive_int("max_escalations", 1, 0),
+            max_body_bytes=positive_int("max_body_bytes", 1_000_000),
+            default_max_tokens=positive_int("default_max_tokens", 1024),
+            min_interval_s={str(k): float(v) for k, v in pacing.items()},
+        )
 
 
 def load_serve_config(path: str | Path) -> ServeConfig:
@@ -192,18 +203,29 @@ def secret_values(roster: Roster, env: Mapping[str, str]) -> list[str]:
 class Proxy:
     """Routing, calling, verification, budget and audit, independent of HTTP."""
 
-    def __init__(self, roster: Roster, providers: Mapping[str, Provider], *, policy: Policy | None = None,
-                 config: ServeConfig | None = None, db_path: str | Path = "earnedroute.db",
-                 budget_usd: float = DEFAULT_BUDGET_USD, mode: str = "live", retry: RetryPolicy | None = None,
-                 sleep: Callable[[float], None] = time.sleep, env: Mapping[str, str] | None = None,
-                 run_id: str | None = None) -> None:
+    def __init__(
+        self,
+        roster: Roster,
+        providers: Mapping[str, Provider],
+        *,
+        policy: Policy | None = None,
+        config: ServeConfig | None = None,
+        db_path: str | Path = "earnedroute.db",
+        budget_usd: float = DEFAULT_BUDGET_USD,
+        mode: str = "live",
+        retry: RetryPolicy | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        env: Mapping[str, str] | None = None,
+        run_id: str | None = None,
+    ) -> None:
         self.roster = roster
         self.providers = dict(providers)
         self.policy = policy or Policy()
         self.config = config or ServeConfig()
         if self.config.default_task_type not in roster.task_types:
-            raise ServeConfigError(f"'serve.default_task_type' {self.config.default_task_type!r} is not one of "
-                                   f"{list(roster.task_types)}")
+            raise ServeConfigError(
+                f"'serve.default_task_type' {self.config.default_task_type!r} is not one of {list(roster.task_types)}"
+            )
         self.db_path = str(db_path)
         self.breaker = BudgetBreaker(budget_usd)
         self.mode = mode
@@ -230,8 +252,9 @@ class Proxy:
 
     def finish(self) -> None:
         with self._db_lock, self._memory() as memory:
-            memory.finish_run(self.run_id, "stopped", self.breaker.spent_usd, self.breaker.iterations,
-                              self.breaker.tripped)
+            memory.finish_run(
+                self.run_id, "stopped", self.breaker.spent_usd, self.breaker.iterations, self.breaker.tripped
+            )
 
     def redact(self, text: str) -> str:
         for value in self.secrets:
@@ -249,32 +272,44 @@ class Proxy:
         return [AUTO_MODEL] + [VIRTUAL_PREFIX + t for t in self.roster.task_types]
 
     def model_list(self) -> list[dict[str, Any]]:
-        data = [{"id": name, "object": "model", "created": 0, "owned_by": "earnedroute"}
-                for name in self.virtual_models()]
-        data += [{"id": r.name, "object": "model", "created": 0, "owned_by": r.provider}
-                 for r in self.roster.by_tier() if r.enabled]
+        data = [
+            {"id": name, "object": "model", "created": 0, "owned_by": "earnedroute"} for name in self.virtual_models()
+        ]
+        data += [
+            {"id": r.name, "object": "model", "created": 0, "owned_by": r.provider}
+            for r in self.roster.by_tier()
+            if r.enabled
+        ]
         return data
 
     def resolve(self, model: str) -> tuple[str, Route | None]:
         """(task type, explicit route or None) for a model name, or a 404 ProxyError."""
         if model == AUTO_MODEL:
             return self.config.default_task_type, None
-        if model.startswith(VIRTUAL_PREFIX) and model[len(VIRTUAL_PREFIX):] in self.roster.task_types:
-            return model[len(VIRTUAL_PREFIX):], None
+        if model.startswith(VIRTUAL_PREFIX) and model[len(VIRTUAL_PREFIX) :] in self.roster.task_types:
+            return model[len(VIRTUAL_PREFIX) :], None
         if self.roster.has(model) and self.roster.get(model).enabled:
             route = self.roster.get(model)
             if route.provider_key not in self.providers:
-                raise ProxyError(400, f"route '{model}' is in the roster but not configured in {self.mode} mode",
-                                 code="route_unavailable")
+                raise ProxyError(
+                    400,
+                    f"route '{model}' is in the roster but not configured in {self.mode} mode",
+                    code="route_unavailable",
+                )
             return self.config.default_task_type, route
-        raise ProxyError(404, f"The model '{model}' does not exist. Use {AUTO_MODEL}, earnedroute/<task type> "
-                              "or an enabled route name; GET /v1/models lists them.", code="model_not_found")
+        raise ProxyError(
+            404,
+            f"The model '{model}' does not exist. Use {AUTO_MODEL}, earnedroute/<task type> "
+            "or an enabled route name; GET /v1/models lists them.",
+            code="model_not_found",
+        )
 
     # calling
 
     def _selector(self, memory: Memory) -> RouteSelector:
-        return RouteSelector(self.roster, ledger=Ledger(memory), pins=self.policy.pins,
-                             available_providers=self.providers.keys())
+        return RouteSelector(
+            self.roster, ledger=Ledger(memory), pins=self.policy.pins, available_providers=self.providers.keys()
+        )
 
     def _call(self, chain: list[Route], call: Call, max_tokens: int, attempts: list[dict]) -> tuple[Route, Any]:
         est_in = estimate_tokens(call.system or "") + sum(estimate_tokens(m.content) for m in call.messages)
@@ -286,21 +321,33 @@ class Proxy:
 
         def build(route: Route) -> CompletionRequest:
             last_user = next((m.content for m in reversed(call.messages) if m.role == "user"), "")
-            return CompletionRequest(model=route.model_id, prompt=last_user, system=call.system, max_tokens=max_tokens,
-                                     temperature=call.temperature, timeout_s=route.timeout_s,
-                                     messages=call.messages, tools=call.tools)
+            return CompletionRequest(
+                model=route.model_id,
+                prompt=last_user,
+                system=call.system,
+                max_tokens=max_tokens,
+                temperature=call.temperature,
+                timeout_s=route.timeout_s,
+                messages=call.messages,
+                tools=call.tools,
+            )
 
-        caller = ResilientCaller(self.providers, self.retry, sleep=self.sleep, rate_limiters=self.rate_limiters,
-                                 on_attempt=lambda a: attempts.append(
-                                     {"route": a.model, "attempt": a.attempt, "outcome": a.outcome}))
+        caller = ResilientCaller(
+            self.providers,
+            self.retry,
+            sleep=self.sleep,
+            rate_limiters=self.rate_limiters,
+            on_attempt=lambda a: attempts.append({"route": a.model, "attempt": a.attempt, "outcome": a.outcome}),
+        )
         outcome = caller.call(chain, build, before_attempt)
         cost = outcome.route.estimate_cost(outcome.response.input_tokens, outcome.response.output_tokens)
         with self._budget_lock:
             self.breaker.charge(cost)
         return outcome.route, (outcome.response, cost)
 
-    def _call_untruncated(self, chain: list[Route], call: Call, attempts: list[dict]
-                          ) -> tuple[Route, CompletionResponse, float, int]:
+    def _call_untruncated(
+        self, chain: list[Route], call: Call, attempts: list[dict]
+    ) -> tuple[Route, CompletionResponse, float, int]:
         """Call; if the reply was cut off at the server's default limit, retry once with double the limit.
 
         A limit the client set itself is respected: the cut-off reply is returned as finish_reason length.
@@ -318,25 +365,56 @@ class Proxy:
     def complete(self, call: Call, request_id: str, endpoint: str, stream: bool) -> Result:
         start = time.monotonic()
         attempts: list[dict] = []
-        audit: dict[str, Any] = {"endpoint": endpoint, "model": call.model, "stream": stream,
-                                 "messages": len(call.messages), "tools": len(call.tools)}
+        audit: dict[str, Any] = {
+            "endpoint": endpoint,
+            "model": call.model,
+            "stream": stream,
+            "messages": len(call.messages),
+            "tools": len(call.tools),
+        }
         try:
             result = self._complete(call, attempts)
         except ProxyError as exc:
-            self.audit(request_id, "proxy_request", **audit, status=exc.status, error=exc.code or exc.kind,
-                       attempts=attempts, latency_ms=round((time.monotonic() - start) * 1000, 1),
-                       spent_usd=self.breaker.spent_usd)
+            self.audit(
+                request_id,
+                "proxy_request",
+                **audit,
+                status=exc.status,
+                error=exc.code or exc.kind,
+                attempts=attempts,
+                latency_ms=round((time.monotonic() - start) * 1000, 1),
+                spent_usd=self.breaker.spent_usd,
+            )
             raise
         except Exception:
-            self.audit(request_id, "proxy_request", **audit, status=500, error="internal_error", attempts=attempts,
-                       latency_ms=round((time.monotonic() - start) * 1000, 1))
+            self.audit(
+                request_id,
+                "proxy_request",
+                **audit,
+                status=500,
+                error="internal_error",
+                attempts=attempts,
+                latency_ms=round((time.monotonic() - start) * 1000, 1),
+            )
             raise
         r = result.response
-        self.audit(request_id, "proxy_request", **audit, status=200, route=result.route.name, reason=result.reason,
-                   escalated_from=result.escalated_from, checks=result.checks, input_tokens=r.input_tokens,
-                   output_tokens=r.output_tokens, cost_usd=result.cost_usd,
-                   latency_ms=round((time.monotonic() - start) * 1000, 1), simulated=r.simulated,
-                   attempts=attempts, spent_usd=self.breaker.spent_usd)
+        self.audit(
+            request_id,
+            "proxy_request",
+            **audit,
+            status=200,
+            route=result.route.name,
+            reason=result.reason,
+            escalated_from=result.escalated_from,
+            checks=result.checks,
+            input_tokens=r.input_tokens,
+            output_tokens=r.output_tokens,
+            cost_usd=result.cost_usd,
+            latency_ms=round((time.monotonic() - start) * 1000, 1),
+            simulated=r.simulated,
+            attempts=attempts,
+            spent_usd=self.breaker.spent_usd,
+        )
         return result
 
     def _complete(self, call: Call, attempts: list[dict]) -> Result:
@@ -355,8 +433,13 @@ class Proxy:
         try:
             route, response, cost, _ = self._call_untruncated(chain, call, attempts)
         except (BudgetExceeded, IterationLimitReached) as exc:
-            raise ProxyError(429, f"earnedroute server budget: {exc}. No upstream call was made; restart the "
-                                  "server with a larger --budget.", "insufficient_quota", "budget_exhausted") from exc
+            raise ProxyError(
+                429,
+                f"earnedroute server budget: {exc}. No upstream call was made; restart the "
+                "server with a larger --budget.",
+                "insufficient_quota",
+                "budget_exhausted",
+            ) from exc
         except AllModelsFailed as exc:
             raise self._failed(exc) from exc
         if route.name != chain[0].name:
@@ -384,8 +467,14 @@ class Proxy:
             except (BudgetExceeded, IterationLimitReached, AllModelsFailed):
                 return result  # keep the answer already paid for
             tried.append(route.name)
-            result = Result(response, route, f"escalated from {result.route.name} ({failure})",
-                            result.cost_usd + cost, result.escalated_from + [result.route.name], result.checks)
+            result = Result(
+                response,
+                route,
+                f"escalated from {result.route.name} ({failure})",
+                result.cost_usd + cost,
+                result.escalated_from + [result.route.name],
+                result.checks,
+            )
         return result
 
     def _grade(self, route: Route, task_type: str, grade: str) -> None:
@@ -400,8 +489,9 @@ class Proxy:
             last[a.model] = a.outcome
         detail = ", ".join(f"{name}: {outcome}" for name, outcome in last.items()) or "none"
         status = 429 if last and all(o == "rate_limited" for o in last.values()) else 502
-        return ProxyError(status, f"all candidate routes failed ({detail}); see the audit trail",
-                          "upstream_error", "upstream_failed")
+        return ProxyError(
+            status, f"all candidate routes failed ({detail}); see the audit trail", "upstream_error", "upstream_failed"
+        )
 
 
 # OpenAI Chat Completions mapping
@@ -477,15 +567,22 @@ def parse_openai(body: Any) -> tuple[Call, bool, bool]:
                     raise ProxyError(400, f"messages[{i}].tool_calls[{j}]: arguments are not valid JSON") from exc
                 call_id = str(tc.get("id") or f"call_{i}_{j}")
                 names[call_id] = str(fn["name"])
-                calls.append(ToolCall(id=call_id, name=str(fn["name"]), arguments=args if isinstance(args, dict)
-                                      else {}))
+                calls.append(
+                    ToolCall(id=call_id, name=str(fn["name"]), arguments=args if isinstance(args, dict) else {})
+                )
             messages.append(Message("assistant", _text(m.get("content"), f"messages[{i}]"), tool_calls=tuple(calls)))
         elif role == "tool":
             call_id = m.get("tool_call_id")
             if not call_id:
                 raise ProxyError(400, f"messages[{i}]: a tool message needs tool_call_id")
-            messages.append(Message("tool", _text(m.get("content"), f"messages[{i}]"), tool_call_id=str(call_id),
-                                    name=names.get(str(call_id), "tool")))
+            messages.append(
+                Message(
+                    "tool",
+                    _text(m.get("content"), f"messages[{i}]"),
+                    tool_call_id=str(call_id),
+                    name=names.get(str(call_id), "tool"),
+                )
+            )
         else:
             raise ProxyError(400, f"messages[{i}]: role {role!r} is not supported")
     tools = []
@@ -494,35 +591,62 @@ def parse_openai(body: Any) -> tuple[Call, bool, bool]:
             fn = t.get("function") if isinstance(t, dict) and t.get("type", "function") == "function" else None
             if not isinstance(fn, dict) or not fn.get("name"):
                 raise ProxyError(400, f"tools[{i}] must be a function tool with a name")
-            tools.append(ToolSpec(str(fn["name"]), str(fn.get("description", "")),
-                                  fn.get("parameters") or {"type": "object", "properties": {}}))
+            tools.append(
+                ToolSpec(
+                    str(fn["name"]),
+                    str(fn.get("description", "")),
+                    fn.get("parameters") or {"type": "object", "properties": {}},
+                )
+            )
     limit = _max_tokens(body.get("max_completion_tokens"), "max_completion_tokens")
     if limit is None:
         limit = _max_tokens(body.get("max_tokens"), "max_tokens")
     fmt = body.get("response_format")
     wants_json = isinstance(fmt, dict) and fmt.get("type") in ("json_object", "json_schema")
     stream_options = body.get("stream_options") or {}
-    call = Call(model=model, messages=tuple(messages), system="\n\n".join(system) or None, tools=tuple(tools),
-                max_tokens=limit, temperature=_temperature(body.get("temperature")), wants_json=wants_json)
-    return call, bool(body.get("stream")), bool(isinstance(stream_options, dict) and
-                                                 stream_options.get("include_usage"))
+    call = Call(
+        model=model,
+        messages=tuple(messages),
+        system="\n\n".join(system) or None,
+        tools=tuple(tools),
+        max_tokens=limit,
+        temperature=_temperature(body.get("temperature")),
+        wants_json=wants_json,
+    )
+    return (
+        call,
+        bool(body.get("stream")),
+        bool(isinstance(stream_options, dict) and stream_options.get("include_usage")),
+    )
 
 
 def openai_response(result: Result, completion_id: str, created: int) -> dict[str, Any]:
     r = result.response
-    message: dict[str, Any] = {"role": "assistant", "content": r.text or (None if r.tool_calls else ""),
-                               "refusal": None}
+    message: dict[str, Any] = {
+        "role": "assistant",
+        "content": r.text or (None if r.tool_calls else ""),
+        "refusal": None,
+    }
     if r.tool_calls:
-        message["tool_calls"] = [{"id": c.id, "type": "function",
-                                  "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
-                                 for c in r.tool_calls]
+        message["tool_calls"] = [
+            {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
+            for c in r.tool_calls
+        ]
     finish = "tool_calls" if r.tool_calls else _FINISH.get(r.stop_reason, "stop")
     if r.truncated:
         finish = "length"
-    return {"id": completion_id, "object": "chat.completion", "created": created, "model": result.route.name,
-            "choices": [{"index": 0, "message": message, "finish_reason": finish, "logprobs": None}],
-            "usage": {"prompt_tokens": r.input_tokens, "completion_tokens": r.output_tokens,
-                      "total_tokens": r.input_tokens + r.output_tokens}}
+    return {
+        "id": completion_id,
+        "object": "chat.completion",
+        "created": created,
+        "model": result.route.name,
+        "choices": [{"index": 0, "message": message, "finish_reason": finish, "logprobs": None}],
+        "usage": {
+            "prompt_tokens": r.input_tokens,
+            "completion_tokens": r.output_tokens,
+            "total_tokens": r.input_tokens + r.output_tokens,
+        },
+    }
 
 
 def openai_stream(payload: dict[str, Any], include_usage: bool) -> list[dict[str, Any]]:
@@ -533,8 +657,10 @@ def openai_stream(payload: dict[str, Any], include_usage: bool) -> list[dict[str
     delta: dict[str, Any] = {"role": "assistant", "content": message["content"]}
     if message.get("tool_calls"):
         delta["tool_calls"] = [dict(tc, index=i) for i, tc in enumerate(message["tool_calls"])]
-    chunks = [base | {"choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
-              base | {"choices": [{"index": 0, "delta": {}, "finish_reason": choice["finish_reason"]}]}]
+    chunks = [
+        base | {"choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
+        base | {"choices": [{"index": 0, "delta": {}, "finish_reason": choice["finish_reason"]}]},
+    ]
     if include_usage:
         chunks.append(base | {"choices": [], "usage": payload["usage"]})
     return chunks
@@ -587,15 +713,28 @@ def parse_anthropic(body: Any) -> tuple[Call, bool]:
                 texts.append(str(block.get("text", "")))
             elif kind == "tool_use" and role == "assistant":
                 names[str(block.get("id"))] = str(block.get("name"))
-                calls.append(ToolCall(id=str(block.get("id")), name=str(block.get("name")),
-                                      arguments=dict(block.get("input") or {})))
+                calls.append(
+                    ToolCall(
+                        id=str(block.get("id")), name=str(block.get("name")), arguments=dict(block.get("input") or {})
+                    )
+                )
             elif kind == "tool_result" and role == "user":
                 call_id = str(block.get("tool_use_id"))
                 content = block.get("content")
-                text = _text([b for b in content if b.get("type") == "text"], f"messages[{i}].content[{j}]") \
-                    if isinstance(content, list) else _text(content, f"messages[{i}].content[{j}]")
-                messages.append(Message("tool", text, tool_call_id=call_id, name=names.get(call_id, "tool"),
-                                        is_error=bool(block.get("is_error"))))
+                text = (
+                    _text([b for b in content if b.get("type") == "text"], f"messages[{i}].content[{j}]")
+                    if isinstance(content, list)
+                    else _text(content, f"messages[{i}].content[{j}]")
+                )
+                messages.append(
+                    Message(
+                        "tool",
+                        text,
+                        tool_call_id=call_id,
+                        name=names.get(call_id, "tool"),
+                        is_error=bool(block.get("is_error")),
+                    )
+                )
             else:
                 raise ProxyError(400, f"messages[{i}].content[{j}]: block type {kind!r} is not supported")
         if texts or calls or role == "assistant":
@@ -604,12 +743,23 @@ def parse_anthropic(body: Any) -> tuple[Call, bool]:
     for i, t in enumerate(body.get("tools") or []):
         if not isinstance(t, dict) or not t.get("name"):
             raise ProxyError(400, f"tools[{i}] needs a name")
-        tools.append(ToolSpec(str(t["name"]), str(t.get("description", "")),
-                              t.get("input_schema") or {"type": "object", "properties": {}}))
+        tools.append(
+            ToolSpec(
+                str(t["name"]),
+                str(t.get("description", "")),
+                t.get("input_schema") or {"type": "object", "properties": {}},
+            )
+        )
     if (body.get("tool_choice") or {}).get("type") == "none":
         tools = []
-    call = Call(model=model, messages=tuple(messages), system=system or None, tools=tuple(tools), max_tokens=limit,
-                temperature=_temperature(body.get("temperature")))
+    call = Call(
+        model=model,
+        messages=tuple(messages),
+        system=system or None,
+        tools=tuple(tools),
+        max_tokens=limit,
+        temperature=_temperature(body.get("temperature")),
+    )
     return call, bool(body.get("stream"))
 
 
@@ -620,14 +770,25 @@ def anthropic_response(result: Result, message_id: str) -> dict[str, Any]:
     stop = "tool_use" if r.tool_calls else _ANTHROPIC_STOP.get(r.stop_reason, "end_turn")
     if r.truncated:
         stop = "max_tokens"
-    return {"id": message_id, "type": "message", "role": "assistant", "model": result.route.name,
-            "content": content, "stop_reason": stop, "stop_sequence": None,
-            "usage": {"input_tokens": r.input_tokens, "output_tokens": r.output_tokens}}
+    return {
+        "id": message_id,
+        "type": "message",
+        "role": "assistant",
+        "model": result.route.name,
+        "content": content,
+        "stop_reason": stop,
+        "stop_sequence": None,
+        "usage": {"input_tokens": r.input_tokens, "output_tokens": r.output_tokens},
+    }
 
 
 def anthropic_stream(payload: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    start = dict(payload, content=[], stop_reason=None, usage={"input_tokens": payload["usage"]["input_tokens"],
-                                                               "output_tokens": 0})
+    start = dict(
+        payload,
+        content=[],
+        stop_reason=None,
+        usage={"input_tokens": payload["usage"]["input_tokens"], "output_tokens": 0},
+    )
     events: list[tuple[str, dict[str, Any]]] = [("message_start", {"type": "message_start", "message": start})]
     for i, block in enumerate(payload["content"]):
         if block["type"] == "text":
@@ -635,19 +796,35 @@ def anthropic_stream(payload: dict[str, Any]) -> list[tuple[str, dict[str, Any]]
         else:
             opened = {"type": "tool_use", "id": block["id"], "name": block["name"], "input": {}}
             delta = {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
-        events += [("content_block_start", {"type": "content_block_start", "index": i, "content_block": opened}),
-                   ("content_block_delta", {"type": "content_block_delta", "index": i, "delta": delta}),
-                   ("content_block_stop", {"type": "content_block_stop", "index": i})]
-    events += [("message_delta", {"type": "message_delta", "delta": {"stop_reason": payload["stop_reason"],
-                                                                    "stop_sequence": None},
-                                  "usage": {"output_tokens": payload["usage"]["output_tokens"]}}),
-               ("message_stop", {"type": "message_stop"})]
+        events += [
+            ("content_block_start", {"type": "content_block_start", "index": i, "content_block": opened}),
+            ("content_block_delta", {"type": "content_block_delta", "index": i, "delta": delta}),
+            ("content_block_stop", {"type": "content_block_stop", "index": i}),
+        ]
+    events += [
+        (
+            "message_delta",
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": payload["stop_reason"], "stop_sequence": None},
+                "usage": {"output_tokens": payload["usage"]["output_tokens"]},
+            },
+        ),
+        ("message_stop", {"type": "message_stop"}),
+    ]
     return events
 
 
-_ANTHROPIC_ERROR = {400: "invalid_request_error", 401: "authentication_error", 404: "not_found_error",
-                    411: "invalid_request_error", 413: "request_too_large", 429: "rate_limit_error",
-                    502: "api_error", 503: "overloaded_error"}
+_ANTHROPIC_ERROR = {
+    400: "invalid_request_error",
+    401: "authentication_error",
+    404: "not_found_error",
+    411: "invalid_request_error",
+    413: "request_too_large",
+    429: "rate_limit_error",
+    502: "api_error",
+    503: "overloaded_error",
+}
 
 
 def anthropic_error(exc: ProxyError) -> dict[str, Any]:
@@ -713,8 +890,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dashboard(self) -> None:
         secrets = self.proxy.secrets + ([self.token] if self.token else [])
-        handle_dashboard(self, DashboardData(self.proxy.db_path, secrets, live=self.proxy), self.token,
-                         self.proxy.redact)
+        handle_dashboard(
+            self, DashboardData(self.proxy.db_path, secrets, live=self.proxy), self.token, self.proxy.redact
+        )
 
     def _other_method(self) -> None:
         if is_dashboard_path(self.path.split("?", 1)[0]):
@@ -730,11 +908,19 @@ class Handler(BaseHTTPRequestHandler):
             self._dashboard()
             return
         if path == "/healthz":
-            self._send(200, {"status": "ok", "run_id": self.proxy.run_id, "mode": self.proxy.mode,
-                             "budget_left_usd": round(self.proxy.breaker.remaining_usd, 6)})
+            self._send(
+                200,
+                {
+                    "status": "ok",
+                    "run_id": self.proxy.run_id,
+                    "mode": self.proxy.mode,
+                    "budget_left_usd": round(self.proxy.breaker.remaining_usd, 6),
+                },
+            )
         elif not self._authorised():
-            self._error(ProxyError(401, "missing or wrong access token", "authentication_error", "invalid_api_key"),
-                        False)
+            self._error(
+                ProxyError(401, "missing or wrong access token", "authentication_error", "invalid_api_key"), False
+            )
         elif path in ("/v1/models", "/models"):
             self._send(200, {"object": "list", "data": self.proxy.model_list()})
         else:
@@ -762,8 +948,12 @@ class Handler(BaseHTTPRequestHandler):
             self._error(exc, anthropic)
         except Exception as exc:  # noqa: BLE001 - never a stack trace to the client
             sys.stderr.write(f"earnedroute serve: internal error in {request_id}: {type(exc).__name__}\n")
-            self._error(ProxyError(500, "internal error in the earnedroute proxy; see the server log",
-                                   "server_error", "internal_error"), anthropic)
+            self._error(
+                ProxyError(
+                    500, "internal error in the earnedroute proxy; see the server log", "server_error", "internal_error"
+                ),
+                anthropic,
+            )
 
     def _read_body(self, request_id: str, path: str) -> Any:
         limit = self.proxy.config.max_body_bytes
@@ -773,10 +963,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ProxyError(411, "a content-length header is required", code="length_required")
         if int(length) > limit:
             self.close_connection = True
-            self.proxy.audit(request_id, "proxy_request", endpoint=path, status=413, error="body_too_large",
-                             body_bytes=int(length))
-            raise ProxyError(413, f"request body of {length} bytes is over the limit of {limit} bytes",
-                             code="body_too_large")
+            self.proxy.audit(
+                request_id, "proxy_request", endpoint=path, status=413, error="body_too_large", body_bytes=int(length)
+            )
+            raise ProxyError(
+                413, f"request body of {length} bytes is over the limit of {limit} bytes", code="body_too_large"
+            )
         raw = self.rfile.read(int(length))
         try:
             return json.loads(raw)
@@ -790,10 +982,13 @@ class Handler(BaseHTTPRequestHandler):
         else:
             call, stream, include_usage = parse_openai(body)
         result = self.proxy.complete(call, request_id, path, stream)
-        headers = {"x-earnedroute-route": result.route.name, "x-earnedroute-reason": result.reason,
-                   "x-earnedroute-cost-usd": f"{result.cost_usd:.6f}",
-                   "x-earnedroute-escalated": "true" if result.escalated_from else "false",
-                   "x-earnedroute-request-id": request_id}
+        headers = {
+            "x-earnedroute-route": result.route.name,
+            "x-earnedroute-reason": result.reason,
+            "x-earnedroute-cost-usd": f"{result.cost_usd:.6f}",
+            "x-earnedroute-escalated": "true" if result.escalated_from else "false",
+            "x-earnedroute-request-id": request_id,
+        }
         ident = uuid.uuid4().hex[:24]
         if anthropic:
             payload = anthropic_response(result, f"msg_{ident}")
@@ -810,8 +1005,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, payload, headers)
 
 
-def make_server(proxy: Proxy, host: str = "127.0.0.1", port: int = 8787, *, token: str | None = None,
-                quiet: bool = False) -> ThreadingHTTPServer:
+def make_server(
+    proxy: Proxy, host: str = "127.0.0.1", port: int = 8787, *, token: str | None = None, quiet: bool = False
+) -> ThreadingHTTPServer:
     """Build (not start) the HTTP server. A non-local host needs a token."""
     if not is_local(host) and not token:
         raise ServeConfigError(f"binding to {host} needs an access token: set {TOKEN_ENV}")

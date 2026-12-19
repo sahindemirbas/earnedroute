@@ -39,8 +39,15 @@ def make_roster(*routes, orchestrator=None) -> Roster:
 @pytest.fixture
 def two_family_roster() -> Roster:
     return make_roster(
-        route("a-small", "alpha", 1, 0.2, 0.8, ["extraction", "classification", "drafting", "coding"],
-              escalate_to="a-large"),
+        route(
+            "a-small",
+            "alpha",
+            1,
+            0.2,
+            0.8,
+            ["extraction", "classification", "drafting", "coding"],
+            escalate_to="a-large",
+        ),
         route("b-small", "beta", 1, 0.25, 1.0, ["extraction", "review"]),
         route("b-large", "beta", 2, 2.5, 10.0, ["reasoning", "coding", "review"]),
         route("a-large", "alpha", 2, 3.0, 12.0, ["reasoning", "drafting", "coding", "review"]),
@@ -52,6 +59,7 @@ def simple_job(n: int = 3, chain: bool = False, task_type: str = "extraction", *
     subtasks = []
     for i in range(n):
         deps = (f"s{i - 1}",) if chain and i else ()
-        subtasks.append(Subtask(id=f"s{i}", prompt=f"Task number {i}", task_type=task_type, depends_on=deps,
-                                max_tokens=100))
+        subtasks.append(
+            Subtask(id=f"s{i}", prompt=f"Task number {i}", task_type=task_type, depends_on=deps, max_tokens=100)
+        )
     return Job(name="test-job", goal="", subtasks=tuple(subtasks), **kwargs)

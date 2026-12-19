@@ -89,8 +89,7 @@ def test_policy_file_and_validation():
 
 
 def _job(action_type):
-    sub = Subtask(id="pub", prompt="original prompt", task_type="extraction",
-                  action=action_type)
+    sub = Subtask(id="pub", prompt="original prompt", task_type="extraction", action=action_type)
     return Job("j", "", (sub,))
 
 

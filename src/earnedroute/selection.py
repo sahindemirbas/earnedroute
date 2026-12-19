@@ -60,8 +60,9 @@ class RouteSelector:
     def candidates(self, task_type: str, exclude: Iterable[str] = ()) -> list[Route]:
         """Usable, non-demoted routes for a task type in preference order."""
         skip = set(exclude)
-        ok = [r for r in self.roster.by_tier() if self.usable(r) and r.name not in skip
-              and not self.demoted(r, task_type)]
+        ok = [
+            r for r in self.roster.by_tier() if self.usable(r) and r.name not in skip and not self.demoted(r, task_type)
+        ]
         defaults = [r for r in ok if task_type in r.default_for]
         return defaults + [r for r in ok if task_type not in r.default_for]
 
@@ -106,8 +107,13 @@ class RouteSelector:
             if self.usable(target) and target.tier > route.tier and not self.demoted(target, task_type):
                 return target
         for other in self.roster.by_tier():
-            if (other.tier > route.tier and other.name not in skip and task_type in other.default_for
-                    and self.usable(other) and not self.demoted(other, task_type)):
+            if (
+                other.tier > route.tier
+                and other.name not in skip
+                and task_type in other.default_for
+                and self.usable(other)
+                and not self.demoted(other, task_type)
+            ):
                 return other
         return None
 

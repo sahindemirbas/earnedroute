@@ -28,9 +28,15 @@ class AnthropicOAuthProvider(AnthropicProvider):
     name = "anthropic-oauth"
     api_key_env = None
 
-    def __init__(self, api_key: str | None = None, *, base_url: str | None = None,
-                 client: httpx.Client | None = None, timeout: float = 60.0,
-                 env: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        *,
+        base_url: str | None = None,
+        client: httpx.Client | None = None,
+        timeout: float = 60.0,
+        env: Mapping[str, str] | None = None,
+    ) -> None:
         super().__init__(None, base_url=base_url, client=client, timeout=timeout)
         self.env = os.environ if env is None else env
 
@@ -55,8 +61,12 @@ class AnthropicOAuthProvider(AnthropicProvider):
     def complete(self, request: CompletionRequest) -> CompletionResponse:
         token = read_claude_token(self.env)
         try:
-            data, latency = self._post(f"{self.base_url}/v1/messages", payload=self.build_payload(request),
-                                       headers=self.headers(token), timeout=request.timeout_s)
+            data, latency = self._post(
+                f"{self.base_url}/v1/messages",
+                payload=self.build_payload(request),
+                headers=self.headers(token),
+                timeout=request.timeout_s,
+            )
         except ProviderError as exc:
             exc.args = (scrub(str(exc), token),)
             if isinstance(exc, AuthError):

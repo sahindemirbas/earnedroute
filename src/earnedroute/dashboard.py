@@ -110,33 +110,54 @@ class DashboardData:
         with self._memory() as memory:
             row = memory.conn.execute(
                 "SELECT COUNT(*) AS runs, SUM(job_name != 'serve') AS jobs, COALESCE(SUM(spent_usd), 0) AS spent "
-                "FROM runs").fetchone()
-            requests = memory.conn.execute(
-                "SELECT COUNT(*) FROM audit_log WHERE event = 'proxy_request'").fetchone()[0]
+                "FROM runs"
+            ).fetchone()
+            requests = memory.conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'proxy_request'").fetchone()[0]
             latest = memory.conn.execute("SELECT * FROM runs ORDER BY started_at DESC LIMIT 1").fetchone()
-        out: dict[str, Any] = {"runs": int(row["runs"] or 0), "job_runs": int(row["jobs"] or 0),
-                               "proxy_requests": int(requests), "spent_all_runs_usd": float(row["spent"] or 0),
-                               "source": "serve" if self.live is not None else "database", "now": time.time()}
+        out: dict[str, Any] = {
+            "runs": int(row["runs"] or 0),
+            "job_runs": int(row["jobs"] or 0),
+            "proxy_requests": int(requests),
+            "spent_all_runs_usd": float(row["spent"] or 0),
+            "source": "serve" if self.live is not None else "database",
+            "now": time.time(),
+        }
         if self.live is not None:
             breaker = self.live.breaker
-            out |= {"mode": self.live.mode, "run_id": self.live.run_id, "budget_usd": breaker.limit_usd,
-                    "spent_usd": breaker.spent_usd, "left_usd": max(breaker.remaining_usd, 0.0)}
+            out |= {
+                "mode": self.live.mode,
+                "run_id": self.live.run_id,
+                "budget_usd": breaker.limit_usd,
+                "spent_usd": breaker.spent_usd,
+                "left_usd": max(breaker.remaining_usd, 0.0),
+            }
         elif latest is not None:
-            out |= {"mode": latest["mode"], "run_id": latest["run_id"], "budget_usd": latest["budget_usd"],
-                    "spent_usd": latest["spent_usd"],
-                    "left_usd": max(latest["budget_usd"] - latest["spent_usd"], 0.0)}
+            out |= {
+                "mode": latest["mode"],
+                "run_id": latest["run_id"],
+                "budget_usd": latest["budget_usd"],
+                "spent_usd": latest["spent_usd"],
+                "left_usd": max(latest["budget_usd"] - latest["spent_usd"], 0.0),
+            }
         else:
             out |= {"mode": None, "run_id": None, "budget_usd": None, "spent_usd": None, "left_usd": None}
         return self.clean.value(out)
 
     def runs(self) -> dict[str, Any]:
         with self._memory() as memory:
-            runs = [dict(r) for r in memory.conn.execute(
-                "SELECT r.*, (SELECT COUNT(*) FROM subtask_results s WHERE s.run_id = r.run_id) AS subtasks "
-                "FROM runs r ORDER BY started_at DESC LIMIT ?", (MAX_ROWS,))]
+            runs = [
+                dict(r)
+                for r in memory.conn.execute(
+                    "SELECT r.*, (SELECT COUNT(*) FROM subtask_results s WHERE s.run_id = r.run_id) AS subtasks "
+                    "FROM runs r ORDER BY started_at DESC LIMIT ?",
+                    (MAX_ROWS,),
+                )
+            ]
             rows = memory.conn.execute(
                 "SELECT seq, run_id, ts, subtask_id, data_json FROM audit_log WHERE event = 'proxy_request' "
-                "ORDER BY seq DESC LIMIT ?", (MAX_ROWS,)).fetchall()
+                "ORDER BY seq DESC LIMIT ?",
+                (MAX_ROWS,),
+            ).fetchall()
         now = time.time()
         for run in runs:
             if self.live is not None and run["run_id"] == self.live.run_id:
@@ -146,11 +167,33 @@ class DashboardData:
         requests = []
         for r in rows:
             data = json.loads(r["data_json"])
-            requests.append({"seq": r["seq"], "run_id": r["run_id"], "request_id": r["subtask_id"], "ts": r["ts"],
-                             **{k: data.get(k) for k in (
-                                 "endpoint", "model", "status", "route", "reason", "error", "cost_usd",
-                                 "latency_ms", "input_tokens", "output_tokens", "escalated_from", "checks",
-                                 "simulated", "stream")}})
+            requests.append(
+                {
+                    "seq": r["seq"],
+                    "run_id": r["run_id"],
+                    "request_id": r["subtask_id"],
+                    "ts": r["ts"],
+                    **{
+                        k: data.get(k)
+                        for k in (
+                            "endpoint",
+                            "model",
+                            "status",
+                            "route",
+                            "reason",
+                            "error",
+                            "cost_usd",
+                            "latency_ms",
+                            "input_tokens",
+                            "output_tokens",
+                            "escalated_from",
+                            "checks",
+                            "simulated",
+                            "stream",
+                        )
+                    },
+                }
+            )
         return self.clean.value({"runs": runs, "requests": requests})
 
     def run(self, run_id: str) -> dict[str, Any] | None:
@@ -166,8 +209,17 @@ class DashboardData:
         order: list[str] = []
         for s in subtasks:
             s.pop("output", None)  # model output is never served
-            details[s["subtask_id"]] = {**s, "assigned": None, "risk": None, "reviews": [], "security_reviews": [],
-                                        "escalations": [], "ledger": [], "checks": [], "merge_conflicts": []}
+            details[s["subtask_id"]] = {
+                **s,
+                "assigned": None,
+                "risk": None,
+                "reviews": [],
+                "security_reviews": [],
+                "escalations": [],
+                "ledger": [],
+                "checks": [],
+                "merge_conflicts": [],
+            }
             order.append(s["subtask_id"])
         plan_verdicts, conflicts, timeline, requests = [], [], [], 0
         for e in entries:
@@ -184,18 +236,42 @@ class DashboardData:
                 continue
             st = details.get(e.subtask_id)
             if st is None:
-                st = details[e.subtask_id] = {"subtask_id": e.subtask_id, "status": "unfinished", "assigned": None,
-                                              "risk": None, "reviews": [], "security_reviews": [],
-                                              "escalations": [], "ledger": [], "checks": [], "merge_conflicts": []}
+                st = details[e.subtask_id] = {
+                    "subtask_id": e.subtask_id,
+                    "status": "unfinished",
+                    "assigned": None,
+                    "risk": None,
+                    "reviews": [],
+                    "security_reviews": [],
+                    "escalations": [],
+                    "ledger": [],
+                    "checks": [],
+                    "merge_conflicts": [],
+                }
                 order.append(e.subtask_id)
             if e.event == "assigned":
-                st["assigned"] = {k: d.get(k) for k in (
-                    "route", "task_type", "assigned_by", "reason", "difficulty", "difficulty_score",
-                    "difficulty_signals", "probe", "evidence")}
+                st["assigned"] = {
+                    k: d.get(k)
+                    for k in (
+                        "route",
+                        "task_type",
+                        "assigned_by",
+                        "reason",
+                        "difficulty",
+                        "difficulty_score",
+                        "difficulty_signals",
+                        "probe",
+                        "evidence",
+                    )
+                }
             elif e.event in ("risk_assessed", "risk_raised"):
-                st["risk"] = {"level": d.get("risk"), "source": d.get("source", e.event), "reason": d.get("reason"),
-                              "review_depth": d.get("review_depth", (st["risk"] or {}).get("review_depth")),
-                              "security": d.get("security", (st["risk"] or {}).get("security"))}
+                st["risk"] = {
+                    "level": d.get("risk"),
+                    "source": d.get("source", e.event),
+                    "reason": d.get("reason"),
+                    "review_depth": d.get("review_depth", (st["risk"] or {}).get("review_depth")),
+                    "security": d.get("security", (st["risk"] or {}).get("security")),
+                }
             elif e.event == "review":
                 st["reviews"].append({k: d.get(k) for k in ("reviewer", "verdict", "notes", "findings")})
             elif e.event == "review_skipped":
@@ -210,9 +286,16 @@ class DashboardData:
                 st["checks"].append({k: d.get(k) for k in ("check", "passed", "problem")})
             elif e.event == "merge_conflict":
                 st["merge_conflicts"].append(d.get("files"))
-        out = {"run": run, "subtasks": [details[i] for i in order], "plan_verdicts": plan_verdicts,
-               "merge_conflicts": conflicts, "proxy_requests": requests, "timeline": timeline,
-               "timeline_truncated": len(entries) > TIMELINE_MAX, "receipts": self._receipts(run_id)}
+        out = {
+            "run": run,
+            "subtasks": [details[i] for i in order],
+            "plan_verdicts": plan_verdicts,
+            "merge_conflicts": conflicts,
+            "proxy_requests": requests,
+            "timeline": timeline,
+            "timeline_truncated": len(entries) > TIMELINE_MAX,
+            "receipts": self._receipts(run_id),
+        }
         return self.clean.value(out)
 
     def _receipts(self, run_id: str) -> dict[str, Any]:
@@ -225,8 +308,11 @@ class DashboardData:
                 # No workspace here, so a receipt is valid or tampered; stale needs the files (CLI --verify).
                 rows = store.verify(run_id, None)
                 return {"checked": True, "receipts": rows}
-            rows = [r.summary() | {"subtask_id": r.subtask_id, "status": "not checked",
-                                   "reason": "no receipt key next to the database"} for r in store.for_run(run_id)]
+            rows = [
+                r.summary()
+                | {"subtask_id": r.subtask_id, "status": "not checked", "reason": "no receipt key next to the database"}
+                for r in store.for_run(run_id)
+            ]
         return {"checked": False, "receipts": rows}
 
     def receipts(self, run_id: str) -> dict[str, Any] | None:
@@ -237,13 +323,46 @@ class DashboardData:
 
     def ledger(self) -> dict[str, Any]:
         with self._memory() as memory:
-            rows = [{"route": r.route, "task_type": r.task_type, "good": r.good, "ok": r.ok, "bad": r.bad,
-                     "recent": list(r.recent), "demoted": r.demoted} for r in Ledger(memory).rows()]
-            buckets = [{"route": r, "task_type": t, "difficulty": d, "good": c.get("good", 0), "ok": c.get("ok", 0),
-                        "bad": c.get("bad", 0)} for r, t, d, c in memory.all_bucket_counts()]
-            feedback = [{k: f.get(k) for k in ("feedback_id", "run_id", "subtask_id", "route", "task_type",
-                                               "difficulty", "label", "note", "ts")}
-                        for f in memory.feedback()][-MAX_ROWS:]
+            rows = [
+                {
+                    "route": r.route,
+                    "task_type": r.task_type,
+                    "good": r.good,
+                    "ok": r.ok,
+                    "bad": r.bad,
+                    "recent": list(r.recent),
+                    "demoted": r.demoted,
+                }
+                for r in Ledger(memory).rows()
+            ]
+            buckets = [
+                {
+                    "route": r,
+                    "task_type": t,
+                    "difficulty": d,
+                    "good": c.get("good", 0),
+                    "ok": c.get("ok", 0),
+                    "bad": c.get("bad", 0),
+                }
+                for r, t, d, c in memory.all_bucket_counts()
+            ]
+            feedback = [
+                {
+                    k: f.get(k)
+                    for k in (
+                        "feedback_id",
+                        "run_id",
+                        "subtask_id",
+                        "route",
+                        "task_type",
+                        "difficulty",
+                        "label",
+                        "note",
+                        "ts",
+                    )
+                }
+                for f in memory.feedback()
+            ][-MAX_ROWS:]
         return self.clean.value({"rows": rows, "buckets": buckets, "feedback": list(reversed(feedback))})
 
     def lessons(self) -> dict[str, Any]:
@@ -251,9 +370,21 @@ class DashboardData:
             store = LessonStore.for_memory(memory)
             out = {}
             for status in (PENDING, APPROVED):
-                out[status] = [{"id": x.lesson_id, "scope": x.scope(), "task_type": x.task_type, "route": x.route,
-                                "lesson": x.text, "source": x.source, "seen": x.repeats, "used": x.injected,
-                                "uses": x.uses, "updated_at": x.updated_at} for x in store.entries(status)]
+                out[status] = [
+                    {
+                        "id": x.lesson_id,
+                        "scope": x.scope(),
+                        "task_type": x.task_type,
+                        "route": x.route,
+                        "lesson": x.text,
+                        "source": x.source,
+                        "seen": x.repeats,
+                        "used": x.injected,
+                        "uses": x.uses,
+                        "updated_at": x.updated_at,
+                    }
+                    for x in store.entries(status)
+                ]
         return self.clean.value(out)
 
 
@@ -270,14 +401,21 @@ def _inline_hashes(html: str, tag: str) -> list[str]:
 
 
 def content_security_policy(html: str) -> str:
-    return ("default-src 'none'; "
-            f"script-src {' '.join(_inline_hashes(html, 'script')) or chr(39) + 'none' + chr(39)}; "
-            f"style-src {' '.join(_inline_hashes(html, 'style')) or chr(39) + 'none' + chr(39)}; "
-            "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    return (
+        "default-src 'none'; "
+        f"script-src {' '.join(_inline_hashes(html, 'script')) or chr(39) + 'none' + chr(39)}; "
+        f"style-src {' '.join(_inline_hashes(html, 'style')) or chr(39) + 'none' + chr(39)}; "
+        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    )
 
 
-SECURITY_HEADERS = {"x-content-type-options": "nosniff", "cache-control": "no-store", "x-frame-options": "DENY",
-                    "referrer-policy": "no-referrer", "cross-origin-resource-policy": "same-origin"}
+SECURITY_HEADERS = {
+    "x-content-type-options": "nosniff",
+    "cache-control": "no-store",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+    "cross-origin-resource-policy": "same-origin",
+}
 
 
 def is_dashboard_path(path: str) -> bool:
@@ -285,13 +423,17 @@ def is_dashboard_path(path: str) -> bool:
 
 
 def allowed_hosts(bound_host: str, port: int) -> set[str]:
-    names = {"127.0.0.1", "localhost", "[::1]"} if bound_host in LOCAL_HOSTS else (
-        {f"[{bound_host}]"} if ":" in bound_host else {bound_host})
+    names = (
+        {"127.0.0.1", "localhost", "[::1]"}
+        if bound_host in LOCAL_HOSTS
+        else ({f"[{bound_host}]"} if ":" in bound_host else {bound_host})
+    )
     return {f"{n}:{port}" for n in names} | ({n for n in names} if port == 80 else set())
 
 
-def _token_ok(handler: BaseHTTPRequestHandler, token: str | None, query: Mapping[str, list[str]],
-              allow_query: bool) -> bool:
+def _token_ok(
+    handler: BaseHTTPRequestHandler, token: str | None, query: Mapping[str, list[str]], allow_query: bool
+) -> bool:
     if not token:
         return True
     auth = handler.headers.get("authorization", "")
@@ -301,8 +443,9 @@ def _token_ok(handler: BaseHTTPRequestHandler, token: str | None, query: Mapping
     return hmac.compare_digest(given.encode("utf-8"), token.encode("utf-8"))
 
 
-def _write(handler: BaseHTTPRequestHandler, status: int, body: bytes, content_type: str,
-           extra: Mapping[str, str] | None = None) -> None:
+def _write(
+    handler: BaseHTTPRequestHandler, status: int, body: bytes, content_type: str, extra: Mapping[str, str] | None = None
+) -> None:
     handler.send_response(status)
     handler.send_header("content-type", content_type)
     handler.send_header("content-length", str(len(body)))
@@ -316,12 +459,18 @@ def _json(handler: BaseHTTPRequestHandler, status: int, payload: Any, redact: Ca
     text = redact(json.dumps(payload))
     # < > & as escapes: a body that is ever read as HTML by mistake still holds no markup
     body = text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026").encode("utf-8")
-    _write(handler, status, body, "application/json; charset=utf-8",
-           {"content-security-policy": "default-src 'none'; frame-ancestors 'none'"})
+    _write(
+        handler,
+        status,
+        body,
+        "application/json; charset=utf-8",
+        {"content-security-policy": "default-src 'none'; frame-ancestors 'none'"},
+    )
 
 
-def handle_dashboard(handler: BaseHTTPRequestHandler, data: DashboardData, token: str | None,
-                     redact: Callable[[str], str] = lambda s: s) -> None:
+def handle_dashboard(
+    handler: BaseHTTPRequestHandler, data: DashboardData, token: str | None, redact: Callable[[str], str] = lambda s: s
+) -> None:
     """Answer one request to a /dashboard path. Only GET reaches here with a result; others get 405."""
     parts = urlsplit(handler.path)
     path, query = parts.path, parse_qs(parts.query)
@@ -344,10 +493,15 @@ def handle_dashboard(handler: BaseHTTPRequestHandler, data: DashboardData, token
         return
     if path in (PREFIX, PREFIX + "/"):
         html = page_html()
-        _write(handler, 200, html.encode("utf-8"), "text/html; charset=utf-8",
-               {"content-security-policy": content_security_policy(html)})
+        _write(
+            handler,
+            200,
+            html.encode("utf-8"),
+            "text/html; charset=utf-8",
+            {"content-security-policy": content_security_policy(html)},
+        )
         return
-    name = path[len(API):] if path.startswith(API) else ""
+    name = path[len(API) :] if path.startswith(API) else ""
     run_id = (query.get("id") or query.get("run") or [""])[0]
     try:
         if name == "summary":
@@ -401,14 +555,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = _any  # noqa: N815 - names from the base class
 
 
-def make_dashboard_server(db_path: str, host: str = "127.0.0.1", port: int = 8788, *, token: str | None = None,
-                          quiet: bool = False, env: Mapping[str, str] | None = None) -> ThreadingHTTPServer:
+def make_dashboard_server(
+    db_path: str,
+    host: str = "127.0.0.1",
+    port: int = 8788,
+    *,
+    token: str | None = None,
+    quiet: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> ThreadingHTTPServer:
     """Build (not start) a dashboard-only server. A non-local host needs a token."""
     if host not in LOCAL_HOSTS and not token:
         raise ValueError(f"binding to {host} needs an access token")
     data = DashboardData(db_path, known_secrets(env, [token] if token else []))
-    handler = type("BoundDashboardHandler", (DashboardHandler,), {"data": data, "token": token or None,
-                                                                  "quiet": quiet})
+    handler = type("BoundDashboardHandler", (DashboardHandler,), {"data": data, "token": token or None, "quiet": quiet})
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
     return server
@@ -432,8 +592,10 @@ def _cmd_dashboard(args: Any) -> int:
     server = make_dashboard_server(args.db, args.host, args.port, token=token, quiet=args.quiet)
     host, port = server.server_address[:2]
     shown = f"[{host}]" if ":" in str(host) else host
-    print(f"earnedroute dashboard: http://{shown}:{port}{PREFIX}  database: {args.db}  read-only  "
-          f"auth: {'token' if token else 'none (local only)'}")
+    print(
+        f"earnedroute dashboard: http://{shown}:{port}{PREFIX}  database: {args.db}  read-only  "
+        f"auth: {'token' if token else 'none (local only)'}"
+    )
     sys.stdout.flush()
 
     def stop(signum: int, frame: Any) -> None:
@@ -452,8 +614,11 @@ def _cmd_dashboard(args: Any) -> int:
 def add_parser(sub: Any, default_db: str) -> None:
     cmd = sub.add_parser("dashboard", help="read-only web dashboard over a run database (docs/dashboard.md)")
     cmd.add_argument("--db", default=default_db, help="SQLite file to show")
-    cmd.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1; any other address "
-                                                        "needs EARNEDROUTE_SERVE_TOKEN)")
+    cmd.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="bind address (default 127.0.0.1; any other address needs EARNEDROUTE_SERVE_TOKEN)",
+    )
     cmd.add_argument("--port", type=int, default=8788, help="port (default 8788, 0 for any free port)")
     cmd.add_argument("--quiet", action="store_true", help="do not log one line per request to stderr")
     cmd.set_defaults(func=_cmd_dashboard)

@@ -83,9 +83,18 @@ def _merge(run_root: Path, iso: IsolatedCopy) -> list[str]:
     return []
 
 
-def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
-                 results: dict[str, SubtaskResult], breaker: Any, demoted: list[str], notes: list[str],
-                 max_workers: int, plan_source: str = "declared") -> None:
+def run_parallel(
+    orch: Orchestrator,
+    run_id: str,
+    job: Job,
+    plan: list[Subtask],
+    results: dict[str, SubtaskResult],
+    breaker: Any,
+    demoted: list[str],
+    notes: list[str],
+    max_workers: int,
+    plan_source: str = "declared",
+) -> None:
     """Run the plan on up to max_workers threads. Raises the first budget or iteration stop after the
     subtasks already started have finished; subtasks not yet started stay not_run."""
     work = orch._work
@@ -96,9 +105,11 @@ def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
     event_lock = threading.Lock()
     on_event = orch.on_event
     if on_event is not None:
+
         def locked_event(kind: str, data: dict[str, Any], _fn: Callable[..., None] = on_event) -> None:
             with event_lock:
                 _fn(kind, data)
+
         orch.on_event = locked_event
 
     def isolate(subtask: Subtask) -> IsolatedCopy | None:
@@ -125,7 +136,7 @@ def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
     def ordered_assign(run_id_: str, subtask: Subtask, *args: Any, **kwargs: Any) -> Any:
         with turn:
             if subtask.id in submitted:
-                before = submitted[:submitted.index(subtask.id)]
+                before = submitted[: submitted.index(subtask.id)]
                 turn.wait_for(lambda: all(s in assigned for s in before))
             try:
                 return plain_assign(run_id_, subtask, *args, **kwargs)
@@ -150,8 +161,9 @@ def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
             orch._audit(run_id, "isolated_copy", subtask.id, path=str(iso.path))
             _local.work = iso
             try:
-                orch._run_subtask(run_id, job, subtask, results, breaker, sub_demoted[subtask.id],
-                                  sub_notes[subtask.id])
+                orch._run_subtask(
+                    run_id, job, subtask, results, breaker, sub_demoted[subtask.id], sub_notes[subtask.id]
+                )
             except BaseException:
                 # A stop (budget, interrupt) mid-subtask: its half-done files are dropped with the copy, so the
                 # run's working copy stays as the last finished subtask left it and resume can restart it.
@@ -164,8 +176,10 @@ def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
                     clash = _merge(work.path, iso)
                 if clash:
                     res.status = CONFLICT_STATUS
-                    res.error = (f"merge conflict: {', '.join(clash)} also changed by a parallel subtask that "
-                                 "finished first; this subtask's changes were not merged")
+                    res.error = (
+                        f"merge conflict: {', '.join(clash)} also changed by a parallel subtask that "
+                        "finished first; this subtask's changes were not merged"
+                    )
                     orch._audit(run_id, "merge_conflict", subtask.id, files=clash)
                 else:
                     merged.add(subtask.id)
@@ -243,8 +257,14 @@ def run_parallel(orch: Orchestrator, run_id: str, job: Job, plan: list[Subtask],
         _merge_checks(orch, run_id, plan, results, work.path, merged)
 
 
-def _merge_checks(orch: Orchestrator, run_id: str, plan: list[Subtask], results: dict[str, SubtaskResult],
-                  root: Path, merged: set[str]) -> None:
+def _merge_checks(
+    orch: Orchestrator,
+    run_id: str,
+    plan: list[Subtask],
+    results: dict[str, SubtaskResult],
+    root: Path,
+    merged: set[str],
+) -> None:
     """Re-run, on the merged working copy, the commands that passed for subtasks reviewed in an isolated copy.
 
     Their receipts hash the isolated copy, which is never the final tree once other subtasks merge too. The
@@ -268,11 +288,17 @@ def _merge_checks(orch: Orchestrator, run_id: str, plan: list[Subtask], results:
         files = by_id[sid].reviewer_files  # the subtask's reviewer-only files take part in the re-run as well
         replace = path_digests(root, files) if files else None
         with throwaway_copy(root, overlay=files) as copy:
-            toolset = record_commands(build_toolset(copy, commands=orch.gate.policy.commands, gate=orch.gate,
-                                                    subtask_id=sid, read_only=True), copy, pending, replace=replace)
+            toolset = record_commands(
+                build_toolset(copy, commands=orch.gate.policy.commands, gate=orch.gate, subtask_id=sid, read_only=True),
+                copy,
+                pending,
+                replace=replace,
+            )
             toolset.execute(ToolCall(f"merge-check-{sid}", "run_command", {"command": command}))
         for receipt in orch._store_checks(run_id, sid, "merge_check", None, pending):
             if receipt.state != PASSED:
                 orch._audit(run_id, "merge_check_failed", sid, command=command, state=receipt.state)
-                results[sid].review_notes = ((results[sid].review_notes or "") + f" After the merge, `{command}` "
-                                             f"was {receipt.state} on the combined files.").strip()
+                results[sid].review_notes = (
+                    (results[sid].review_notes or "") + f" After the merge, `{command}` "
+                    f"was {receipt.state} on the combined files."
+                ).strip()

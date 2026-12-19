@@ -25,8 +25,10 @@ def gemini_contents(request: CompletionRequest) -> list[dict[str, Any]]:
     vendor_ids: dict[str, str] = {}
     for m in request.conversation():
         if m.role == "tool":
-            response: dict[str, Any] = {"name": m.name or "",
-                                        "response": {"error" if m.is_error else "result": m.content}}
+            response: dict[str, Any] = {
+                "name": m.name or "",
+                "response": {"error" if m.is_error else "result": m.content},
+            }
             if m.tool_call_id in vendor_ids:
                 response["id"] = vendor_ids[m.tool_call_id]
             part = {"functionResponse": response}
@@ -71,8 +73,14 @@ class GeminiProvider(HTTPProvider):
         if request.system:
             body["systemInstruction"] = {"parts": [{"text": request.system}]}
         if request.tools:
-            body["tools"] = [{"functionDeclarations": [
-                {"name": t.name, "description": t.description, "parameters": t.parameters} for t in request.tools]}]
+            body["tools"] = [
+                {
+                    "functionDeclarations": [
+                        {"name": t.name, "description": t.description, "parameters": t.parameters}
+                        for t in request.tools
+                    ]
+                }
+            ]
         return body
 
     def endpoint(self, model: str) -> str:
@@ -93,9 +101,7 @@ class GeminiProvider(HTTPProvider):
         data, latency = self._post(url, payload=self.build_payload(request), headers=headers, timeout=request.timeout_s)
         return self.parse_response(data, request, latency)
 
-    def parse_response(
-        self, data: Any, request: CompletionRequest, latency_ms: float = 0.0
-    ) -> CompletionResponse:
+    def parse_response(self, data: Any, request: CompletionRequest, latency_ms: float = 0.0) -> CompletionResponse:
         try:
             candidate = data["candidates"][0]
             parts = (candidate.get("content") or {}).get("parts", [])
@@ -111,15 +117,18 @@ class GeminiProvider(HTTPProvider):
                     extra["thoughtSignature"] = part["thoughtSignature"]
                 if fc.get("id"):
                     extra["gemini_id"] = str(fc["id"])
-                calls.append(ToolCall(id=str(fc.get("id") or f"call_{len(calls)}"), name=str(fc["name"]),
-                                      arguments=args if isinstance(args, dict) else {},
-                                      error=None if isinstance(args, dict) else "function args were not an object",
-                                      extra=extra))
+                calls.append(
+                    ToolCall(
+                        id=str(fc.get("id") or f"call_{len(calls)}"),
+                        name=str(fc["name"]),
+                        arguments=args if isinstance(args, dict) else {},
+                        error=None if isinstance(args, dict) else "function args were not an object",
+                        extra=extra,
+                    )
+                )
             usage = data.get("usageMetadata") or {}
             # Thinking tokens are billed as output, so they count towards output_tokens.
-            output_tokens = int(usage.get("candidatesTokenCount", 0)) + int(
-                usage.get("thoughtsTokenCount", 0)
-            )
+            output_tokens = int(usage.get("candidatesTokenCount", 0)) + int(usage.get("thoughtsTokenCount", 0))
             reason = candidate.get("finishReason")
             stop = _STOP.get(reason, STOP_OTHER)
             if calls and stop == STOP_END:

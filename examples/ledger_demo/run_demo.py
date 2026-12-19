@@ -51,17 +51,18 @@ def run(db: str, runs: int) -> int:
     with Memory(db) as memory:
         ledger = Ledger(memory)
         ledger.reset()
-        mock_only = type(roster)(roster.task_types, tuple(r for r in roster.routes if r.provider == "mock"),
-                                 roster.orchestrator)
+        mock_only = type(roster)(
+            roster.task_types, tuple(r for r in roster.routes if r.provider == "mock"), roster.orchestrator
+        )
         print("Roster before (mock routes):")
         print(format_roster(mock_only, ledger.demotions()))
         print()
         for n in range(1, runs + 1):
-            orch = Orchestrator(roster, {"mock": MockProvider(SCENARIO)}, memory=memory, policy=policy,
-                                approval=approve_all)
+            orch = Orchestrator(
+                roster, {"mock": MockProvider(SCENARIO)}, memory=memory, policy=policy, approval=approve_all
+            )
             result = orch.run(job, run_id=f"ledger-demo-{n}")
-            print(f"Run {n}: {result.status}, {result.iterations} calls, "
-                  f"{result.spent_usd:.6f} USD (simulated)")
+            print(f"Run {n}: {result.status}, {result.iterations} calls, {result.spent_usd:.6f} USD (simulated)")
             print(f"  {describe(result)}")
             for item in result.demoted:
                 print(f"  ledger rule triggered: {item} demoted")

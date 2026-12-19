@@ -109,12 +109,12 @@ def test_simulation_is_deterministic_and_route_independent_in_rate():
 def test_repeats_cost_stop_and_raw_outputs(tmp_path):
     roster = load_roster(ROSTER_YAML)
     tasks = load_tasks(TASKS)
-    report = run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True, repeats=2,
-                            output_dir=tmp_path)
+    report = run_evaluation(
+        roster, tasks, mock_providers(roster, tasks), simulated=True, repeats=2, output_dir=tmp_path
+    )
     assert len(report.results) == planned_calls(tasks, repeats=2)
     assert all((tmp_path / r.output_file).exists() for r in report.results)
-    capped = run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True, repeats=3,
-                            max_cost_usd=1e-9)
+    capped = run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True, repeats=3, max_cost_usd=1e-9)
     assert capped.stopped and 0 < len(capped.results) < planned_calls(tasks, repeats=3)
     assert "Partial report" in render_markdown(capped)
 
@@ -135,8 +135,14 @@ def test_provider_error_is_recorded_not_raised():
 def test_truncated_reply_is_recorded_not_scored():
     class CutOff(MockProvider):
         def complete(self, request):
-            return CompletionResponse(text="```python\ndef f(", model=request.model, input_tokens=5,
-                                      output_tokens=request.max_tokens, simulated=True, truncated=True)
+            return CompletionResponse(
+                text="```python\ndef f(",
+                model=request.model,
+                input_tokens=5,
+                output_tokens=request.max_tokens,
+                simulated=True,
+                truncated=True,
+            )
 
     roster = load_roster(ROSTER_YAML)
     tasks = load_tasks(TASKS)[:2]
@@ -151,8 +157,10 @@ def test_truncated_reply_is_recorded_not_scored():
 
 def test_fixed_tasks_accept_the_answers_live_models_gave():
     by_id = {t.id: t for t in load_tasks(TASKS)}
-    email = ("Dear Valfiore Dairy team, on invoice INV-VF-2041 the ricotta VF-RIC-1 is charged at 2.35 EUR "
-             "instead of the agreed 2.10 EUR. Could you please issue a corrected version? Kind regards")
+    email = (
+        "Dear Valfiore Dairy team, on invoice INV-VF-2041 the ricotta VF-RIC-1 is charged at 2.35 EUR "
+        "instead of the agreed 2.10 EUR. Could you please issue a corrected version? Kind regards"
+    )
     assert score_output(by_id["drf_dispute_email"], email)[0]
     assert not score_output(by_id["drf_dispute_email"], email.replace("issue a corrected version", "check it"))[0]
     sku = by_id["cod_parse_sku"]
@@ -195,20 +203,32 @@ def test_committed_mock_report_is_current():
 
 def test_partial_scores_for_code_records_and_defects():
     cases = [[[1], 1], [[2], 2], [[3], 4], [[4], 8]]
-    ok, _, score = run_check_scored({"type": "python_function", "function": "f", "cases": cases},
-                                    "def f(x):\n    return x\n")
+    ok, _, score = run_check_scored(
+        {"type": "python_function", "function": "f", "cases": cases}, "def f(x):\n    return x\n"
+    )
     assert not ok and score == 0.5
-    ok, _, score = run_check_scored({"type": "python_function", "function": "f", "cases": [[[1], [1, 2]]]},
-                                    "def f(x):\n    return (1, 2)\n")
+    ok, _, score = run_check_scored(
+        {"type": "python_function", "function": "f", "cases": [[[1], [1, 2]]]}, "def f(x):\n    return (1, 2)\n"
+    )
     assert ok and score == 1.0  # tuples compare like the JSON lists in the cases
-    rec = {"type": "json_records", "key": "lines", "match_on": "sku", "tolerance": 0.01,
-           "expected": [{"sku": "A", "qty": 2, "tags": ["x", "y"]}, {"sku": "B", "qty": 1.5, "tags": []}]}
+    rec = {
+        "type": "json_records",
+        "key": "lines",
+        "match_on": "sku",
+        "tolerance": 0.01,
+        "expected": [{"sku": "A", "qty": 2, "tags": ["x", "y"]}, {"sku": "B", "qty": 1.5, "tags": []}],
+    }
     out = '{"lines": [{"sku": "a", "qty": 2, "tags": ["Y", "x"]}, {"sku": "B", "qty": 1.505, "tags": []}]}'
     assert run_check_scored(rec, out)[0]
     ok, why, score = run_check_scored(rec, '{"lines": [{"sku": "A", "qty": 3, "tags": ["x", "y"]}, {"sku": "C"}]}')
     assert not ok and "missing record B" in why and score == 2 / 7
-    dfx = {"type": "defects", "key": "defects", "field": "ref", "clean": [9],
-           "expected": [{"refs": [3, 4], "keywords": ["round"]}, {"refs": [7]}]}
+    dfx = {
+        "type": "defects",
+        "key": "defects",
+        "field": "ref",
+        "clean": [9],
+        "expected": [{"refs": [3, 4], "keywords": ["round"]}, {"refs": [7]}],
+    }
     out = '{"defects": [{"ref": "L4", "issue": "Rounding uses float"}, {"ref": 7, "issue": "x"}, {"ref": 1}]}'
     assert run_check_scored(dfx, out) == (True, "ok", 1.0)  # an extra finding costs nothing
     ok, why, score = run_check_scored(dfx, '{"defects": [{"ref": "L4", "issue": "typo"}, {"ref": "L9"}]}')
@@ -226,6 +246,8 @@ def test_mock_pass_pattern_is_the_same_for_every_route():
     roster = load_roster(ROSTER_YAML)
     tasks = load_tasks(TASKS)
     report = run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True, repeats=2)
-    patterns = {s: [(r.task_id, r.repeat, r.passed) for r in report.results if r.strategy == s]
-                for s in ("cheapest", "strongest", "by_role")}
+    patterns = {
+        s: [(r.task_id, r.repeat, r.passed) for r in report.results if r.strategy == s]
+        for s in ("cheapest", "strongest", "by_role")
+    }
     assert patterns["cheapest"] == patterns["strongest"] == patterns["by_role"]

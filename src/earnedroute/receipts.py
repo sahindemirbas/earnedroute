@@ -77,8 +77,22 @@ CREATE TABLE IF NOT EXISTS check_receipts (
 CREATE INDEX IF NOT EXISTS idx_receipts_run ON check_receipts (run_id, seq);
 """
 
-BODY_FIELDS = ("run_id", "seq", "subtask_id", "kind", "command", "state", "exit_code", "reason", "output_digest",
-               "started_at", "finished_at", "route", "tree_hash", "prev_hash")
+BODY_FIELDS = (
+    "run_id",
+    "seq",
+    "subtask_id",
+    "kind",
+    "command",
+    "state",
+    "exit_code",
+    "reason",
+    "output_digest",
+    "started_at",
+    "finished_at",
+    "route",
+    "tree_hash",
+    "prev_hash",
+)
 
 _EPHEMERAL_KEYS: weakref.WeakKeyDictionary[Any, bytes] = weakref.WeakKeyDictionary()
 
@@ -197,9 +211,17 @@ class Receipt:
         return {name: getattr(self, name) for name in BODY_FIELDS}
 
     def summary(self) -> dict[str, Any]:
-        return {"receipt_id": self.receipt_id, "seq": self.seq, "kind": self.kind, "command": self.command,
-                "state": self.state, "exit_code": self.exit_code, "reason": self.reason or None,
-                "route": self.route, "tree_hash": self.tree_hash}
+        return {
+            "receipt_id": self.receipt_id,
+            "seq": self.seq,
+            "kind": self.kind,
+            "command": self.command,
+            "state": self.state,
+            "exit_code": self.exit_code,
+            "reason": self.reason or None,
+            "route": self.route,
+            "tree_hash": self.tree_hash,
+        }
 
 
 def body_hash(body: dict[str, Any]) -> str:
@@ -231,25 +253,76 @@ class ReceiptStore:
     def _mac(self, receipt_hash: str) -> str:
         return hmac.new(self.key(), receipt_hash.encode(), hashlib.sha256).hexdigest()
 
-    def add(self, run_id: str, *, subtask_id: str | None, kind: str, command: str, state: str,
-            exit_code: int | None, reason: str, output: str, started_at: float, finished_at: float,
-            route: str | None, tree: str | None) -> Receipt:
+    def add(
+        self,
+        run_id: str,
+        *,
+        subtask_id: str | None,
+        kind: str,
+        command: str,
+        state: str,
+        exit_code: int | None,
+        reason: str,
+        output: str,
+        started_at: float,
+        finished_at: float,
+        route: str | None,
+        tree: str | None,
+    ) -> Receipt:
         if state not in CHECK_STATES:
             raise ValueError(f"unknown check state '{state}'")
         # Parallel subtasks add receipts from several threads: reading the chain tail and inserting must be atomic.
         with getattr(self.conn, "lock", contextlib.nullcontext()):
-            return self._add(run_id, subtask_id, kind, command, state, exit_code, reason, output, started_at,
-                             finished_at, route, tree)
+            return self._add(
+                run_id,
+                subtask_id,
+                kind,
+                command,
+                state,
+                exit_code,
+                reason,
+                output,
+                started_at,
+                finished_at,
+                route,
+                tree,
+            )
 
-    def _add(self, run_id: str, subtask_id: str | None, kind: str, command: str, state: str, exit_code: int | None,
-             reason: str, output: str, started_at: float, finished_at: float, route: str | None,
-             tree: str | None) -> Receipt:
+    def _add(
+        self,
+        run_id: str,
+        subtask_id: str | None,
+        kind: str,
+        command: str,
+        state: str,
+        exit_code: int | None,
+        reason: str,
+        output: str,
+        started_at: float,
+        finished_at: float,
+        route: str | None,
+        tree: str | None,
+    ) -> Receipt:
         last = self.conn.execute(
             "SELECT seq, receipt_hash FROM check_receipts WHERE run_id = ? ORDER BY seq DESC LIMIT 1", (run_id,)
         ).fetchone()
         seq, prev = (int(last[0]) + 1, str(last[1])) if last else (1, GENESIS)
-        receipt = Receipt(run_id, seq, subtask_id, kind, command, state, exit_code, reason, digest_text(output),
-                          round(started_at, 6), round(finished_at, 6), route, tree, prev)
+        receipt = Receipt(
+            run_id,
+            seq,
+            subtask_id,
+            kind,
+            command,
+            state,
+            exit_code,
+            reason,
+            digest_text(output),
+            round(started_at, 6),
+            round(finished_at, 6),
+            route,
+            tree,
+            prev,
+        )
         receipt.receipt_hash = body_hash(receipt.body())
         receipt.mac = self._mac(receipt.receipt_hash)
         cursor = self.conn.execute(
@@ -279,9 +352,11 @@ class ReceiptStore:
         receipts = self.for_run(run_id)
         # A receipt from a parallel subtask's isolated copy is covered when a later merge_check receipt passed
         # the same command for the same subtask on the files now on disk (docs/parallel-and-sandbox.md).
-        rechecked = {(r.subtask_id, r.command): r.seq for r in receipts
-                     if r.kind == "merge_check" and r.state == PASSED and current is not None
-                     and r.tree_hash == current}
+        rechecked = {
+            (r.subtask_id, r.command): r.seq
+            for r in receipts
+            if r.kind == "merge_check" and r.state == PASSED and current is not None and r.tree_hash == current
+        }
         for r in receipts:
             problems = []
             if body_hash(r.body()) != r.receipt_hash:
@@ -294,10 +369,18 @@ class ReceiptStore:
                 status, reason = TAMPERED, "; ".join(problems)
             elif current is None:
                 status, reason = VALID, "record intact; tree not checked (no workspace)"
-            elif r.tree_hash is not None and r.tree_hash != current \
-                    and rechecked.get((r.subtask_id, r.command), 0) > r.seq:
-                status, reason = VALID, (f"ran in an isolated copy; receipt {rechecked[(r.subtask_id, r.command)]} "
-                                         "re-ran it on the merged files")
+            elif (
+                r.tree_hash is not None
+                and r.tree_hash != current
+                and rechecked.get((r.subtask_id, r.command), 0) > r.seq
+            ):
+                status, reason = (
+                    VALID,
+                    (
+                        f"ran in an isolated copy; receipt {rechecked[(r.subtask_id, r.command)]} "
+                        "re-ran it on the merged files"
+                    ),
+                )
             elif r.tree_hash is not None and r.tree_hash != current:
                 status, reason = STALE, "files changed since this check ran"
             else:
@@ -333,9 +416,13 @@ class PendingCheck:
     tree: str
 
 
-def record_commands(toolset: ToolSet, root: str | Path, pending: list[PendingCheck],
-                    clock: Callable[[], float] = time.time,
-                    replace: Mapping[str, str | None] | None = None) -> ToolSet:
+def record_commands(
+    toolset: ToolSet,
+    root: str | Path,
+    pending: list[PendingCheck],
+    clock: Callable[[], float] = time.time,
+    replace: Mapping[str, str | None] | None = None,
+) -> ToolSet:
     """Wrap run_command of a tool set so that every call is collected in `pending` with its state.
 
     `replace` goes to tree_hash: reviewer-only files count as the worker's version of their path."""
@@ -351,8 +438,9 @@ def record_commands(toolset: ToolSet, root: str | Path, pending: list[PendingChe
         try:
             text = inner(args)
         except ToolError as exc:
-            pending.append(PendingCheck(command, classify_tool_error(str(exc)), None, str(exc), str(exc), start,
-                                        clock(), tree))
+            pending.append(
+                PendingCheck(command, classify_tool_error(str(exc)), None, str(exc), str(exc), start, clock(), tree)
+            )
             raise
         lines = text.splitlines()
         head = lines[1] if len(lines) > 1 else ""

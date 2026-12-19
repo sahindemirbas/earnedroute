@@ -23,8 +23,7 @@ REVIEW_TEMPLATE = (
 )
 
 REVISION_TEMPLATE = (
-    "{task}\n\nA reviewer rejected a previous answer with these notes:\n{notes}\n"
-    "Write an improved answer."
+    "{task}\n\nA reviewer rejected a previous answer with these notes:\n{notes}\nWrite an improved answer."
 )
 
 _VERDICT_RE = re.compile(r"^\W*VERDICT\s*:\s*(PASS|FAIL)\b", re.IGNORECASE)
@@ -106,15 +105,19 @@ def build_agent_review_context(brief_text: str, report: str, changed: list[str])
     files = "\n".join(f"- {f}" for f in changed[:50]) or "(no file changes detected)"
     if len(changed) > 50:
         files += f"\n- ... and {len(changed) - 50} more"
-    return (f"The brief the worker received:\n{brief_text}\n\n"
-            f"Files the worker changed (detected by comparing the folder before and after):\n{files}\n\n"
-            f"The worker's report (a claim, not evidence):\n{report.strip() or '(empty report)'}")
+    return (
+        f"The brief the worker received:\n{brief_text}\n\n"
+        f"Files the worker changed (detected by comparing the folder before and after):\n{files}\n\n"
+        f"The worker's report (a claim, not evidence):\n{report.strip() or '(empty report)'}"
+    )
 
 
 def build_agent_revision_context(context: str, verdict_notes: str) -> str:
-    return (f"{context}\n\nA reviewer checked your previous attempt in this workspace and rejected it. "
-            f"Its findings:\n{verdict_notes or '(no findings given)'}\n"
-            "Your earlier changes are still in the workspace. Fix the problems, check your work, and report.")
+    return (
+        f"{context}\n\nA reviewer checked your previous attempt in this workspace and rejected it. "
+        f"Its findings:\n{verdict_notes or '(no findings given)'}\n"
+        "Your earlier changes are still in the workspace. Fix the problems, check your work, and report."
+    )
 
 
 RECEIPT_RECHECK_MARKER = "Your previous verdict was pass, but"
@@ -126,9 +129,11 @@ def build_receipt_recheck_context(context: str, commands: list[str]) -> str:
         todo = "Run these done criteria commands with run_command: " + "; ".join(f"`{c}`" for c in commands) + "."
     else:
         todo = "Run the checks the done criteria name (tests, scripts) with run_command."
-    return (f"{context}\n\n{RECEIPT_RECHECK_MARKER} no command you ran passed on these files, so the pass "
-            f"cannot be accepted: a verdict is not evidence, a check that ran is. {todo} Then reply with only "
-            "the JSON verdict.")
+    return (
+        f"{context}\n\n{RECEIPT_RECHECK_MARKER} no command you ran passed on these files, so the pass "
+        f"cannot be accepted: a verdict is not evidence, a check that ran is. {todo} Then reply with only "
+        "the JSON verdict."
+    )
 
 
 def _bad(error: str) -> AgentVerdict:
@@ -158,12 +163,18 @@ def parse_agent_verdict(text: str, done_criteria: tuple[str, ...] | list[str]) -
         return _bad(f"criteria has {len(raw)} entries for {len(done_criteria)} done criteria")
     checks = []
     for entry in raw:
-        if (not isinstance(entry, dict) or set(entry) != set(CRITERION_FIELDS)
-                or not isinstance(entry["criterion"], str) or not isinstance(entry["met"], bool)
-                or not isinstance(entry["evidence"], str) or not entry["evidence"].strip()):
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != set(CRITERION_FIELDS)
+            or not isinstance(entry["criterion"], str)
+            or not isinstance(entry["met"], bool)
+            or not isinstance(entry["evidence"], str)
+            or not entry["evidence"].strip()
+        ):
             return _bad("each criterion needs criterion (text), met (true or false) and non-empty evidence")
-        checks.append(CriterionCheck(" ".join(entry["criterion"].split()), entry["met"],
-                                     " ".join(entry["evidence"].split())))
+        checks.append(
+            CriterionCheck(" ".join(entry["criterion"].split()), entry["met"], " ".join(entry["evidence"].split()))
+        )
     passed = verdict == "pass" and all(c.met for c in checks)
     notes = tuple(" ".join(f.split()) for f in findings if f.strip())
     if verdict == "pass" and not passed:

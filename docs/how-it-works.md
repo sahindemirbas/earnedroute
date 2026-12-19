@@ -256,10 +256,11 @@ from earnedroute.providers import build_providers
 
 roster = load_roster(find_config("roster"))
 policy = load_policy(find_config("policy"))
-providers, skipped = build_providers(roster, mock=True)   # skipped: route name to reason
+providers, skipped = build_providers(roster, mock=True)  # skipped: route name to reason
 with Memory("runs.db") as memory:
     result = Orchestrator(roster, providers, memory=memory, policy=policy, approval=approve_all).run(
-        parse_job(job_dict))
+        parse_job(job_dict)
+    )
     rows = Ledger(memory).rows()
 ```
 

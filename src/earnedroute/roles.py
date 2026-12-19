@@ -145,9 +145,11 @@ class RolesPolicy:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> RolesPolicy:
-        return cls(effort=parse_effort(data.get("effort")),
-                   plan_verifier=PlanVerifierPolicy.from_dict(data.get("plan_verifier")),
-                   risk=RiskPolicy.from_dict(data.get("risk")))
+        return cls(
+            effort=parse_effort(data.get("effort")),
+            plan_verifier=PlanVerifierPolicy.from_dict(data.get("plan_verifier")),
+            risk=RiskPolicy.from_dict(data.get("risk")),
+        )
 
 
 # Risk assessment
@@ -173,8 +175,17 @@ class RiskAssessment:
     security_reason: str = ""
 
 
-def assess_risk(*, declared: str | None, from_orchestrator: bool, security: bool | None, action: str,
-                needs_approval: bool, workspace: bool, texts: Iterable[str], policy: RiskPolicy) -> RiskAssessment:
+def assess_risk(
+    *,
+    declared: str | None,
+    from_orchestrator: bool,
+    security: bool | None,
+    action: str,
+    needs_approval: bool,
+    workspace: bool,
+    texts: Iterable[str],
+    policy: RiskPolicy,
+) -> RiskAssessment:
     """Risk level of a subtask before it runs. The first source that applies wins."""
     hits = policy.matching(mentioned_paths(*texts)) if workspace and policy.high_paths else []
     sec = bool(security)
@@ -190,8 +201,9 @@ def assess_risk(*, declared: str | None, from_orchestrator: bool, security: bool
     if needs_approval:
         return RiskAssessment("high", "rule_action", f"action '{action}' needs approval", sec, sec_reason)
     if hits:
-        return RiskAssessment("high", "rule_paths", f"the brief names high-risk paths: {', '.join(hits[:5])}",
-                              sec, sec_reason)
+        return RiskAssessment(
+            "high", "rule_paths", f"the brief names high-risk paths: {', '.join(hits[:5])}", sec, sec_reason
+        )
     return RiskAssessment(policy.default, "default", "no rule matched; policy default", sec, sec_reason)
 
 
@@ -243,8 +255,8 @@ def parse_plan_verdict(text: str) -> PlanVerdict:
     for index, line in enumerate(lines):
         match = _PLAN_VERDICT_RE.match(line)
         if match:
-            rest = line[match.end():].strip(" :-")
-            notes = "\n".join([rest, *lines[index + 1:]]).strip()
+            rest = line[match.end() :].strip(" :-")
+            notes = "\n".join([rest, *lines[index + 1 :]]).strip()
             return PlanVerdict(match.group(1).upper() == "READY", notes)
     return PlanVerdict(False, "the plan verifier's reply had no PLAN line", parsed=False)
 

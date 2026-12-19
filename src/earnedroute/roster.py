@@ -20,8 +20,19 @@ import yaml
 
 from .roles import ROSTER_ROLES, RolesPolicyError, parse_route_effort
 
-KNOWN_PROVIDERS = frozenset({"mock", "anthropic", "openai", "gemini", "ollama", "openai_compatible",
-                             "openai-codex", "anthropic-oauth", "antigravity"})
+KNOWN_PROVIDERS = frozenset(
+    {
+        "mock",
+        "anthropic",
+        "openai",
+        "gemini",
+        "ollama",
+        "openai_compatible",
+        "openai-codex",
+        "anthropic-oauth",
+        "antigravity",
+    }
+)
 BILLING_MODES = ("metered", "subscription")
 PLACEHOLDER_ID = "SET-ME"
 TASK_TYPES = ("extraction", "classification", "reasoning", "drafting", "coding", "review")
@@ -63,9 +74,7 @@ class Route:
         return f"{self.provider}:{self.name}" if (self.base_url or self.api_key_env) else self.provider
 
     def estimate_cost(self, input_tokens: int, output_tokens: int) -> float:
-        return (
-            input_tokens * self.input_cost_per_mtok + output_tokens * self.output_cost_per_mtok
-        ) / 1_000_000
+        return (input_tokens * self.input_cost_per_mtok + output_tokens * self.output_cost_per_mtok) / 1_000_000
 
     @property
     def list_price(self) -> float:
@@ -275,9 +284,13 @@ def parse_roster(data: Any) -> Roster:
             errors.append(f"roles: {role} names unknown route '{target}'")
     if errors:
         raise RosterError("; ".join(errors))
-    return Roster(task_types=task_types, routes=tuple(routes), orchestrator=orchestrator,
-                  notes=" ".join(str(data.get("notes") or "").split()),
-                  roles={str(k): str(v) for k, v in roles.items()})
+    return Roster(
+        task_types=task_types,
+        routes=tuple(routes),
+        orchestrator=orchestrator,
+        notes=" ".join(str(data.get("notes") or "").split()),
+        roles={str(k): str(v) for k, v in roles.items()},
+    )
 
 
 def load_roster(path: str | Path) -> Roster:
@@ -310,27 +323,36 @@ def check_roster(roster: Roster) -> list[str]:
     for task_type in roster.task_types:
         listing = [r for r in roster.defaults_for(task_type) if r.enabled]
         if not listing:
-            warnings.append(f"task type '{task_type}': no enabled route lists it in default_for "
-                            "(the fallback will use the cheapest route)")
+            warnings.append(
+                f"task type '{task_type}': no enabled route lists it in default_for "
+                "(the fallback will use the cheapest route)"
+            )
             continue
         # Tier then price decide the default; only a tie on both leaves it to name order.
         tied = [r for r in listing if (r.tier, r.list_price) == (listing[0].tier, listing[0].list_price)]
         if len(tied) > 1:
             names = ", ".join(r.name for r in tied)
-            warnings.append(f"task type '{task_type}': routes with the same tier and price list it in "
-                            f"default_for ({names}); the default is '{tied[0].name}' only by name order, so "
-                            "keep one or pin it in policy.yaml")
+            warnings.append(
+                f"task type '{task_type}': routes with the same tier and price list it in "
+                f"default_for ({names}); the default is '{tied[0].name}' only by name order, so "
+                "keep one or pin it in policy.yaml"
+            )
     for r in enabled:
         if not sel.reviewers(r):
-            warnings.append(f"route '{r.name}': no enabled reviewer from a different family than "
-                            f"'{r.family}', so its output will be marked unreviewed")
+            warnings.append(
+                f"route '{r.name}': no enabled reviewer from a different family than "
+                f"'{r.family}', so its output will be marked unreviewed"
+            )
         if r.tier < top_tier and r.default_for and all(sel.escalation(r, t) is None for t in r.default_for):
-            warnings.append(f"route '{r.name}': no escalation target (set escalate_to or add a stronger "
-                            "route for its task types)")
-        if (r.provider not in ("mock", "ollama") and r.billing != "subscription"
-                and (not r.price_verified or r.list_price == 0)):
-            warnings.append(f"route '{r.name}': price missing or unverified, cost and budget figures "
-                            "will be wrong")
+            warnings.append(
+                f"route '{r.name}': no escalation target (set escalate_to or add a stronger route for its task types)"
+            )
+        if (
+            r.provider not in ("mock", "ollama")
+            and r.billing != "subscription"
+            and (not r.price_verified or r.list_price == 0)
+        ):
+            warnings.append(f"route '{r.name}': price missing or unverified, cost and budget figures will be wrong")
     if roster.orchestrator is None:
         warnings.append("no 'orchestrator' route: goal-only jobs need one; declared jobs still run")
     elif not roster.get(roster.orchestrator).enabled:

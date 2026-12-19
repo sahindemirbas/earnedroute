@@ -22,8 +22,10 @@ from pathlib import Path
 from .base import AuthError
 
 CODEX_HINT = "run `codex login` (ChatGPT sign-in), or run `codex` once to refresh the token"
-CLAUDE_HINT = ("run `claude` and sign in with /login, or run `claude` once to refresh the token "
-               "(or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`)")
+CLAUDE_HINT = (
+    "run `claude` and sign in with /login, or run `claude` once to refresh the token "
+    "(or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`)"
+)
 AGY_HINT = "run `agy login` once (Google sign-in)"
 AGY_TOKEN_FILES = ("jetski-standalone-oauth-token", "antigravity-oauth-token")
 EXPIRY_MARGIN_S = 60.0
@@ -125,8 +127,11 @@ def agy_binary(env: Mapping[str, str]) -> str | None:
 
 def agy_token_path(env: Mapping[str, str]) -> Path | None:
     """Where agy keeps its sign-in. Only the path is used, the file is never opened."""
-    base = Path(env["ANTIGRAVITY_CONFIG_DIR"]) if env.get("ANTIGRAVITY_CONFIG_DIR") else (
-        _home(env) / ".gemini" / "antigravity-cli")
+    base = (
+        Path(env["ANTIGRAVITY_CONFIG_DIR"])
+        if env.get("ANTIGRAVITY_CONFIG_DIR")
+        else (_home(env) / ".gemini" / "antigravity-cli")
+    )
     for name in AGY_TOKEN_FILES:
         if (base / name).is_file():
             return base / name

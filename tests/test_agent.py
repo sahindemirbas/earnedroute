@@ -27,8 +27,7 @@ from .conftest import make_roster, route
 
 ROSTER = make_roster(route("weak", "alpha", 1, 0.2, 0.8), route("strong", "beta", 2, 3.0, 12.0))
 WEAK, STRONG = ROSTER.get("weak"), ROSTER.get("strong")
-BRIEF = Brief("Make add() return the sum.", context="calc.py has a bug.",
-              done_criteria=("python3 check.py prints ok",))
+BRIEF = Brief("Make add() return the sum.", context="calc.py has a bug.", done_criteria=("python3 check.py prints ok",))
 CALC = "def add(a, b):\n    return a - b\n"
 CHECK = "from calc import add\nprint('ok' if add(2, 3) == 5 else 'wrong')\n"
 FIX = ("replace_in_file", {"path": "calc.py", "old_text": "return a - b", "new_text": "return a + b"})
@@ -53,8 +52,12 @@ def runner(scripts, memory=None, policy=None, **scenario):
 
 def test_agent_completes_and_detects_changes(ws):
     memory = Memory()
-    script = [tool_turn(("read_file", {"path": "calc.py"})), tool_turn(FIX), tool_turn(RUN_CHECK),
-              final_turn("Fixed add(); check.py prints ok.")]
+    script = [
+        tool_turn(("read_file", {"path": "calc.py"})),
+        tool_turn(FIX),
+        tool_turn(RUN_CHECK),
+        final_turn("Fixed add(); check.py prints ok."),
+    ]
     agent, _ = runner({"strong": script}, memory)
     breaker = BudgetBreaker(1.0, 50)
     result = agent.run([STRONG], BRIEF, build_toolset(ws), breaker, run_id="r1", subtask_id="s1")
@@ -75,8 +78,10 @@ def test_agent_completes_and_detects_changes(ws):
 
 def test_weak_route_wrong_edit_strong_route_right_edit(tmp_path):
     wrong = ("replace_in_file", {"path": "calc.py", "old_text": "return a - b", "new_text": "return a * b"})
-    scripts = {"weak": [tool_turn(wrong), final_turn("Fixed add().")],
-               "strong": [tool_turn(FIX), tool_turn(RUN_CHECK), final_turn("Fixed add(), check prints ok.")]}
+    scripts = {
+        "weak": [tool_turn(wrong), final_turn("Fixed add().")],
+        "strong": [tool_turn(FIX), tool_turn(RUN_CHECK), final_turn("Fixed add(), check prints ok.")],
+    }
     agent, _ = runner(scripts)
     outputs = {}
     for r in (WEAK, STRONG):
@@ -93,8 +98,11 @@ def test_weak_route_wrong_edit_strong_route_right_edit(tmp_path):
 
 def test_tool_error_is_fed_back_and_agent_recovers(ws):
     bad = ("replace_in_file", {"path": "calc.py", "old_text": "return a-b", "new_text": "return a + b"})
-    script = [tool_turn(bad, ("read_file", {"path": "../outside.txt"}), ("no_such_tool", {})),
-              tool_turn(FIX), final_turn("Fixed after reading the error.")]
+    script = [
+        tool_turn(bad, ("read_file", {"path": "../outside.txt"}), ("no_such_tool", {})),
+        tool_turn(FIX),
+        final_turn("Fixed after reading the error."),
+    ]
     agent, provider = runner({"strong": script})
     result = agent.run([STRONG], BRIEF, build_toolset(ws), BudgetBreaker(1.0))
     assert result.status == COMPLETED
@@ -115,8 +123,17 @@ def test_malformed_tool_arguments_are_reported(ws):
                 return type(response)(**{**response.__dict__, "tool_calls": (call,)})
             return response
 
-    agent = AgentRunner({"mock": BadArgs({"strong": MockScenario(agent_script=(
-        tool_turn(("read_file", {"path": "calc.py"})), final_turn("done")))})})
+    agent = AgentRunner(
+        {
+            "mock": BadArgs(
+                {
+                    "strong": MockScenario(
+                        agent_script=(tool_turn(("read_file", {"path": "calc.py"})), final_turn("done"))
+                    )
+                }
+            )
+        }
+    )
     result = agent.run([STRONG], BRIEF, build_toolset(ws), BudgetBreaker(1.0))
     assert result.status == COMPLETED and "not valid JSON" in result.tool_calls[0].result
 
@@ -156,8 +173,10 @@ def test_provider_failure_is_an_error_status(ws):
 
 
 def test_failover_to_next_route_in_chain(ws):
-    scenarios = {"weak": MockScenario(error_times=99, agent_script=(final_turn("weak"),)),
-                 "strong": MockScenario(agent_script=(tool_turn(("list_dir", {})), final_turn("strong done")))}
+    scenarios = {
+        "weak": MockScenario(error_times=99, agent_script=(final_turn("weak"),)),
+        "strong": MockScenario(agent_script=(tool_turn(("list_dir", {})), final_turn("strong done"))),
+    }
     agent = AgentRunner({"mock": MockProvider(scenarios)}, sleep=lambda s: None)
     result = agent.run([WEAK, STRONG], BRIEF, build_toolset(ws), BudgetBreaker(1.0))
     assert result.status == COMPLETED and result.route == "strong" and "strong done" in result.report
@@ -181,8 +200,10 @@ def test_context_guard_keeps_brief_and_recent_results():
     call = ToolCall("c", "read_file", {"path": "a"})
     messages = [Message("user", "brief " + big)]
     for i in range(4):
-        messages += [Message("assistant", "", tool_calls=(call,)),
-                     Message("tool", f"result {i} " + big, tool_call_id="c", name="read_file")]
+        messages += [
+            Message("assistant", "", tool_calls=(call,)),
+            Message("tool", f"result {i} " + big, tool_call_id="c", name="read_file"),
+        ]
     shortened = guard_context(messages, 12_000)
     assert shortened == 3
     assert messages[0].content == "brief " + big
@@ -204,14 +225,62 @@ def test_context_guard_runs_inside_the_loop(ws):
 
 def test_cli_agent_mock(tmp_path, ws, capsys):
     db = str(tmp_path / "a.db")
-    code = main(["agent", "--workspace", str(ws), "--route", "mock-small-a", "--goal", "Look around", "--mock",
-                 "--db", db, "--run-id", "ag1", "--max-steps", "5"])
+    code = main(
+        [
+            "agent",
+            "--workspace",
+            str(ws),
+            "--route",
+            "mock-small-a",
+            "--goal",
+            "Look around",
+            "--mock",
+            "--db",
+            db,
+            "--run-id",
+            "ag1",
+            "--max-steps",
+            "5",
+        ]
+    )
     out = capsys.readouterr().out
     assert code == 0 and "[1] list_dir" in out and "Status: completed" in out and "Files modified: none" in out
     assert main(["audit", "ag1", "--db", db]) == 0
     trail = capsys.readouterr().out
     assert "agent_tool_call" in trail and "status: completed" in trail
-    assert main(["agent", "--workspace", str(ws / "missing"), "--route", "mock-small-a", "--goal", "x",
-                 "--mock", "--db", db]) == 2
-    assert main(["agent", "--workspace", str(ws), "--route", "mock-small-a", "--goal", "x", "--mock",
-                 "--db", db, "--budget", "0"]) == 4
+    assert (
+        main(
+            [
+                "agent",
+                "--workspace",
+                str(ws / "missing"),
+                "--route",
+                "mock-small-a",
+                "--goal",
+                "x",
+                "--mock",
+                "--db",
+                db,
+            ]
+        )
+        == 2
+    )
+    assert (
+        main(
+            [
+                "agent",
+                "--workspace",
+                str(ws),
+                "--route",
+                "mock-small-a",
+                "--goal",
+                "x",
+                "--mock",
+                "--db",
+                db,
+                "--budget",
+                "0",
+            ]
+        )
+        == 4
+    )

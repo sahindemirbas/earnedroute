@@ -33,8 +33,11 @@ def scenarios(review, recheck=None):
 
 
 def job():
-    return Job(name="ws-job", goal="fix calc", subtasks=(
-        Subtask("s0", "Make check.py pass.", "coding", done_criteria=(CRITERION,)),))
+    return Job(
+        name="ws-job",
+        goal="fix calc",
+        subtasks=(Subtask("s0", "Make check.py pass.", "coding", done_criteria=(CRITERION,)),),
+    )
 
 
 @pytest.fixture
@@ -121,8 +124,13 @@ def test_option_off_keeps_the_old_rule(two_family_roster, ws, tmp_path):
 
 
 def test_failed_verdict_without_receipt_is_unchanged(two_family_roster, ws, tmp_path):
-    fail = (final_turn('{"verdict": "fail", "criteria": [{"criterion": "' + CRITERION.replace('`', '`')
-                       + '", "met": false, "evidence": "read calc.py"}], "findings": ["wrong"]}'),)
+    fail = (
+        final_turn(
+            '{"verdict": "fail", "criteria": [{"criterion": "'
+            + CRITERION.replace("`", "`")
+            + '", "met": false, "evidence": "read calc.py"}], "findings": ["wrong"]}'
+        ),
+    )
     result, memory = run(two_family_roster, scenarios(fail), ws, tmp_path)
     res = result.subtasks[0]
     assert res.review_status == "failed"

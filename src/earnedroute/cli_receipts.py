@@ -29,9 +29,16 @@ def _cmd_receipts(args: argparse.Namespace) -> int:
             return EXIT_USAGE
         store = ReceiptStore(memory)
         if not args.verify:
-            rows = [r.summary() | {"subtask_id": r.subtask_id, "started_at": r.started_at,
-                                   "finished_at": r.finished_at, "output_digest": r.output_digest}
-                    for r in store.for_run(args.run_id)]
+            rows = [
+                r.summary()
+                | {
+                    "subtask_id": r.subtask_id,
+                    "started_at": r.started_at,
+                    "finished_at": r.finished_at,
+                    "output_digest": r.output_digest,
+                }
+                for r in store.for_run(args.run_id)
+            ]
             if args.json:
                 print(json.dumps(rows, indent=2))
                 return EXIT_OK
@@ -41,8 +48,10 @@ def _cmd_receipts(args: argparse.Namespace) -> int:
             print(f"Run {args.run_id}: {len(rows)} check receipt(s)")
             for r in rows:
                 code = "-" if r["exit_code"] is None else r["exit_code"]
-                print(f"  {r['seq']:>3}  {r['subtask_id']}  {r['kind']}  {r['state']}  exit {code}  "
-                      f"{r['route'] or '-'}  tree {str(r['tree_hash'])[:12]}  $ {r['command']}")
+                print(
+                    f"  {r['seq']:>3}  {r['subtask_id']}  {r['kind']}  {r['state']}  exit {code}  "
+                    f"{r['route'] or '-'}  tree {str(r['tree_hash'])[:12]}  $ {r['command']}"
+                )
                 if r["reason"]:
                     print(f"       reason: {r['reason']}")
             return EXIT_OK
@@ -75,12 +84,22 @@ def _cmd_resume(args: argparse.Namespace) -> int:
         print(f"error: no route can run in {mode} mode ({hint})", file=sys.stderr)
         return EXIT_USAGE
     with Memory(args.db) as memory:
-        orch = Orchestrator(roster, providers, memory=memory, policy=policy, approval=_approval_for(args),
-                            on_event=None if args.json else print_run_event)
+        orch = Orchestrator(
+            roster,
+            providers,
+            memory=memory,
+            policy=policy,
+            approval=_approval_for(args),
+            on_event=None if args.json else print_run_event,
+        )
         try:
-            result = orch.resume(args.run_id, budget_usd=args.budget, max_iterations=args.max_iterations,
-                                 allow_config_change=args.allow_config_change,
-                                 accept_workspace_changes=args.accept_workspace_changes)
+            result = orch.resume(
+                args.run_id,
+                budget_usd=args.budget,
+                max_iterations=args.max_iterations,
+                allow_config_change=args.allow_config_change,
+                accept_workspace_changes=args.accept_workspace_changes,
+            )
         except (ResumeRefused, ValueError) as exc:
             print(f"error: cannot resume run {args.run_id}: {exc}", file=sys.stderr)
             return EXIT_USAGE
@@ -94,10 +113,12 @@ def _cmd_resume(args: argparse.Namespace) -> int:
 def add_parsers(sub: argparse._SubParsersAction, default_db: str) -> None:
     receipts = sub.add_parser("receipts", help="list or verify the check receipts of a run")
     receipts.add_argument("run_id")
-    receipts.add_argument("--verify", action="store_true",
-                          help="recompute the chain, the HMACs and the tree hash: valid, stale or tampered")
-    receipts.add_argument("--workspace", help="folder to compare tree hashes against (default: the run's "
-                          "working copy)")
+    receipts.add_argument(
+        "--verify",
+        action="store_true",
+        help="recompute the chain, the HMACs and the tree hash: valid, stale or tampered",
+    )
+    receipts.add_argument("--workspace", help="folder to compare tree hashes against (default: the run's working copy)")
     receipts.add_argument("--db", default=default_db)
     receipts.add_argument("--json", action="store_true")
     receipts.set_defaults(func=_cmd_receipts)
@@ -106,10 +127,16 @@ def add_parsers(sub: argparse._SubParsersAction, default_db: str) -> None:
     resume.add_argument("run_id")
     resume.add_argument("--budget", type=float, help="extra USD on top of what the run had left")
     resume.add_argument("--max-iterations", type=int, help="extra model calls on top of the run's cap")
-    resume.add_argument("--allow-config-change", action="store_true",
-                        help="continue even if the roster or policy changed since the run started")
-    resume.add_argument("--accept-workspace-changes", action="store_true",
-                        help="continue even if files in the working copy changed since the run stopped")
+    resume.add_argument(
+        "--allow-config-change",
+        action="store_true",
+        help="continue even if the roster or policy changed since the run started",
+    )
+    resume.add_argument(
+        "--accept-workspace-changes",
+        action="store_true",
+        help="continue even if files in the working copy changed since the run stopped",
+    )
     resume.add_argument("--mock", action="store_true", help="use the deterministic mock provider only")
     group = resume.add_mutually_exclusive_group()
     group.add_argument("--yes", action="store_true", help="approve every action that needs approval")

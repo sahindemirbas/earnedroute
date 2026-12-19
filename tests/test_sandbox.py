@@ -28,8 +28,10 @@ from earnedroute.tools import build_toolset
 from .conftest import POLICY_YAML
 
 PY = sys.executable
-needs_bwrap = pytest.mark.skipif(not sys.platform.startswith("linux") or not sandbox_usable(),
-                                 reason="bwrap is not installed or user namespaces are not available")
+needs_bwrap = pytest.mark.skipif(
+    not sys.platform.startswith("linux") or not sandbox_usable(),
+    reason="bwrap is not installed or user namespaces are not available",
+)
 
 
 def run(tools, command):
@@ -78,8 +80,14 @@ def test_missing_bwrap_fails_at_start(monkeypatch, tmp_path, two_family_roster):
         check_sandbox(CommandPolicy(sandbox=SANDBOX_BWRAP))
     policy = load_policy(POLICY_YAML)
     policy = dataclasses.replace(policy, commands=CommandPolicy(sandbox=SANDBOX_BWRAP))
-    orch = Orchestrator(two_family_roster, {"mock": MockProvider()}, memory=Memory(), policy=policy,
-                        sleep=lambda s: None, runs_dir=tmp_path / "runs")
+    orch = Orchestrator(
+        two_family_roster,
+        {"mock": MockProvider()},
+        memory=Memory(),
+        policy=policy,
+        sleep=lambda s: None,
+        runs_dir=tmp_path / "runs",
+    )
     job = Job(name="ws", goal="", subtasks=(Subtask(id="s", prompt="x", task_type="coding"),))
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -114,9 +122,8 @@ def test_sandboxed_command_cannot_write_outside_the_working_copy(ws, tmp_path):
 
 @needs_bwrap
 def test_sandboxed_command_has_no_network(ws):
-    probe = ("import socket; s = socket.socket(); s.settimeout(3); "
-             "s.connect(('192.0.2.1', 9)); print('connected')")
-    res = run(sandboxed(ws), f"{PY} -c \"{probe}\"")
+    probe = "import socket; s = socket.socket(); s.settimeout(3); s.connect(('192.0.2.1', 9)); print('connected')"
+    res = run(sandboxed(ws), f'{PY} -c "{probe}"')
     assert "exit code 0" not in res.text and "\nconnected" not in res.text, res.text
-    listing = run(sandboxed(ws), f"{PY} -c \"import socket; print(sorted(n for _, n in socket.if_nameindex()))\"")
+    listing = run(sandboxed(ws), f'{PY} -c "import socket; print(sorted(n for _, n in socket.if_nameindex()))"')
     assert listing.ok and "['lo']" in listing.text, listing.text

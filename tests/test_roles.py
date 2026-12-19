@@ -40,8 +40,9 @@ def policy_with(**roles):
 
 def orch(roster, scenarios=None, policy=POLICY, provider=None, **kwargs):
     provider = provider or MockProvider(scenarios or {})
-    return Orchestrator(roster, {"mock": provider}, memory=Memory(), policy=policy, approval=approve_all,
-                        sleep=lambda s: None, **kwargs), provider
+    return Orchestrator(
+        roster, {"mock": provider}, memory=Memory(), policy=policy, approval=approve_all, sleep=lambda s: None, **kwargs
+    ), provider
 
 
 def trail(o, run_id):
@@ -53,8 +54,13 @@ def events(o, run_id, name):
 
 
 def one_job(**fields):
-    return Job(name="j", goal="", subtasks=(Subtask(id="s0", prompt="Extract the delivery date.",
-                                                    task_type="extraction", max_tokens=200, **fields),))
+    return Job(
+        name="j",
+        goal="",
+        subtasks=(
+            Subtask(id="s0", prompt="Extract the delivery date.", task_type="extraction", max_tokens=200, **fields),
+        ),
+    )
 
 
 def prompts(provider, opening):
@@ -62,6 +68,7 @@ def prompts(provider, opening):
 
 
 # defaults
+
 
 def test_shipped_policy_switches_everything_off():
     roles = POLICY.roles
@@ -80,6 +87,7 @@ def test_default_run_sends_no_effort_and_no_extra_reviews(two_family_roster):
 
 
 # plan verifier
+
 
 def test_plan_verifier_ready_uses_other_family(two_family_roster):
     o, provider = orch(two_family_roster, policy=policy_with(plan_verifier=True))
@@ -117,8 +125,9 @@ def test_plan_still_revise_proceeds_by_default(two_family_roster):
 
 def test_plan_still_revise_stops_when_policy_says_so(two_family_roster):
     scenarios = {"b-small": MockScenario(plan_verdicts=("PLAN: REVISE\nNo.", "Unclear reply"))}
-    o, provider = orch(two_family_roster, scenarios,
-                       policy=policy_with(plan_verifier={"enabled": True, "on_revise": "stop"}))
+    o, provider = orch(
+        two_family_roster, scenarios, policy=policy_with(plan_verifier={"enabled": True, "on_revise": "stop"})
+    )
     result = o.run(GOAL, run_id="r")
     assert result.status == "failed" and result.stop_reason == "plan_not_ready"
     assert result.subtasks == [] or all(r.status == "pending" for r in result.subtasks)
@@ -154,10 +163,10 @@ def test_parse_plan_verdict():
 
 # risk
 
+
 def test_assess_risk_sources_in_order():
     policy = RiskPolicy.from_dict({"high_paths": ["auth/*", "*secret*", "migrations"]})
-    common = {"from_orchestrator": False, "security": None, "action": "generate", "workspace": True,
-              "policy": policy}
+    common = {"from_orchestrator": False, "security": None, "action": "generate", "workspace": True, "policy": policy}
     declared = assess_risk(declared="low", needs_approval=True, texts=["edit auth/login.py"], **common)
     assert (declared.level, declared.source, declared.security) == ("low", "declared", True)
     action = assess_risk(declared=None, needs_approval=True, texts=["x"], **common)
@@ -166,11 +175,9 @@ def test_assess_risk_sources_in_order():
     assert (paths.level, paths.source, paths.security) == ("high", "rule_paths", True)
     plain = assess_risk(declared=None, needs_approval=False, texts=["edit docs/index.md"], **common)
     assert (plain.level, plain.source, plain.security) == ("medium", "default", False)
-    not_ws = assess_risk(declared=None, needs_approval=False, texts=["auth/login.py"],
-                         **{**common, "workspace": False})
+    not_ws = assess_risk(declared=None, needs_approval=False, texts=["auth/login.py"], **{**common, "workspace": False})
     assert not_ws.source == "default"
-    opted_out = assess_risk(declared=None, needs_approval=False, texts=["auth/x.py"],
-                            **{**common, "security": False})
+    opted_out = assess_risk(declared=None, needs_approval=False, texts=["auth/x.py"], **{**common, "security": False})
     assert opted_out.level == "high" and opted_out.security is False
 
 
@@ -183,8 +190,12 @@ def test_low_risk_checks_only_skips_model_review(two_family_roster):
     o, provider = orch(two_family_roster, policy=policy)
     result = o.run(one_job(risk="low"), run_id="r")
     res = result.subtasks[0]
-    assert (res.risk, res.risk_source, res.review_depth, res.review_status) == ("low", "declared", "checks",
-                                                                               "checks_only")
+    assert (res.risk, res.risk_source, res.review_depth, res.review_status) == (
+        "low",
+        "declared",
+        "checks",
+        "checks_only",
+    )
     assert res.status == "unreviewed"
     assert [c.model for c in provider.calls] == ["a-small"]
     assessed = events(o, "r", "risk_assessed")[0].data
@@ -192,8 +203,11 @@ def test_low_risk_checks_only_skips_model_review(two_family_roster):
 
 
 def test_low_risk_with_passing_check_is_done(two_family_roster):
-    o, provider = orch(two_family_roster, policy=policy_with(risk={"review": {"low": "checks"}}),
-                       checks={"nonempty": lambda text: None if text.strip() else "empty"})
+    o, provider = orch(
+        two_family_roster,
+        policy=policy_with(risk={"review": {"low": "checks"}}),
+        checks={"nonempty": lambda text: None if text.strip() else "empty"},
+    )
     result = o.run(one_job(risk="low", checks=("nonempty",)), run_id="r")
     assert result.subtasks[0].status == "done" and len(provider.calls) == 1
 
@@ -207,24 +221,30 @@ def test_high_risk_thorough_uses_strongest_reviewer(two_family_roster):
 
 
 def test_orchestrator_can_set_risk(two_family_roster):
-    plan = ('{"subtasks": [{"id": "s1", "task_type": "extraction", "route": "a-small", "brief": "Extract it.", '
-            '"reason": "cheap", "depends_on": [], "risk": "low", "security": false}]}')
-    o, provider = orch(two_family_roster, {"a-large": MockScenario(plan_reply=plan)},
-                       policy=policy_with(risk={"default": "medium"}))
+    plan = (
+        '{"subtasks": [{"id": "s1", "task_type": "extraction", "route": "a-small", "brief": "Extract it.", '
+        '"reason": "cheap", "depends_on": [], "risk": "low", "security": false}]}'
+    )
+    o, provider = orch(
+        two_family_roster, {"a-large": MockScenario(plan_reply=plan)}, policy=policy_with(risk={"default": "medium"})
+    )
     res = o.run(GOAL, run_id="r").subtasks[0]
     assert (res.risk, res.risk_source) == ("low", "orchestrator")
     assert "risk ('low', 'medium' or 'high'" in provider.calls[0].prompt
 
 
 def test_job_yaml_risk_and_security_fields():
-    job = parse_job({"name": "j", "subtasks": [{"id": "a", "task_type": "extraction", "prompt": "p",
-                                                "risk": "high", "security": True}]})
+    job = parse_job(
+        {
+            "name": "j",
+            "subtasks": [{"id": "a", "task_type": "extraction", "prompt": "p", "risk": "high", "security": True}],
+        }
+    )
     assert (job.subtasks[0].risk, job.subtasks[0].security) == ("high", True)
     with pytest.raises(JobError, match="risk must be one of"):
         parse_job({"name": "j", "subtasks": [{"id": "a", "task_type": "extraction", "prompt": "p", "risk": "x"}]})
     with pytest.raises(JobError, match="security must be true or false"):
-        parse_job({"name": "j", "subtasks": [{"id": "a", "task_type": "extraction", "prompt": "p",
-                                              "security": "yes"}]})
+        parse_job({"name": "j", "subtasks": [{"id": "a", "task_type": "extraction", "prompt": "p", "security": "yes"}]})
 
 
 def test_policy_validation():
@@ -245,19 +265,26 @@ def load_policy_from(extra):
 
 
 def test_roster_roles_and_effort_validation():
-    base = [route("a", "alpha", 1, 1, 1, ["extraction"], effort="high"),
-            route("b", "beta", 1, 1, 1, ["review"], effort={"reviewer": "low"})]
+    base = [
+        route("a", "alpha", 1, 1, 1, ["extraction"], effort="high"),
+        route("b", "beta", 1, 1, 1, ["review"], effort={"reviewer": "low"}),
+    ]
     roster = parse_roster({"routes": base, "roles": {"security_reviewer": "b"}})
     assert roster.roles == {"security_reviewer": "b"}
     assert roster.get("a").effort["worker"] == "high" and roster.get("b").effort == {"reviewer": "low"}
     with pytest.raises(RosterError) as err:
-        parse_roster({"routes": [route("a", "alpha", 1, 1, 1, ["extraction"], effort="huge")],
-                      "roles": {"plan_verifier": "zz", "boss": "a"}})
+        parse_roster(
+            {
+                "routes": [route("a", "alpha", 1, 1, 1, ["extraction"], effort="huge")],
+                "roles": {"plan_verifier": "zz", "boss": "a"},
+            }
+        )
     message = str(err.value)
     assert "effort" in message and "unknown route 'zz'" in message and "unknown role 'boss'" in message
 
 
 # effort
+
 
 def test_effort_per_role_with_route_override():
     roster = make_roster(
@@ -274,13 +301,16 @@ PLAIN = CompletionRequest(model="m", prompt="Hi", max_tokens=50)
 EFFORT = dataclasses.replace(PLAIN, effort="high")
 
 
-@pytest.mark.parametrize("provider, path", [
-    (AnthropicProvider(api_key="k"), ("output_config", "effort")),
-    (OpenAIProvider(api_key="k"), ("reasoning_effort",)),
-    (OpenAICompatibleProvider(api_key="k", base_url="http://localhost:1/v1"), ("reasoning_effort",)),
-    (GeminiProvider(api_key="k"), ("generationConfig", "thinkingConfig", "thinkingLevel")),
-    (OllamaProvider(), ("think",)),
-])
+@pytest.mark.parametrize(
+    "provider, path",
+    [
+        (AnthropicProvider(api_key="k"), ("output_config", "effort")),
+        (OpenAIProvider(api_key="k"), ("reasoning_effort",)),
+        (OpenAICompatibleProvider(api_key="k", base_url="http://localhost:1/v1"), ("reasoning_effort",)),
+        (GeminiProvider(api_key="k"), ("generationConfig", "thinkingConfig", "thinkingLevel")),
+        (OllamaProvider(), ("think",)),
+    ],
+)
 def test_effort_mapping_and_unchanged_without_effort(provider, path):
     plain, with_effort = provider.build_payload(PLAIN), provider.build_payload(EFFORT)
     value = with_effort
@@ -300,6 +330,7 @@ def test_effort_mapping_and_unchanged_without_effort(provider, path):
 
 
 # security reviewer
+
 
 def test_security_rejection_revises_then_passes(two_family_roster):
     o, provider = orch(two_family_roster, {"b-large": MockScenario(security_fail_times=1)})
@@ -344,8 +375,11 @@ def test_workspace_high_path_raises_risk_and_runs_security_review(two_family_ros
     (ws / "auth" / "tokens.py").write_text("TOKEN_TTL = 0\n")
     fix = ("write_file", {"path": "auth/tokens.py", "content": "TOKEN_TTL = 3600\n"})
     review = (tool_turn(("read_file", {"path": "auth/tokens.py"})), verdict_turn())
-    scenarios = {"a-small": MockScenario(agent_script=(tool_turn(fix), final_turn("Set the TTL."))),
-                 "b-small": MockScenario(review_script=review), "b-large": MockScenario(review_script=review)}
+    scenarios = {
+        "a-small": MockScenario(agent_script=(tool_turn(fix), final_turn("Set the TTL."))),
+        "b-small": MockScenario(review_script=review),
+        "b-large": MockScenario(review_script=review),
+    }
     policy = policy_with(risk={"high_paths": ["auth/*"], "review": {"high": "thorough"}})
     policy = dataclasses.replace(policy, review=dataclasses.replace(policy.review, require_receipt=False))
     o, provider = orch(two_family_roster, scenarios, policy=policy, runs_dir=tmp_path / "runs")

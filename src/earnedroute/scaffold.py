@@ -27,28 +27,46 @@ SUBSCRIPTION_ROSTER = resources.files("earnedroute").joinpath("defaults", "roste
 # 2026-12-17 and prices read from the vendor pages that day; check both again.
 KNOWN_LIVE_ROUTES: dict[str, list[dict[str, Any]]] = {
     "gemini": [
-        {"name": "gemini-3.5-flash-lite", "family": "gemini", "tier": 1,
-         "pricing": {"input_per_mtok": 0.30, "output_per_mtok": 2.50},
-         "default_for": ["extraction", "classification", "review"],
-         "use_for": "Extraction and classification from structured documents; reviewer for other families.",
-         "avoid": "Long reasoning chains and code that must run first time."},
+        {
+            "name": "gemini-3.5-flash-lite",
+            "family": "gemini",
+            "tier": 1,
+            "pricing": {"input_per_mtok": 0.30, "output_per_mtok": 2.50},
+            "default_for": ["extraction", "classification", "review"],
+            "use_for": "Extraction and classification from structured documents; reviewer for other families.",
+            "avoid": "Long reasoning chains and code that must run first time.",
+        },
     ],
     "anthropic": [
-        {"name": "claude-haiku-5-5", "family": "claude", "tier": 1,
-         "pricing": {"input_per_mtok": 0.10, "output_per_mtok": 0.50},
-         "default_for": ["extraction", "classification", "drafting", "coding"], "escalate_to": "claude-sonnet-5-5",
-         "use_for": "Short drafts, extraction, classification, small well specified functions.",
-         "avoid": "Multi-step reasoning over several documents."},
-        {"name": "claude-sonnet-5-5", "family": "claude", "tier": 2,
-         "pricing": {"input_per_mtok": 2.00, "output_per_mtok": 10.00},
-         "default_for": ["reasoning", "drafting", "coding", "review"], "escalate_to": "claude-opus-5-5",
-         "use_for": "Reasoning over several documents, code, drafts a customer will read.",
-         "avoid": "Bulk extraction that a tier 1 route handles."},
-        {"name": "claude-opus-5-5", "family": "claude", "tier": 3,
-         "pricing": {"input_per_mtok": 4.00, "output_per_mtok": 20.00},
-         "default_for": ["reasoning", "coding"],
-         "use_for": "Orchestration and the hardest reasoning or coding steps.",
-         "avoid": "Routine work; it is the most expensive route here."},
+        {
+            "name": "claude-haiku-5-5",
+            "family": "claude",
+            "tier": 1,
+            "pricing": {"input_per_mtok": 0.10, "output_per_mtok": 0.50},
+            "default_for": ["extraction", "classification", "drafting", "coding"],
+            "escalate_to": "claude-sonnet-5-5",
+            "use_for": "Short drafts, extraction, classification, small well specified functions.",
+            "avoid": "Multi-step reasoning over several documents.",
+        },
+        {
+            "name": "claude-sonnet-5-5",
+            "family": "claude",
+            "tier": 2,
+            "pricing": {"input_per_mtok": 2.00, "output_per_mtok": 10.00},
+            "default_for": ["reasoning", "drafting", "coding", "review"],
+            "escalate_to": "claude-opus-5-5",
+            "use_for": "Reasoning over several documents, code, drafts a customer will read.",
+            "avoid": "Bulk extraction that a tier 1 route handles.",
+        },
+        {
+            "name": "claude-opus-5-5",
+            "family": "claude",
+            "tier": 3,
+            "pricing": {"input_per_mtok": 4.00, "output_per_mtok": 20.00},
+            "default_for": ["reasoning", "coding"],
+            "use_for": "Orchestration and the hardest reasoning or coding steps.",
+            "avoid": "Routine work; it is the most expensive route here.",
+        },
     ],
 }
 
@@ -115,27 +133,41 @@ def subscription_routes(env: Mapping[str, str]) -> tuple[list[dict[str, Any]], s
     return routes, data["orchestrator"], notes
 
 
-def build_roster(env: Mapping[str, str], *, mock_only: bool = False, openai_model: str | None = None,
-                 ollama_model: str | None = None, subscription: bool = False,
-                 notes: list[str] | None = None) -> tuple[dict[str, Any], list[str]]:
+def build_roster(
+    env: Mapping[str, str],
+    *,
+    mock_only: bool = False,
+    openai_model: str | None = None,
+    ollama_model: str | None = None,
+    subscription: bool = False,
+    notes: list[str] | None = None,
+) -> tuple[dict[str, Any], list[str]]:
     data = yaml.safe_load(packaged_default("roster").read_text(encoding="utf-8"))
     routes = [r for r in data["routes"] if r["provider"] == "mock"]
     live: list[dict[str, Any]] = []
     if not mock_only:
         for provider, entries in KNOWN_LIVE_ROUTES.items():
             if env.get(LIVE_PROVIDER_ENV[provider]):
-                live += [{**e, "provider": provider, "model_id": e["name"],
-                          "pricing": {**e["pricing"], "verified": True}} for e in entries]
+                live += [
+                    {**e, "provider": provider, "model_id": e["name"], "pricing": {**e["pricing"], "verified": True}}
+                    for e in entries
+                ]
         extra = (("openai", openai_model, "gpt"), ("ollama", ollama_model, "local"))
         for provider, model, family in extra:
             if model and env.get(LIVE_PROVIDER_ENV[provider]):
-                live.append({"name": f"{provider}-{model}", "provider": provider, "family": family,
-                             "model_id": model, "tier": 1 if provider == "ollama" else 2,
-                             "pricing": {"input_per_mtok": 0.0, "output_per_mtok": 0.0,
-                                         "verified": provider == "ollama"},
-                             "default_for": ["extraction", "drafting", "review"],
-                             "use_for": "Fill in from your own experience with the model.",
-                             "avoid": "Fill in from your own experience with the model."})
+                live.append(
+                    {
+                        "name": f"{provider}-{model}",
+                        "provider": provider,
+                        "family": family,
+                        "model_id": model,
+                        "tier": 1 if provider == "ollama" else 2,
+                        "pricing": {"input_per_mtok": 0.0, "output_per_mtok": 0.0, "verified": provider == "ollama"},
+                        "default_for": ["extraction", "drafting", "review"],
+                        "use_for": "Fill in from your own experience with the model.",
+                        "avoid": "Fill in from your own experience with the model.",
+                    }
+                )
     preferred = None
     if subscription and not mock_only:
         sub, preferred, sub_notes = subscription_routes(env)
@@ -162,15 +194,27 @@ HEADER = """# Role roster written by `earnedroute init`. Edit freely, then run `
 """
 
 
-def init_project(directory: str | Path, *, env: Mapping[str, str], force: bool = False, mock_only: bool = False,
-                 openai_model: str | None = None, ollama_model: str | None = None,
-                 subscription: bool = False) -> InitReport:
+def init_project(
+    directory: str | Path,
+    *,
+    env: Mapping[str, str],
+    force: bool = False,
+    mock_only: bool = False,
+    openai_model: str | None = None,
+    ollama_model: str | None = None,
+    subscription: bool = False,
+) -> InitReport:
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
     report = InitReport(target)
-    roster, report.live_enabled = build_roster(env, mock_only=mock_only, openai_model=openai_model,
-                                               ollama_model=ollama_model, subscription=subscription,
-                                               notes=report.notes)
+    roster, report.live_enabled = build_roster(
+        env,
+        mock_only=mock_only,
+        openai_model=openai_model,
+        ollama_model=ollama_model,
+        subscription=subscription,
+        notes=report.notes,
+    )
     files = {
         "roster.yaml": HEADER + "\n" + yaml.safe_dump(roster, sort_keys=False, width=110),
         "policy.yaml": packaged_default("policy").read_text(encoding="utf-8"),
@@ -190,8 +234,10 @@ def init_project(directory: str | Path, *, env: Mapping[str, str], force: bool =
         report.written.append(name)
     families = {r["family"] for r in roster["routes"] if r["provider"] != "mock"}
     if report.live_enabled and len(families) < 2:
-        report.notes.append("all live routes are one family, so live output cannot be cross-family reviewed; "
-                            "add a key or route from another family")
+        report.notes.append(
+            "all live routes are one family, so live output cannot be cross-family reviewed; "
+            "add a key or route from another family"
+        )
     for provider, flag in (("openai", openai_model), ("ollama", ollama_model)):
         if env.get(LIVE_PROVIDER_ENV[provider]) and not flag and not mock_only:
             report.notes.append(f"{LIVE_PROVIDER_ENV[provider]} is set; pass --{provider}-model ID to add a route")

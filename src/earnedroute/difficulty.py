@@ -30,11 +30,37 @@ BUCKETS = (SIMPLE, MEDIUM, COMPLEX)
 MEDIUM_FROM = 2
 COMPLEX_FROM = 4
 
-HARD_WORDS = ("refactor", "debug", "prove", "proof", "optimise", "optimize", "architecture", "concurrency",
-              "migrate", "migration", "security", "edge case", "trade-off", "tradeoff", "root cause",
-              "multi-step", "algorithm")
-ROUTINE_WORDS = ("extract", "list", "classify", "format", "translate", "rename", "copy", "summarise",
-                 "summarize", "label")
+HARD_WORDS = (
+    "refactor",
+    "debug",
+    "prove",
+    "proof",
+    "optimise",
+    "optimize",
+    "architecture",
+    "concurrency",
+    "migrate",
+    "migration",
+    "security",
+    "edge case",
+    "trade-off",
+    "tradeoff",
+    "root cause",
+    "multi-step",
+    "algorithm",
+)
+ROUTINE_WORDS = (
+    "extract",
+    "list",
+    "classify",
+    "format",
+    "translate",
+    "rename",
+    "copy",
+    "summarise",
+    "summarize",
+    "label",
+)
 HARD_TASK_TYPES = ("reasoning", "coding")
 
 
@@ -114,6 +140,12 @@ def estimate(
 
 def estimate_subtask(subtask, *, document_chars: int = 0, agent: bool = False) -> Difficulty:
     """estimate() for a planner.Subtask."""
-    return estimate(subtask.prompt, subtask.task_type, context=subtask.context,
-                    done_criteria=subtask.done_criteria, depends_on=subtask.depends_on,
-                    document_chars=document_chars, agent=agent)
+    return estimate(
+        subtask.prompt,
+        subtask.task_type,
+        context=subtask.context,
+        done_criteria=subtask.done_criteria,
+        depends_on=subtask.depends_on,
+        document_chars=document_chars,
+        agent=agent,
+    )

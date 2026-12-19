@@ -24,8 +24,21 @@ from pathlib import Path
 from .tools import FileChanges, diff_snapshots, snapshot
 
 # Folders left out of working copies and listings: version control, environments, caches.
-COPY_SKIP_DIRS = frozenset({".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__",
-                            ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox"})
+COPY_SKIP_DIRS = frozenset(
+    {
+        ".git",
+        ".hg",
+        ".svn",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".tox",
+    }
+)
 LISTING_MAX_ENTRIES = 200
 DIFF_MAX_FILE_BYTES = 500_000
 
@@ -43,8 +56,7 @@ def copy_tree(source: str | Path, target: str | Path) -> Path:
 
 def tracked_snapshot(root: str | Path) -> dict[str, str]:
     """snapshot() without the folders a working copy leaves out, so copy and original compare."""
-    return {path: digest for path, digest in snapshot(Path(root)).items()
-            if not set(Path(path).parts) & COPY_SKIP_DIRS}
+    return {path: digest for path, digest in snapshot(Path(root)).items() if not set(Path(path).parts) & COPY_SKIP_DIRS}
 
 
 def workspace_listing(root: str | Path, limit: int = LISTING_MAX_ENTRIES) -> str:
@@ -79,8 +91,9 @@ def check_reviewer_path(rel: str) -> str:
 
 
 @contextmanager
-def throwaway_copy(source: str | Path, prefix: str = "earnedroute-review-",
-                   overlay: Mapping[str, str] | None = None) -> Iterator[Path]:
+def throwaway_copy(
+    source: str | Path, prefix: str = "earnedroute-review-", overlay: Mapping[str, str] | None = None
+) -> Iterator[Path]:
     """A temporary copy of `source` that is deleted afterwards.
 
     `overlay` maps relative paths to text written into the copy after copying (reviewer-only files). A file

@@ -41,8 +41,18 @@ from .roster import Roster, Route
 from .selection import NoRouteError, RouteSelector
 
 STRATEGIES = ("cheapest", "strongest", "by_role")
-CHECK_TYPES = ("json_fields", "flagged_items", "contains_all", "contains_any", "not_contains", "max_words",
-               "min_words", "python_function", "json_records", "defects")
+CHECK_TYPES = (
+    "json_fields",
+    "flagged_items",
+    "contains_all",
+    "contains_any",
+    "not_contains",
+    "max_words",
+    "min_words",
+    "python_function",
+    "json_records",
+    "defects",
+)
 SUITES = {"smoke": ("tasks",), "hard": ("tasks_hard",), "all": ("tasks", "tasks_hard")}
 DEFAULT_SUITE = "smoke"
 DEFAULT_TASK_MAX_TOKENS = 800
@@ -99,10 +109,12 @@ def _parse_task(data: Any, source: str, suite: str = DEFAULT_SUITE) -> EvalTask:
         if not isinstance(check, dict) or check.get("type") not in CHECK_TYPES:
             raise EvalTaskError(f"{source}: each check needs a type from {CHECK_TYPES}")
         if check["type"] in ("contains_all", "contains_any") and (
-                not isinstance(check.get("expected"), list) or not check["expected"]):
+            not isinstance(check.get("expected"), list) or not check["expected"]
+        ):
             raise EvalTaskError(f"{source}: {check['type']} needs a non-empty 'expected' list")
         if check["type"] in ("json_records", "defects") and (
-                not isinstance(check.get("expected"), list) or not check.get("key")):
+            not isinstance(check.get("expected"), list) or not check.get("key")
+        ):
             raise EvalTaskError(f"{source}: {check['type']} needs 'key' and an 'expected' list")
         if check["type"] == "json_records" and not check.get("match_on"):
             raise EvalTaskError(f"{source}: json_records needs 'match_on'")
@@ -112,9 +124,16 @@ def _parse_task(data: Any, source: str, suite: str = DEFAULT_SUITE) -> EvalTask:
     naive = data.get("naive")
     if naive is not None and (not isinstance(naive, str) or not naive.strip()):
         raise EvalTaskError(f"{source}: 'naive' must be a non-empty string when present")
-    return EvalTask(id=data["id"], task_type=data["task_type"], input=data["input"], checks=tuple(checks),
-                    reference=data["reference"], max_tokens=int(data.get("max_tokens", DEFAULT_TASK_MAX_TOKENS)),
-                    suite=task_suite, naive=naive)
+    return EvalTask(
+        id=data["id"],
+        task_type=data["task_type"],
+        input=data["input"],
+        checks=tuple(checks),
+        reference=data["reference"],
+        max_tokens=int(data.get("max_tokens", DEFAULT_TASK_MAX_TOKENS)),
+        suite=task_suite,
+        naive=naive,
+    )
 
 
 def load_tasks(directory: str | Path, suite: str = DEFAULT_SUITE) -> list[EvalTask]:
@@ -205,8 +224,7 @@ def run_python_function(code: str, function: str, cases: list, timeout_s: float 
     return passed == total and reason == "ok", reason
 
 
-def run_python_cases(code: str, function: str, cases: list,
-                     timeout_s: float = CODE_TIMEOUT_S) -> tuple[int, int, str]:
+def run_python_cases(code: str, function: str, cases: list, timeout_s: float = CODE_TIMEOUT_S) -> tuple[int, int, str]:
     """Run model-written code against test cases in a separate Python process; (passed, total, reason).
 
     This executes untrusted code with the user's permissions. The subprocess,
@@ -221,8 +239,12 @@ def run_python_cases(code: str, function: str, cases: list,
         result_path = Path(tmp, "result.json")
         with open(Path(tmp, "stdout.txt"), "wb") as out, open(Path(tmp, "stderr.txt"), "wb") as err:
             proc = subprocess.Popen(
-                [sys.executable, "-I", "runner.py", "spec.json", "solution.py", str(result_path)], cwd=tmp,
-                env=env, stdout=out, stderr=err, start_new_session=True,
+                [sys.executable, "-I", "runner.py", "spec.json", "solution.py", str(result_path)],
+                cwd=tmp,
+                env=env,
+                stdout=out,
+                stderr=err,
+                start_new_session=True,
             )
             try:
                 returncode = proc.wait(timeout=timeout_s)
@@ -257,6 +279,7 @@ def _kill_group(proc: subprocess.Popen) -> None:
         pass
     proc.wait()
 
+
 def run_check(check: Mapping[str, Any], output: str) -> tuple[bool, str]:
     """Return (passed, reason) for one check against a model output."""
     passed, reason, _ = run_check_scored(check, output)
@@ -273,8 +296,7 @@ def run_check_scored(check: Mapping[str, Any], output: str) -> tuple[bool, str, 
     kind = check["type"]
     if kind == "contains_all":
         missing = [s for s in check["expected"] if str(s).lower() not in output.lower()]
-        return (not missing, f"missing {missing}" if missing else "ok",
-                1 - len(missing) / len(check["expected"]))
+        return (not missing, f"missing {missing}" if missing else "ok", 1 - len(missing) / len(check["expected"]))
     if kind == "contains_any":
         # Accepts any of several phrasings, so a correct answer is not failed for its wording.
         found = any(str(s).lower() in output.lower() for s in check["expected"])
@@ -296,8 +318,11 @@ def run_check_scored(check: Mapping[str, Any], output: str) -> tuple[bool, str, 
             return False, "no JSON object", 0.0
         tol = float(check.get("tolerance", 1e-6))
         wrong = [k for k, v in check["expected"].items() if k not in data or not _same(data[k], v, tol)]
-        return (not wrong, f"wrong or missing fields {wrong}" if wrong else "ok",
-                1 - len(wrong) / len(check["expected"]))
+        return (
+            not wrong,
+            f"wrong or missing fields {wrong}" if wrong else "ok",
+            1 - len(wrong) / len(check["expected"]),
+        )
     items = data.get(check["key"]) if isinstance(data, dict) else None
     if not isinstance(items, list):
         return False, f"no list under '{check['key']}'", 0.0
@@ -411,8 +436,14 @@ class SimulatedEvalProvider(MockProvider):
         digest = hashlib.sha256(f"{self.seed}|{task.id}".encode()).digest()
         passed = int.from_bytes(digest[:8], "big") / 2**64 < SIMULATED_PASS_RATE
         text = task.reference if passed else "[simulated wrong answer]"
-        return CompletionResponse(text=text, model=base.model, input_tokens=base.input_tokens,
-                                  output_tokens=base.output_tokens, latency_ms=base.latency_ms, simulated=True)
+        return CompletionResponse(
+            text=text,
+            model=base.model,
+            input_tokens=base.input_tokens,
+            output_tokens=base.output_tokens,
+            latency_ms=base.latency_ms,
+            simulated=True,
+        )
 
 
 def mock_providers(roster: Roster, tasks: Iterable[EvalTask]) -> dict[str, Provider]:
@@ -504,8 +535,11 @@ class EvalReport:
         types = {t.id: t.task_type for t in self.tasks}
         out = []
         for strategy in STRATEGIES:
-            rows = [r for r in self.results if r.strategy == strategy
-                    and (task_type is None or types.get(r.task_id) == task_type)]
+            rows = [
+                r
+                for r in self.results
+                if r.strategy == strategy and (task_type is None or types.get(r.task_id) == task_type)
+            ]
             if rows:
                 out.append(_summarise(strategy, rows))
         return out
@@ -515,7 +549,10 @@ class EvalReport:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "mode": self.mode, "simulated": self.simulated, "repeats": self.repeats, "stopped": self.stopped,
+            "mode": self.mode,
+            "simulated": self.simulated,
+            "repeats": self.repeats,
+            "stopped": self.stopped,
             "notice": MOCK_NOTICE if self.simulated else LIVE_NOTICE,
             "suite": self.suite,
             "summary": [_summary_dict(s) for s in self.summaries()],
@@ -526,14 +563,25 @@ class EvalReport:
 
 
 def _summarise(strategy: str, rows: list[TaskResult]) -> StrategySummary:
-    return StrategySummary(strategy, len(rows), sum(r.passed for r in rows), sum(r.cost_usd for r in rows),
-                           sum(r.latency_ms for r in rows), sum(r.truncated for r in rows),
-                           sum(r.score for r in rows if not r.truncated))
+    return StrategySummary(
+        strategy,
+        len(rows),
+        sum(r.passed for r in rows),
+        sum(r.cost_usd for r in rows),
+        sum(r.latency_ms for r in rows),
+        sum(r.truncated for r in rows),
+        sum(r.score for r in rows if not r.truncated),
+    )
 
 
 def _summary_dict(s: StrategySummary) -> dict[str, Any]:
-    return {**asdict(s), "scored": s.scored, "failed": s.failed, "success_rate": round(s.success_rate, 4),
-            "mean_score": round(s.mean_score, 4)}
+    return {
+        **asdict(s),
+        "scored": s.scored,
+        "failed": s.failed,
+        "success_rate": round(s.success_rate, 4),
+        "mean_score": round(s.mean_score, 4),
+    }
 
 
 def planned_calls(tasks: list[EvalTask], strategies: Iterable[str] = STRATEGIES, repeats: int = 1) -> int:
@@ -573,8 +621,13 @@ def run_evaluation(
                 if route is None:
                     result.reasons.append("no route available for this strategy")
                     continue
-                request = CompletionRequest(model=route.model_id, prompt=task.input, system=EVAL_SYSTEM_PROMPT,
-                                            max_tokens=task.max_tokens, timeout_s=route.timeout_s)
+                request = CompletionRequest(
+                    model=route.model_id,
+                    prompt=task.input,
+                    system=EVAL_SYSTEM_PROMPT,
+                    max_tokens=task.max_tokens,
+                    timeout_s=route.timeout_s,
+                )
                 try:
                     response = providers[route.provider].complete(request)
                 except ProviderError as exc:
@@ -589,8 +642,9 @@ def run_evaluation(
                     result.output_file = str(path.relative_to(output_dir))
                 if response.truncated:
                     result.truncated = True
-                    result.reasons.append(f"truncated at max_tokens={task.max_tokens}: not scored; raise the "
-                                          "task's max_tokens")
+                    result.reasons.append(
+                        f"truncated at max_tokens={task.max_tokens}: not scored; raise the task's max_tokens"
+                    )
                     continue
                 result.passed, result.score, result.reasons = score_detail(task, response.text)
     return report
@@ -601,12 +655,16 @@ def _rate(s: StrategySummary) -> str:
 
 
 def summary_table(report: EvalReport) -> str:
-    head = (f"| {'Strategy':<10} | Runs | Truncated | Passed/scored (rate) | Mean score (n) | Total cost USD "
-            f"| Total latency s |")
+    head = (
+        f"| {'Strategy':<10} | Runs | Truncated | Passed/scored (rate) | Mean score (n) | Total cost USD "
+        f"| Total latency s |"
+    )
     lines = [head, "|" + "|".join("-" * len(c) for c in head.split("|")[1:-1]) + "|"]
     for s in report.summaries():
-        lines.append(f"| {s.strategy:<10} | {s.runs:>4} | {s.truncated:>9} | {_rate(s):>20} | "
-                     f"{f'{s.mean_score:.2f} ({s.scored})':>14} | {s.cost_usd:>14.6f} | {s.latency_ms / 1000:>15.2f} |")
+        lines.append(
+            f"| {s.strategy:<10} | {s.runs:>4} | {s.truncated:>9} | {_rate(s):>20} | "
+            f"{f'{s.mean_score:.2f} ({s.scored})':>14} | {s.cost_usd:>14.6f} | {s.latency_ms / 1000:>15.2f} |"
+        )
     return "\n".join(lines)
 
 
@@ -614,15 +672,22 @@ def task_type_tables(report: EvalReport) -> str:
     """Pass rate and mean score per task type and strategy, with the run count behind every cell."""
     strategies = [s.strategy for s in report.summaries()]
     out = []
-    for title, cell in (("Pass rate (passed/scored)", _rate),
-                        ("Mean score (scored runs)", lambda s: f"{s.mean_score:.2f} (n={s.scored})")):
-        out += [f"### {title}", "", "| Task type | Tasks | " + " | ".join(strategies) + " |",
-                "|" + "---|" * (2 + len(strategies))]
+    for title, cell in (
+        ("Pass rate (passed/scored)", _rate),
+        ("Mean score (scored runs)", lambda s: f"{s.mean_score:.2f} (n={s.scored})"),
+    ):
+        out += [
+            f"### {title}",
+            "",
+            "| Task type | Tasks | " + " | ".join(strategies) + " |",
+            "|" + "---|" * (2 + len(strategies)),
+        ]
         for tt in report.task_types():
             by = {s.strategy: s for s in report.summaries(tt)}
             n_tasks = sum(t.task_type == tt for t in report.tasks)
-            out.append(f"| {tt} | {n_tasks} | " + " | ".join(cell(by[st]) if st in by else "n/a" for st in strategies)
-                       + " |")
+            out.append(
+                f"| {tt} | {n_tasks} | " + " | ".join(cell(by[st]) if st in by else "n/a" for st in strategies) + " |"
+            )
         out.append("")
     return "\n".join(out).rstrip("\n")
 
@@ -632,9 +697,22 @@ def render_markdown(report: EvalReport) -> str:
     lines = [f"# {title}", "", MOCK_NOTICE if report.simulated else LIVE_NOTICE, ""]
     if report.stopped:
         lines += [f"Partial report: {report.stopped}.", ""]
-    lines += [f"Suite: {report.suite}. Tasks: {len(report.tasks)}. Repeats: {report.repeats}.", "",
-              "## Summary", "", summary_table(report), "", "## By task type", "", task_type_tables(report), "",
-              "## Per task", "", "Each cell: route, passed/runs, mean score.", ""]
+    lines += [
+        f"Suite: {report.suite}. Tasks: {len(report.tasks)}. Repeats: {report.repeats}.",
+        "",
+        "## Summary",
+        "",
+        summary_table(report),
+        "",
+        "## By task type",
+        "",
+        task_type_tables(report),
+        "",
+        "## Per task",
+        "",
+        "Each cell: route, passed/runs, mean score.",
+        "",
+    ]
     strategies = [s.strategy for s in report.summaries()]
     lines.append("| Task | Task type | " + " | ".join(strategies) + " |")
     lines.append("|" + "---|" * (2 + len(strategies)))
@@ -646,14 +724,17 @@ def render_markdown(report: EvalReport) -> str:
             cut = sum(r.truncated for r in rows)
             scored = [r.score for r in rows if not r.truncated]
             mean = f" {sum(scored) / len(scored):.2f}" if scored else ""
-            cells.append(f"{route or 'n/a'} {sum(r.passed for r in rows)}/{len(rows)}{mean}"
-                         + (f" ({cut} truncated)" if cut else ""))
+            cells.append(
+                f"{route or 'n/a'} {sum(r.passed for r in rows)}/{len(rows)}{mean}"
+                + (f" ({cut} truncated)" if cut else "")
+            )
         lines.append(f"| {task.id} | {task.task_type} | " + " | ".join(cells) + " |")
     suite_flag = "" if report.suite == DEFAULT_SUITE else f" --suite {report.suite}"
     lines += [
-        "", "## Method", "",
-        "- cheapest and strongest send every task to one fixed route (lowest input plus output price; "
-        "highest tier).",
+        "",
+        "## Method",
+        "",
+        "- cheapest and strongest send every task to one fixed route (lowest input plus output price; highest tier).",
         "- by_role sends each task to the roster default for its task type, the deterministic choice "
         "the orchestrator falls back to.",
         "- Each run is one model call scored by programmatic checks. Coding tasks run the returned "
@@ -664,8 +745,10 @@ def render_markdown(report: EvalReport) -> str:
         "out of the pass rate and the mean score; it means the output limit was too small.",
     ]
     if report.suite == "smoke":
-        lines.append("- The smoke suite checks the pipeline end to end. It does not separate the models, so it "
-                     "supports no claim about which strategy is better.")
+        lines.append(
+            "- The smoke suite checks the pipeline end to end. It does not separate the models, so it "
+            "supports no claim about which strategy is better."
+        )
     lines += [f"- {note}" for note in HONESTY_NOTES]
     lines += [f"- Regenerate with `python evals/run_eval.py --mock{suite_flag}`.", ""]
     return "\n".join(lines)

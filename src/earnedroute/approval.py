@@ -140,10 +140,15 @@ class CommandPolicy:
         network = data.get("sandbox_network", False)
         if not isinstance(network, bool):
             raise PolicyError("'commands.sandbox_network' must be true or false")
-        return cls(allow=_str_list(data, "allow", DEFAULT_ALLOWED_COMMANDS),
-                   deny=_str_list(data, "deny", DEFAULT_DENIED_COMMANDS), allow_shell=shell,
-                   timeout_s=_positive(data, "timeout_s", DEFAULT_COMMAND_TIMEOUT_S, float),
-                   env_allow=_str_list(data, "env_allow", ()), sandbox=sandbox, sandbox_network=network)
+        return cls(
+            allow=_str_list(data, "allow", DEFAULT_ALLOWED_COMMANDS),
+            deny=_str_list(data, "deny", DEFAULT_DENIED_COMMANDS),
+            allow_shell=shell,
+            timeout_s=_positive(data, "timeout_s", DEFAULT_COMMAND_TIMEOUT_S, float),
+            env_allow=_str_list(data, "env_allow", ()),
+            sandbox=sandbox,
+            sandbox_network=network,
+        )
 
 
 @dataclass(frozen=True)
@@ -161,10 +166,12 @@ class AgentPolicy:
             return cls()
         if not isinstance(data, dict):
             raise PolicyError("'agent' must be a mapping")
-        return cls(max_steps=_positive(data, "max_steps", DEFAULT_AGENT_MAX_STEPS),
-                   context_chars=_positive(data, "context_chars", DEFAULT_AGENT_CONTEXT_CHARS),
-                   max_tokens=_positive(data, "max_tokens", DEFAULT_AGENT_MAX_TOKENS),
-                   escalate_on_truncation=_flag(data, "escalate_on_truncation"))
+        return cls(
+            max_steps=_positive(data, "max_steps", DEFAULT_AGENT_MAX_STEPS),
+            context_chars=_positive(data, "context_chars", DEFAULT_AGENT_CONTEXT_CHARS),
+            max_tokens=_positive(data, "max_tokens", DEFAULT_AGENT_MAX_TOKENS),
+            escalate_on_truncation=_flag(data, "escalate_on_truncation"),
+        )
 
 
 @dataclass(frozen=True)
@@ -210,8 +217,12 @@ class RoutingPolicy:
         bound = data.get("min_success_bound", DEFAULT_MIN_SUCCESS_BOUND)
         if isinstance(bound, bool) or not isinstance(bound, (int, float)) or not 0 < bound < 1:
             raise PolicyError("'routing.min_success_bound' must be a number between 0 and 1")
-        return cls(learned=learned, min_samples=_positive(data, "min_samples", DEFAULT_MIN_SAMPLES),
-                   min_success_bound=float(bound), probe_every=probe)
+        return cls(
+            learned=learned,
+            min_samples=_positive(data, "min_samples", DEFAULT_MIN_SAMPLES),
+            min_success_bound=float(bound),
+            probe_every=probe,
+        )
 
 
 @dataclass(frozen=True)
@@ -294,13 +305,21 @@ class Policy:
             lessons = LessonsPolicy.from_dict(data.get("lessons"))
         except LessonsPolicyError as exc:
             raise PolicyError(str(exc)) from exc
-        return cls(actions={str(k): str(v) for k, v in actions.items()}, default=default,
-                   pins={str(k): v for k, v in pins.items()}, max_output_tokens=cap, review_max_tokens=review,
-                   commands=CommandPolicy.from_dict(data.get("commands")),
-                   agent=AgentPolicy.from_dict(data.get("agent")),
-                   routing=RoutingPolicy.from_dict(data.get("routing")), roles=roles,
-                   parallel=ParallelPolicy.from_dict(data.get("parallel")), precheck=precheck, lessons=lessons,
-                   review=ReviewPolicy.from_dict(data.get("review")))
+        return cls(
+            actions={str(k): str(v) for k, v in actions.items()},
+            default=default,
+            pins={str(k): v for k, v in pins.items()},
+            max_output_tokens=cap,
+            review_max_tokens=review,
+            commands=CommandPolicy.from_dict(data.get("commands")),
+            agent=AgentPolicy.from_dict(data.get("agent")),
+            routing=RoutingPolicy.from_dict(data.get("routing")),
+            roles=roles,
+            parallel=ParallelPolicy.from_dict(data.get("parallel")),
+            precheck=precheck,
+            lessons=lessons,
+            review=ReviewPolicy.from_dict(data.get("review")),
+        )
 
 
 def load_policy(path: str | Path) -> Policy:

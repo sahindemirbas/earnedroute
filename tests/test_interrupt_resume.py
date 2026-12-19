@@ -19,7 +19,7 @@ from .conftest import ROOT
 # writes a marker file and then blocks until the process is stopped (or, on a worker thread, until the
 # test writes a release file after the signal). The moment is set by the marker,
 # not by a sleep.
-WRAPPER = r'''
+WRAPPER = r"""
 import os, sys, threading
 from pathlib import Path
 from earnedroute.providers import mock
@@ -43,7 +43,7 @@ def complete(self, request):
 mock.MockProvider.complete = complete
 from earnedroute.cli import main
 sys.exit(main(sys.argv[1:]))
-'''
+"""
 
 JOB = """name: three-notes
 goal: three independent notes
@@ -62,13 +62,24 @@ subtasks:
 
 
 def _env(tmp_path: Path, hold: str) -> dict[str, str]:
-    return dict(os.environ, PYTHONPATH=str(ROOT / "src"), ER_LOG=str(tmp_path / "calls.log"),
-                ER_MARKER=str(tmp_path / "reached"), ER_HOLD=hold)
+    return dict(
+        os.environ,
+        PYTHONPATH=str(ROOT / "src"),
+        ER_LOG=str(tmp_path / "calls.log"),
+        ER_MARKER=str(tmp_path / "reached"),
+        ER_HOLD=hold,
+    )
 
 
 def _cli(tmp_path: Path, *args: str, hold: str = "") -> subprocess.Popen[str]:
-    return subprocess.Popen([sys.executable, "-c", WRAPPER, *args, "--db", "er.db"], cwd=tmp_path,
-                            env=_env(tmp_path, hold), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return subprocess.Popen(
+        [sys.executable, "-c", WRAPPER, *args, "--db", "er.db"],
+        cwd=tmp_path,
+        env=_env(tmp_path, hold),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
 
 
 def _calls(tmp_path: Path) -> list[str]:
@@ -116,7 +127,7 @@ def test_resume_after_interruption_reruns_only_the_interrupted_subtask(tmp_path,
     resumed = _cli(tmp_path, "resume", run_id, "--mock", "--yes")
     text, _ = resumed.communicate(timeout=60)
     assert resumed.returncode == 0, text
-    after = _calls(tmp_path)[len(before):]
+    after = _calls(tmp_path)[len(before) :]
     for sid in finished:  # finished before the stop: reloaded, not re-run
         assert not any(NOTES[sid] in c for c in after)
     assert any(NOTES["s1"] in c for c in after)  # interrupted: restarted from its beginning

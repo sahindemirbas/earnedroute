@@ -74,8 +74,9 @@ def configured_live_providers(env: Mapping[str, str] | None = None) -> set[str]:
     return {name for name, var in LIVE_PROVIDER_ENV.items() if env.get(var)}
 
 
-def build_providers(roster, *, mock: bool = False, env: Mapping[str, str] | None = None
-                    ) -> tuple[dict[str, Provider], dict[str, str]]:
+def build_providers(
+    roster, *, mock: bool = False, env: Mapping[str, str] | None = None
+) -> tuple[dict[str, Provider], dict[str, str]]:
     """Build one provider per provider key for the enabled routes.
 
     Returns (providers, skipped) where skipped maps route name to the reason it
@@ -92,8 +93,9 @@ def build_providers(roster, *, mock: bool = False, env: Mapping[str, str] | None
             if mock and route.provider == "mock":
                 providers.setdefault("mock", MockProvider())
             else:
-                skipped[route.name] = ("live route, not called in mock mode" if mock
-                                       else "mock route, used only with --mock")
+                skipped[route.name] = (
+                    "live route, not called in mock mode" if mock else "mock route, used only with --mock"
+                )
             continue
         base_url, missing = expand_base_url(route.base_url, env)
         if missing:

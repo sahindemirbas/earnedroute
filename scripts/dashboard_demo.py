@@ -53,8 +53,11 @@ POLICY = {
     "routing": {"learned": True, "min_samples": 2, "min_success_bound": 0.1},
     "roles": {"plan_verifier": "mock-large-b"},
     "plan_verifier": {"enabled": True, "on_revise": "proceed"},
-    "risk": {"default": "low", "high_paths": ["*calc*"],
-             "review": {"low": "review", "medium": "review", "high": "thorough"}},
+    "risk": {
+        "default": "low",
+        "high_paths": ["*calc*"],
+        "review": {"low": "review", "medium": "review", "high": "thorough"},
+    },
     "parallel": {"max_workers": 2},
     "lessons": {"enabled": True, "extract": "rule", "max_inject": 2},
     "commands": {"allow": ["python3"], "sandbox": "off"},
@@ -63,32 +66,59 @@ POLICY = {
 
 def scenarios() -> dict[str, MockScenario]:
     return {
-        "mock-small-a": MockScenario(agent_script=(tool_turn(WRONG_FIX), final_turn("Swapped the operands. Done.")),
-                                     revision_script=(tool_turn(WRONG_AGAIN), final_turn("Now multiplies. Fixed."))),
-        "mock-large-a": MockScenario(agent_script=(tool_turn(STRONG_FIX), tool_turn(RUN_CHECK),
-                                                   final_turn("add() now returns the sum; check.py exits 0."))),
+        "mock-small-a": MockScenario(
+            agent_script=(tool_turn(WRONG_FIX), final_turn("Swapped the operands. Done.")),
+            revision_script=(tool_turn(WRONG_AGAIN), final_turn("Now multiplies. Fixed.")),
+        ),
+        "mock-large-a": MockScenario(
+            agent_script=(
+                tool_turn(STRONG_FIX),
+                tool_turn(RUN_CHECK),
+                final_turn("add() now returns the sum; check.py exits 0."),
+            )
+        ),
         "mock-small-b": MockScenario(review_script=REVIEW),
-        "mock-large-b": MockScenario(review_script=REVIEW,
-                                     plan_verdicts=("REVISE: say which dates count as deadlines",)),
+        "mock-large-b": MockScenario(
+            review_script=REVIEW, plan_verdicts=("REVISE: say which dates count as deadlines",)
+        ),
     }
 
 
 def orchestrator(roster, memory: Memory, folder: Path, provider: MockProvider | None = None) -> Orchestrator:
-    return Orchestrator(roster, {"mock": provider or MockProvider(scenarios())}, memory=memory,
-                        policy=Policy.from_dict(POLICY), approval=approve_all, sleep=lambda s: None,
-                        runs_dir=folder / "runs")
+    return Orchestrator(
+        roster,
+        {"mock": provider or MockProvider(scenarios())},
+        memory=memory,
+        policy=Policy.from_dict(POLICY),
+        approval=approve_all,
+        sleep=lambda s: None,
+        runs_dir=folder / "runs",
+    )
 
 
 def proxy_requests(roster, db: Path, n: int = 3) -> None:
-    proxy = Proxy(roster, {"mock": MockProvider()}, policy=Policy.from_dict(POLICY), config=ServeConfig(),
-                  db_path=db, budget_usd=0.5, mode="mock", sleep=lambda s: None, env={}, run_id="serve-demo")
+    proxy = Proxy(
+        roster,
+        {"mock": MockProvider()},
+        policy=Policy.from_dict(POLICY),
+        config=ServeConfig(),
+        db_path=db,
+        budget_usd=0.5,
+        mode="mock",
+        sleep=lambda s: None,
+        env={},
+        run_id="serve-demo",
+    )
     httpd = make_server(proxy, "127.0.0.1", 0, quiet=True)
     thread = threading.Thread(target=httpd.serve_forever, args=(0.05,), daemon=True)
     thread.start()
     try:
         port = httpd.server_address[1]
-        asks = ["Classify this ticket: the invoice total is wrong.", "Extract the due date from: pay by 3 May.",
-                "Draft a two-line reply to a late delivery complaint."]
+        asks = [
+            "Classify this ticket: the invoice total is wrong.",
+            "Extract the due date from: pay by 3 May.",
+            "Draft a two-line reply to a late delivery complaint.",
+        ]
         for text in asks[:n]:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
             body = json.dumps({"model": "earnedroute/auto", "messages": [{"role": "user", "content": text}]})
@@ -113,20 +143,38 @@ def build(folder: Path) -> Path:
     roster = load_roster(ROOT / "config" / "roster.yaml")
     with Memory(db) as memory:
         for i, task in enumerate(("Extract the invoice numbers.", "Classify the three tickets by urgency.")):
-            job = Job(name="warm-up", goal="", subtasks=(
-                Subtask(f"s{i}", task, "extraction" if i == 0 else "classification", max_tokens=200),))
+            job = Job(
+                name="warm-up",
+                goal="",
+                subtasks=(Subtask(f"s{i}", task, "extraction" if i == 0 else "classification", max_tokens=200),),
+            )
             orchestrator(roster, memory, folder).run(job, run_id=f"warmup-{i + 1}")
         orchestrator(roster, memory, folder).run(
-            Job(name="deadlines-note", goal="Extract the dates from the contract, then draft a short note "
-                                             "about the deadlines."), run_id="plan-parallel")
-        job = Job(name="fix-calc", goal="Make add() in calc.py return the sum.", subtasks=(
-            Subtask("fix_add", "Make add() in calc.py return the sum so that python3 check.py exits 0.", "coding",
-                    route="mock-small-a", done_criteria=("`python3 check.py` exits 0",)),))
+            Job(
+                name="deadlines-note",
+                goal="Extract the dates from the contract, then draft a short note about the deadlines.",
+            ),
+            run_id="plan-parallel",
+        )
+        job = Job(
+            name="fix-calc",
+            goal="Make add() in calc.py return the sum.",
+            subtasks=(
+                Subtask(
+                    "fix_add",
+                    "Make add() in calc.py return the sum so that python3 check.py exits 0.",
+                    "coding",
+                    route="mock-small-a",
+                    done_criteria=("`python3 check.py` exits 0",),
+                ),
+            ),
+        )
         orchestrator(roster, memory, folder).run(job, workspace=workspace, run_id="fix-calc")
         store = LessonStore.for_memory(memory)
         if not store.entries(APPROVED):
-            lid, _ = store.add_candidate("coding", "Run the check command before reporting a fix as done.",
-                                         source="review")
+            lid, _ = store.add_candidate(
+                "coding", "Run the check command before reporting a fix as done.", source="review"
+            )
             store.set_status(lid, APPROVED)
         store.add_candidate("extraction", "Quote the source line for each date you extract.", source="review")
     proxy_requests(roster, db)

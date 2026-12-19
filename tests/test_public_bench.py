@@ -61,19 +61,35 @@ def test_sign_test_known_values():
 
 
 def _row(task, strategy, solved, repeat=1, **extra):
-    base = dict(route="r", routes_used=["r"], status="completed", grade_summary="", test_changed=False,
-                test_deleted=False, review_status="disabled", rejections=0, escalations=0, cost_usd=0.01,
-                latency_s=1.0)
+    base = dict(
+        route="r",
+        routes_used=["r"],
+        status="completed",
+        grade_summary="",
+        test_changed=False,
+        test_deleted=False,
+        review_status="disabled",
+        rejections=0,
+        escalations=0,
+        cost_usd=0.01,
+        latency_s=1.0,
+    )
     base.update(extra)
     return bench.BenchResult(task, strategy, repeat, solved=solved, **base)
 
 
 def test_paired_counts_and_review_columns():
-    rows = [_row("a", "cheapest", True), _row("a", "by_role", True, review_status="passed"),
-            _row("b", "cheapest", False), _row("b", "by_role", True, review_status="passed"),
-            _row("c", "cheapest", True), _row("c", "by_role", False, review_status="passed"),
-            _row("d", "cheapest", False), _row("d", "by_role", False, review_status="failed"),
-            _row("e", "cheapest", False)]  # no partner: not a pair
+    rows = [
+        _row("a", "cheapest", True),
+        _row("a", "by_role", True, review_status="passed"),
+        _row("b", "cheapest", False),
+        _row("b", "by_role", True, review_status="passed"),
+        _row("c", "cheapest", True),
+        _row("c", "by_role", False, review_status="passed"),
+        _row("d", "cheapest", False),
+        _row("d", "by_role", False, review_status="failed"),
+        _row("e", "cheapest", False),
+    ]  # no partner: not a pair
     p = bench.paired(rows, "cheapest", "by_role")
     assert (p["pairs"], p["both"], p["only_a"], p["only_b"], p["neither"]) == (4, 1, 1, 1, 1)
     assert p["p_value"] == 1.0
@@ -99,10 +115,12 @@ def test_sample_is_seeded_and_task_list_is_fixed():
 def _archive() -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+
         def add(name, data=b""):
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
+
         src = PRACTICE / "double-it"
         for path in sorted(src.rglob("*")):
             if path.is_file():
@@ -147,8 +165,10 @@ def test_build_job_makes_a_workspace_job_without_the_reference(tmp_path):
     assert sorted(p.name for p in ws.iterdir()) == ["INSTRUCTIONS.md", "clamp_range.py", "clamp_range_test.py"]
     assert job.workspace and job.subtasks[0].task_type == "coding" and job.subtasks[0].mode == "agent"
     assert "ValueError" in job.goal
-    assert job.subtasks[0].done_criteria == (f"{bench.TEST_COMMAND} exits 0",
-                                             "the test file clamp_range_test.py is unchanged")
+    assert job.subtasks[0].done_criteria == (
+        f"{bench.TEST_COMMAND} exits 0",
+        "the test file clamp_range_test.py is unchanged",
+    )
     grade = bench.grade_workspace(ws, exercise, 60)
     assert not grade.passed and not grade.test_changed  # the stub fails its own tests
 
@@ -186,9 +206,16 @@ def test_grading_times_out(tmp_path):
 
 def _run(tmp_path, **kwargs):
     roster, policy = load_roster(ROSTER_YAML), load_policy(POLICY_YAML)
-    return bench.run_benchmark(["double-it"], PRACTICE, roster, lambda t: {"mock": MockProvider(scenarios_for(t))},
-                               policy, results_path=tmp_path / "results.jsonl", work_dir=tmp_path / "work",
-                               **kwargs)
+    return bench.run_benchmark(
+        ["double-it"],
+        PRACTICE,
+        roster,
+        lambda t: {"mock": MockProvider(scenarios_for(t))},
+        policy,
+        results_path=tmp_path / "results.jsonl",
+        work_dir=tmp_path / "work",
+        **kwargs,
+    )
 
 
 def test_resume_skips_finished_runs_and_cost_limit_stops(tmp_path):
@@ -208,8 +235,14 @@ def test_mock_end_to_end(tmp_path):
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["PYTHONPATH"] = str(ROOT / "src")
     env["PATH"] = os.defpath
-    proc = subprocess.run([sys.executable, str(PUBLIC / "run_public.py"), "--mock", "--out-dir", str(tmp_path)],
-                          env=env, capture_output=True, text=True, timeout=600, cwd=tmp_path)
+    proc = subprocess.run(
+        [sys.executable, str(PUBLIC / "run_public.py"), "--mock", "--out-dir", str(tmp_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        cwd=tmp_path,
+    )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     report = json.loads((tmp_path / "report.json").read_text())
     assert report["simulated"] is True
@@ -252,8 +285,14 @@ def test_mock_end_to_end(tmp_path):
     assert "Sample size: 4 tasks" in md and "Repeats: 1" in md and bench.load_pin()["sha"] in md
     assert "| Task | cheapest | strongest | by_role | cheap_first |" in md
     # A second run resumes and repeats nothing.
-    again = subprocess.run([sys.executable, str(PUBLIC / "run_public.py"), "--mock", "--out-dir", str(tmp_path)],
-                           env=env, capture_output=True, text=True, timeout=600, cwd=tmp_path)
+    again = subprocess.run(
+        [sys.executable, str(PUBLIC / "run_public.py"), "--mock", "--out-dir", str(tmp_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        cwd=tmp_path,
+    )
     assert again.returncode == 0 and "16 runs were already in results.jsonl" in again.stdout
     shutil.rmtree(tmp_path / "work", ignore_errors=True)
 
@@ -280,9 +319,23 @@ def test_hidden_tests_job_keeps_the_test_file_from_the_worker(tmp_path):
 def test_mock_hidden_tests_end_to_end(tmp_path):
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["PYTHONPATH"] = str(ROOT / "src")
-    proc = subprocess.run([sys.executable, str(PUBLIC / "run_public.py"), "--mock", "--hidden-tests",
-                           "--strategies", "cheap_first,cheapest,strongest", "--out-dir", str(tmp_path)],
-                          env=env, capture_output=True, text=True, timeout=600, cwd=tmp_path)
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(PUBLIC / "run_public.py"),
+            "--mock",
+            "--hidden-tests",
+            "--strategies",
+            "cheap_first,cheapest,strongest",
+            "--out-dir",
+            str(tmp_path),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        cwd=tmp_path,
+    )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     report = json.loads((tmp_path / "report.json").read_text())
     assert report["mode"] == "hidden_tests" and "hidden acceptance tests" in report["mode_description"]
@@ -306,6 +359,7 @@ def test_mock_hidden_tests_end_to_end(tmp_path):
 
 def test_hidden_tests_default_out_dir():
     import run_public
+
     assert run_public.default_out_dir(True, True).name == "mock-hidden"
     assert run_public.default_out_dir(False, True).name == "live-hidden"
     assert run_public.default_out_dir(False, False).name == "live"
@@ -313,6 +367,7 @@ def test_hidden_tests_default_out_dir():
 
 def test_cheap_first_is_not_in_the_older_harness():
     from earnedroute.evaluation import STRATEGIES
+
     assert "cheap_first" not in STRATEGIES and bench.PUBLIC_STRATEGIES == (*STRATEGIES, "cheap_first")
 
 
@@ -353,15 +408,31 @@ def test_cheap_first_climbs_the_whole_escalate_to_chain(tmp_path):
         orchestrator="big-a",
     )
     assert bench.cheap_first_route(roster, {"mock": MockProvider()}).name == "small-a"
-    wrong = MockScenario(agent_script=(tool_turn(_write("clamp_range.py", CLAMP_WRONG)), final_turn("Done.")),
-                         revision_script=(tool_turn(_write("clamp_range.py", CLAMP_WRONG)), final_turn("Fixed.")))
-    scenarios = {"small-a": wrong, "mid-a": wrong, "check-b": MockScenario(review_script=REVIEW),
-                 "big-a": MockScenario(agent_script=_solve("clamp_range.py", CLAMP_RIGHT, "Tests pass."))}
+    wrong = MockScenario(
+        agent_script=(tool_turn(_write("clamp_range.py", CLAMP_WRONG)), final_turn("Done.")),
+        revision_script=(tool_turn(_write("clamp_range.py", CLAMP_WRONG)), final_turn("Fixed.")),
+    )
+    scenarios = {
+        "small-a": wrong,
+        "mid-a": wrong,
+        "check-b": MockScenario(review_script=REVIEW),
+        "big-a": MockScenario(agent_script=_solve("clamp_range.py", CLAMP_RIGHT, "Tests pass.")),
+    }
     exercise = bench.load_exercise(PRACTICE, "clamp-range")
 
     def run(strategy):
-        return bench.run_one("clamp-range", exercise, strategy, 1, roster, {"mock": MockProvider(scenarios)},
-                             load_policy(POLICY_YAML), tmp_path / "work", budget_usd=1.0, grade_timeout_s=60)
+        return bench.run_one(
+            "clamp-range",
+            exercise,
+            strategy,
+            1,
+            roster,
+            {"mock": MockProvider(scenarios)},
+            load_policy(POLICY_YAML),
+            tmp_path / "work",
+            budget_usd=1.0,
+            grade_timeout_s=60,
+        )
 
     first = run("cheap_first")
     assert first.solved and first.routes_used == ["small-a", "mid-a", "big-a"] and first.route == "big-a"
@@ -375,9 +446,12 @@ def test_cheap_first_climbs_the_whole_escalate_to_chain(tmp_path):
 
 def test_errors_column_counts_cut_off_replies_and_reading_names_them():
     cut = "agent reply cut off at the output limit on r; raise agent.max_tokens in policy.yaml and run again"
-    rows = [_row("a", "cheap_first", True, review_status="passed"),
-            _row("b", "cheap_first", False, status="failed", review_status="not_reviewed", error=cut),
-            _row("a", "cheapest", True), _row("b", "cheapest", False, status="error", error="boom")]
+    rows = [
+        _row("a", "cheap_first", True, review_status="passed"),
+        _row("b", "cheap_first", False, status="failed", review_status="not_reviewed", error=cut),
+        _row("a", "cheapest", True),
+        _row("b", "cheapest", False, status="error", error="boom"),
+    ]
     assert bench.strategy_stats(rows, "cheap_first").errors == 1
     assert bench.strategy_stats(rows, "cheapest").errors == 1
     run = bench.BenchRun(rows, ["a", "b"], ("cheapest", "cheap_first"), 1)
@@ -385,8 +459,9 @@ def test_errors_column_counts_cut_off_replies_and_reading_names_them():
     assert "2 run(s) ended with an error" in text
     assert "cheap_first b (agent reply cut off at the output limit on r)" in text
     clean = bench.BenchRun(rows[:1] + rows[2:3], ["a"], ("cheapest", "cheap_first"), 1)
-    assert "run(s) ended with an error" not in bench.render_report(clean, simulated=True, pin=bench.load_pin(),
-                                                            date="2026-01-01")
+    assert "run(s) ended with an error" not in bench.render_report(
+        clean, simulated=True, pin=bench.load_pin(), date="2026-01-01"
+    )
 
 
 def _truncation_roster():
@@ -404,14 +479,24 @@ def _run_truncating(tmp_path, strategy, policy):
     from earnedroute.providers.mock import MockScenario
 
     # small-a is always cut off at the output limit (also after the doubled retry); big-a solves it.
-    scenarios = {"small-a": MockScenario(agent_script=_solve("clamp_range.py", CLAMP_RIGHT, "Done."),
-                                         truncate_below=10**9),
-                 "big-a": MockScenario(agent_script=_solve("clamp_range.py", CLAMP_RIGHT, "Tests pass.")),
-                 "check-b": MockScenario(review_script=REVIEW)}
+    scenarios = {
+        "small-a": MockScenario(agent_script=_solve("clamp_range.py", CLAMP_RIGHT, "Done."), truncate_below=10**9),
+        "big-a": MockScenario(agent_script=_solve("clamp_range.py", CLAMP_RIGHT, "Tests pass.")),
+        "check-b": MockScenario(review_script=REVIEW),
+    }
     exercise = bench.load_exercise(PRACTICE, "clamp-range")
-    return bench.run_one("clamp-range", exercise, strategy, 1, _truncation_roster(),
-                         {"mock": MockProvider(scenarios)}, policy, tmp_path / strategy, budget_usd=1.0,
-                         grade_timeout_s=60)
+    return bench.run_one(
+        "clamp-range",
+        exercise,
+        strategy,
+        1,
+        _truncation_roster(),
+        {"mock": MockProvider(scenarios)},
+        policy,
+        tmp_path / strategy,
+        budget_usd=1.0,
+        grade_timeout_s=60,
+    )
 
 
 def test_cut_off_reply_escalates_only_when_the_policy_switch_is_on(tmp_path, monkeypatch):

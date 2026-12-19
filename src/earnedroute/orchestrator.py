@@ -101,8 +101,14 @@ DEFAULT_RUNS_DIR = "earnedroute-runs"  # working copies of workspace jobs go her
 EventFn = Callable[[str, dict[str, Any]], None]
 
 # The role whose effort level applies to each model call purpose.
-PURPOSE_ROLES = {"assign": "planner", "produce": "worker", "review": "reviewer",
-                 "verify_plan": "plan_verifier", "security_review": "security_reviewer", "lesson": "planner"}
+PURPOSE_ROLES = {
+    "assign": "planner",
+    "produce": "worker",
+    "review": "reviewer",
+    "verify_plan": "plan_verifier",
+    "security_review": "security_reviewer",
+    "lesson": "planner",
+}
 
 
 class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
@@ -135,8 +141,9 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
         # Without a policy file only plain generation and tool steps run unattended.
         policy = policy or Policy(actions={"generate": AUTO, "tool": AUTO})
         self.gate = ApprovalGate(policy, approval)
-        self.selector = RouteSelector(roster, ledger=self.ledger, pins=policy.pins,
-                                      available_providers=self.providers.keys())
+        self.selector = RouteSelector(
+            roster, ledger=self.ledger, pins=policy.pins, available_providers=self.providers.keys()
+        )
         self.learner = Learner(self.memory, policy.routing)
         self.selector.learner = self.learner
         self.retry = retry or RetryPolicy()
@@ -154,18 +161,21 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
         self.max_plan_subtasks = max_plan_subtasks
         self.runs_dir = Path(runs_dir)
         self.on_event = on_event
-        runner_args = dict(policy=policy, retry=self.retry, sleep=sleep, rate_limiters=self.rate_limiters,
-                           audit=self.memory.audit)
+        runner_args = dict(
+            policy=policy, retry=self.retry, sleep=sleep, rate_limiters=self.rate_limiters, audit=self.memory.audit
+        )
         self.agent_runner = AgentRunner(self.providers, **runner_args)
-        self.review_runner = AgentRunner(self.providers, system_prompt=AGENT_REVIEW_SYSTEM_PROMPT, role="reviewer",
-                                         **runner_args)
+        self.review_runner = AgentRunner(
+            self.providers, system_prompt=AGENT_REVIEW_SYSTEM_PROMPT, role="reviewer", **runner_args
+        )
         self._work: WorkingCopy | None = None  # set for the duration of a workspace run
         self.roles = policy.roles
         self.agent_runner.effort_for = lambda route: self._effort("worker", route)
         self.review_runner.effort_for = lambda route: self._effort("reviewer", route)
         self._plan_checks: list[dict[str, Any]] = []
-        self.lessons = LessonKeeper(self.memory, policy.lessons,
-                                    self._known_secrets() if policy.lessons.enabled else ())
+        self.lessons = LessonKeeper(
+            self.memory, policy.lessons, self._known_secrets() if policy.lessons.enabled else ()
+        )
         self._breaker: BudgetBreaker | None = None  # the current run's breaker, for lesson phrasing calls
 
     @property
@@ -216,33 +226,48 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
             except SandboxError as exc:
                 raise JobError(f"command sandbox: {exc}") from exc
             try:
-                self._work = (self._resume_ctx.work if self._resume_ctx is not None and self._resume_ctx.work else
-                              WorkingCopy.prepare(source, in_place=in_place, runs_dir=self.runs_dir, run_id=run_id))
+                self._work = (
+                    self._resume_ctx.work
+                    if self._resume_ctx is not None and self._resume_ctx.work
+                    else WorkingCopy.prepare(source, in_place=in_place, runs_dir=self.runs_dir, run_id=run_id)
+                )
             except (ValueError, OSError) as exc:
                 raise JobError(f"workspace: {exc}") from exc
             if in_place:
                 notes.append(f"in-place run: agents changed files in {self._work.path} directly")
             else:
-                notes.append(f"working copy: {self._work.path}; the original folder {self._work.source} "
-                             "was not changed")
+                notes.append(
+                    f"working copy: {self._work.path}; the original folder {self._work.source} was not changed"
+                )
         self.lessons.start(self._work.source.name if self._work is not None else job.name)
         self._breaker = breaker
 
         if not self._begin_run(run_id, job, budget, mode, cap, breaker, notes):
             self.memory.start_run(run_id, job.name, budget, mode)
-            self._audit(run_id, "run_started", job=job.name, mode=mode, budget_usd=budget, max_iterations=cap,
-                        plan_source=plan_source, plan=[s.id for s in plan] or None,
-                        documents=[d.name for d in job.documents] or None,
-                        workspace=None if self._work is None else str(self._work.path),
-                        workspace_source=None if self._work is None else str(self._work.source))
+            self._audit(
+                run_id,
+                "run_started",
+                job=job.name,
+                mode=mode,
+                budget_usd=budget,
+                max_iterations=cap,
+                plan_source=plan_source,
+                plan=[s.id for s in plan] or None,
+                documents=[d.name for d in job.documents] or None,
+                workspace=None if self._work is None else str(self._work.path),
+                workspace_source=None if self._work is None else str(self._work.source),
+            )
             self._record_run_state(run_id, job, cap)
         stop_reason: str | None = None
         for doc in job.documents:
             if len(doc.content) > DOCUMENT_CONTEXT_CHARS:
-                notes.append(f"document {doc.name} truncated to {DOCUMENT_CONTEXT_CHARS} of "
-                             f"{len(doc.content)} characters for the workers")
-                self._audit(run_id, "document_truncated", document=doc.name, chars=len(doc.content),
-                            kept=DOCUMENT_CONTEXT_CHARS)
+                notes.append(
+                    f"document {doc.name} truncated to {DOCUMENT_CONTEXT_CHARS} of "
+                    f"{len(doc.content)} characters for the workers"
+                )
+                self._audit(
+                    run_id, "document_truncated", document=doc.name, chars=len(doc.content), kept=DOCUMENT_CONTEXT_CHARS
+                )
         try:
             if not declared:
                 planning = SubtaskResult(PLAN_SUBTASK_ID, "orchestration")
@@ -273,8 +298,9 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
         except KeyboardInterrupt:  # Ctrl-C: stop like a budget stop, so the run is recorded and can be resumed
             stop_reason = "interrupted"
             notes.append("interrupted by the user; earnedroute resume continues the run")
-            self._audit(run_id, "run_interrupted", reason="interrupted by the user (SIGINT)",
-                        spent_usd=breaker.spent_usd)
+            self._audit(
+                run_id, "run_interrupted", reason="interrupted by the user (SIGINT)", spent_usd=breaker.spent_usd
+            )
         except PlanNotReady as exc:
             stop_reason = "plan_not_ready"
             notes.append(str(exc))
@@ -287,10 +313,17 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
             # The cap is checked before each call from an estimate; the last call can overshoot it.
             if stop_reason is None and any(r.status == "not_run" for r in results.values()):
                 stop_reason = "budget_exhausted"
-            notes.append(f"spent {breaker.spent_usd:.6f} USD, {breaker.overrun_usd:.6f} USD over the budget of "
-                         f"{budget:.6f} USD: a call cost more than its pre-call estimate; no further calls were made")
-            self._audit(run_id, "budget_overrun", overrun_usd=breaker.overrun_usd, spent_usd=breaker.spent_usd,
-                        budget_usd=budget)
+            notes.append(
+                f"spent {breaker.spent_usd:.6f} USD, {breaker.overrun_usd:.6f} USD over the budget of "
+                f"{budget:.6f} USD: a call cost more than its pre-call estimate; no further calls were made"
+            )
+            self._audit(
+                run_id,
+                "budget_overrun",
+                overrun_usd=breaker.overrun_usd,
+                spent_usd=breaker.spent_usd,
+                budget_usd=budget,
+            )
 
         if planning is not None:
             if planning.status == "running":
@@ -320,20 +353,37 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
         if work is not None:
             self._audit(run_id, "workspace_changes", files=changes, workspace=str(work.path))
         result = RunResult(
-            run_id=run_id, job_name=job.name, status=status, stop_reason=stop_reason,
-            subtasks=list(results.values()), budget_usd=budget, spent_usd=breaker.spent_usd,
-            iterations=breaker.iterations, max_iterations=cap, simulated=self.simulated, notes=notes,
-            plan_source=plan_source, planning=planning, demoted=demoted,
+            run_id=run_id,
+            job_name=job.name,
+            status=status,
+            stop_reason=stop_reason,
+            subtasks=list(results.values()),
+            budget_usd=budget,
+            spent_usd=breaker.spent_usd,
+            iterations=breaker.iterations,
+            max_iterations=cap,
+            simulated=self.simulated,
+            notes=notes,
+            plan_source=plan_source,
+            planning=planning,
+            demoted=demoted,
             workspace=None if work is None else str(work.path),
             workspace_source=None if work is None else str(work.source),
-            in_place=bool(work and work.in_place), changes=changes,
+            in_place=bool(work and work.in_place),
+            changes=changes,
             probes=[f"{r.subtask_id}/{r.probe}" for r in results.values() if r.probe],
             plan_verification=list(self._plan_checks),
         )
         self._after_run(result)
         self.memory.finish_run(run_id, status, breaker.spent_usd, breaker.iterations, stop_reason)
-        self._audit(run_id, "run_finished", status=status, stop_reason=stop_reason,
-                    spent_usd=breaker.spent_usd, iterations=breaker.iterations)
+        self._audit(
+            run_id,
+            "run_finished",
+            status=status,
+            stop_reason=stop_reason,
+            spent_usd=breaker.spent_usd,
+            iterations=breaker.iterations,
+        )
         return result
 
     # internals
@@ -363,9 +413,18 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
             self._audit(run_id, "lesson_hook_failed", res.subtask_id, error=f"{type(exc).__name__}: {exc}")
         self.memory.record_subtask(run_id, res.to_dict())
         self._save_subtask_state(run_id, res)
-        self._audit(run_id, "subtask_finished", res.subtask_id, status=res.status, route=res.route,
-                    reviewer=res.reviewer, review_status=res.review_status, grades=res.grades or None,
-                    cost_usd=res.cost_usd, error=res.error)
+        self._audit(
+            run_id,
+            "subtask_finished",
+            res.subtask_id,
+            status=res.status,
+            route=res.route,
+            reviewer=res.reviewer,
+            review_status=res.review_status,
+            grades=res.grades or None,
+            cost_usd=res.cost_usd,
+            error=res.error,
+        )
 
     def _known_secrets(self) -> list[str]:
         """Key values from the environment that lesson text must never hold."""
@@ -381,13 +440,13 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
         if route is None or self._breaker is None:
             return None
         try:
-            outcome = self._call(run_id, res.subtask_id, "lesson", [route], prompt, EXTRACT_MAX_TOKENS,
-                                 self._breaker, res)
+            outcome = self._call(
+                run_id, res.subtask_id, "lesson", [route], prompt, EXTRACT_MAX_TOKENS, self._breaker, res
+            )
         except (AllModelsFailed, BudgetExceeded, IterationLimitReached) as exc:
             self._audit(run_id, "lesson_phrasing_failed", res.subtask_id, route=route.name, reason=str(exc))
             return None
         return outcome.response.text
-
 
     def _effort(self, role: str, route: Route) -> str | None:
         return effort_for(role, route.effort, self.roles.effort)
@@ -400,8 +459,13 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
         return route if self.selector.usable(route) else None
 
     def _run_tool(
-        self, run_id: str, job: Job, subtask: Subtask, payload: dict[str, Any],
-        inputs: dict[str, str], res: SubtaskResult,
+        self,
+        run_id: str,
+        job: Job,
+        subtask: Subtask,
+        payload: dict[str, Any],
+        inputs: dict[str, str],
+        res: SubtaskResult,
     ) -> None:
         name = subtask.tool or ""
         res.route = f"tool:{name}"
@@ -419,12 +483,19 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
             output = json.dumps(output, indent=2, sort_keys=True, default=str)
         res.output = output
         res.status = "done"
-        self._audit(run_id, "tool_call", subtask.id, tool=name, output_chars=len(output),
-                    output_preview=output[:300])
+        self._audit(run_id, "tool_call", subtask.id, tool=name, output_chars=len(output), output_preview=output[:300])
 
     def _call_untruncated(
-        self, run_id: str, subtask_id: str, purpose: str, chain: list[Route], prompt: str,
-        max_tokens: int, breaker: BudgetBreaker, res: SubtaskResult, system: str | None = None,
+        self,
+        run_id: str,
+        subtask_id: str,
+        purpose: str,
+        chain: list[Route],
+        prompt: str,
+        max_tokens: int,
+        breaker: BudgetBreaker,
+        res: SubtaskResult,
+        system: str | None = None,
     ) -> tuple[CallOutcome, int]:
         """Call, and retry once on the same route with double the limit if the reply was cut off.
 
@@ -437,20 +508,41 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
             return outcome, max_tokens
         retry_tokens = min(max_tokens * 2, self.gate.policy.max_output_tokens)
         retrying = retry_tokens > max_tokens
-        self._audit(run_id, "output_truncated", subtask_id, purpose=purpose, route=outcome.route.name,
-                    max_tokens=max_tokens, retry_max_tokens=retry_tokens if retrying else None)
+        self._audit(
+            run_id,
+            "output_truncated",
+            subtask_id,
+            purpose=purpose,
+            route=outcome.route.name,
+            max_tokens=max_tokens,
+            retry_max_tokens=retry_tokens if retrying else None,
+        )
         if not retrying:
             return outcome, max_tokens
-        retried = self._call(run_id, subtask_id, purpose, [outcome.route], prompt, retry_tokens, breaker, res,
-                             system)
+        retried = self._call(run_id, subtask_id, purpose, [outcome.route], prompt, retry_tokens, breaker, res, system)
         if retried.response.truncated:
-            self._audit(run_id, "output_truncated", subtask_id, purpose=purpose, route=retried.route.name,
-                        max_tokens=retry_tokens, retry_max_tokens=None)
+            self._audit(
+                run_id,
+                "output_truncated",
+                subtask_id,
+                purpose=purpose,
+                route=retried.route.name,
+                max_tokens=retry_tokens,
+                retry_max_tokens=None,
+            )
         return retried, retry_tokens
 
     def _call(
-        self, run_id: str, subtask_id: str, purpose: str, chain: list[Route], prompt: str,
-        max_tokens: int, breaker: BudgetBreaker, res: SubtaskResult, system: str | None = None,
+        self,
+        run_id: str,
+        subtask_id: str,
+        purpose: str,
+        chain: list[Route],
+        prompt: str,
+        max_tokens: int,
+        breaker: BudgetBreaker,
+        res: SubtaskResult,
+        system: str | None = None,
     ) -> CallOutcome:
         system = self.system_prompt if system is None else system
         role = PURPOSE_ROLES.get(purpose, "worker")
@@ -462,12 +554,20 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
             res.calls += 1
 
         def build_request(route: Route) -> CompletionRequest:
-            return CompletionRequest(model=route.model_id, prompt=prompt, system=system,
-                                     max_tokens=max_tokens, timeout_s=route.timeout_s,
-                                     effort=self._effort(role, route))
+            return CompletionRequest(
+                model=route.model_id,
+                prompt=prompt,
+                system=system,
+                max_tokens=max_tokens,
+                timeout_s=route.timeout_s,
+                effort=self._effort(role, route),
+            )
 
         caller = ResilientCaller(
-            self.providers, self.retry, sleep=self.sleep, rate_limiters=self.rate_limiters,
+            self.providers,
+            self.retry,
+            sleep=self.sleep,
+            rate_limiters=self.rate_limiters,
             on_attempt=lambda a: self._audit(run_id, "attempt", subtask_id, purpose=purpose, **asdict(a)),
         )
         try:
@@ -479,8 +579,18 @@ class Orchestrator(AssignmentMixin, EscalationMixin, ReviewMixin, RunHooks):
         cost = outcome.route.estimate_cost(response.input_tokens, response.output_tokens)
         breaker.charge(cost)
         res.cost_usd += cost
-        self._audit(run_id, "model_call", subtask_id, purpose=purpose, route=outcome.route.name,
-                    family=outcome.route.family, input_tokens=response.input_tokens,
-                    output_tokens=response.output_tokens, cost_usd=cost, latency_ms=response.latency_ms,
-                    simulated=response.simulated, spent_usd=breaker.spent_usd)
+        self._audit(
+            run_id,
+            "model_call",
+            subtask_id,
+            purpose=purpose,
+            route=outcome.route.name,
+            family=outcome.route.family,
+            input_tokens=response.input_tokens,
+            output_tokens=response.output_tokens,
+            cost_usd=cost,
+            latency_ms=response.latency_ms,
+            simulated=response.simulated,
+            spent_usd=breaker.spent_usd,
+        )
         return outcome

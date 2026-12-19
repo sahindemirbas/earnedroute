@@ -56,8 +56,7 @@ Runner = Callable[[list[str], str, str, dict[str, str], float], Iterator[str]]
 def render_prompt(request: CompletionRequest) -> str:
     sections = [PREAMBLE]
     if request.tools:
-        schemas = [{"name": t.name, "description": t.description, "parameters": t.parameters}
-                   for t in request.tools]
+        schemas = [{"name": t.name, "description": t.description, "parameters": t.parameters} for t in request.tools]
         sections.append(TOOL_PROTOCOL + "\n" + json.dumps(schemas, ensure_ascii=False))
     if request.system:
         sections.append("## Instructions\n" + request.system)
@@ -67,8 +66,10 @@ def render_prompt(request: CompletionRequest) -> str:
             label = "error" if m.is_error else "result"
             turns.append(f"### Tool {label} ({m.name or 'tool'}, id {m.tool_call_id}):\n{m.content}")
         elif m.role == "assistant":
-            calls = "".join(f"\n<tool_call>{json.dumps({'name': c.name, 'arguments': c.arguments})}</tool_call>"
-                            for c in m.tool_calls)
+            calls = "".join(
+                f"\n<tool_call>{json.dumps({'name': c.name, 'arguments': c.arguments})}</tool_call>"
+                for c in m.tool_calls
+            )
             turns.append(f"### Assistant:\n{m.content}{calls}")
         else:
             turns.append(f"### User:\n{m.content}")
@@ -82,8 +83,13 @@ def parse_tool_calls(text: str) -> tuple[str, list[ToolCall]]:
         try:
             value = json.loads(block.strip())
         except ValueError as exc:
-            calls.append(ToolCall(id=f"agy_call_{index}", name="unknown",
-                                  error=f"tool call was not valid JSON ({exc}); send a JSON object"))
+            calls.append(
+                ToolCall(
+                    id=f"agy_call_{index}",
+                    name="unknown",
+                    error=f"tool call was not valid JSON ({exc}); send a JSON object",
+                )
+            )
             continue
         if not isinstance(value, dict):
             continue
@@ -94,16 +100,30 @@ def parse_tool_calls(text: str) -> tuple[str, list[ToolCall]]:
                 args = json.loads(args or "{}")
             except ValueError:
                 args = None
-        calls.append(ToolCall(id=str(value.get("id") or f"agy_call_{index}"), name=str(func.get("name")),
-                              arguments=args if isinstance(args, dict) else {},
-                              error=None if isinstance(args, dict) else "tool arguments must be a JSON object"))
+        calls.append(
+            ToolCall(
+                id=str(value.get("id") or f"agy_call_{index}"),
+                name=str(func.get("name")),
+                arguments=args if isinstance(args, dict) else {},
+                error=None if isinstance(args, dict) else "tool arguments must be a JSON object",
+            )
+        )
     return _TOOL_BLOCK.sub("", text).strip(), calls
 
 
 def run_agy(cmd: list[str], prompt: str, cwd: str, env: dict[str, str], timeout: float) -> Iterator[str]:
     """Run agy and yield its stdout lines; the process is killed when the caller stops reading."""
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            text=True, encoding="utf-8", errors="replace", cwd=cwd, env=env)
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=cwd,
+        env=env,
+    )
     timer = threading.Timer(timeout, proc.kill)
     timer.start()
     try:
@@ -124,9 +144,15 @@ def run_agy(cmd: list[str], prompt: str, cwd: str, env: dict[str, str], timeout:
 class AntigravityProvider(Provider):
     name = "antigravity"
 
-    def __init__(self, api_key: str | None = None, *, base_url: str | None = None,
-                 env: Mapping[str, str] | None = None, runner: Runner | None = None,
-                 timeout: float = 180.0) -> None:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        *,
+        base_url: str | None = None,
+        env: Mapping[str, str] | None = None,
+        runner: Runner | None = None,
+        timeout: float = 180.0,
+    ) -> None:
         self.env = os.environ if env is None else env
         self.runner = runner or run_agy
         self.timeout = timeout
@@ -153,8 +179,9 @@ class AntigravityProvider(Provider):
             env.pop("ANTIGRAVITY_CONFIG_DIR", None)
             work = Path(tmp) / "work"
             work.mkdir()
-            lines = self.runner(self.command(request, binary), render_prompt(request), str(work), env,
-                                request.timeout_s or self.timeout)
+            lines = self.runner(
+                self.command(request, binary), render_prompt(request), str(work), env, request.timeout_s or self.timeout
+            )
             result = self.read_events(lines)
         result["latency_ms"] = (time.perf_counter() - start) * 1000.0
         return self.to_response(result, request)
@@ -172,8 +199,10 @@ class AntigravityProvider(Provider):
                 if kind == "step_update":
                     step = event.get("step_update") or {}
                     if step.get("step_type") == "tool":
-                        raise ProviderError(f"antigravity: agy tried to run its own tool "
-                                            f"'{step.get('tool_name', '?')}'; earnedroute stopped it")
+                        raise ProviderError(
+                            f"antigravity: agy tried to run its own tool "
+                            f"'{step.get('tool_name', '?')}'; earnedroute stopped it"
+                        )
                     if step.get("text_delta"):
                         text.append(step["text_delta"])
                 elif kind == "result":
@@ -204,6 +233,12 @@ class AntigravityProvider(Provider):
         text, calls = parse_tool_calls(result["text"]) if request.tools else (result["text"].strip(), [])
         usage = result["usage"]
         return CompletionResponse(
-            text=text, model=request.model, input_tokens=int(usage.get("input_tokens", 0) or 0),
-            output_tokens=int(usage.get("output_tokens", 0) or 0), latency_ms=result.get("latency_ms", 0.0),
-            tool_calls=tuple(calls), stop_reason=STOP_TOOL_USE if calls else STOP_END, raw=result)
+            text=text,
+            model=request.model,
+            input_tokens=int(usage.get("input_tokens", 0) or 0),
+            output_tokens=int(usage.get("output_tokens", 0) or 0),
+            latency_ms=result.get("latency_ms", 0.0),
+            tool_calls=tuple(calls),
+            stop_reason=STOP_TOOL_USE if calls else STOP_END,
+            raw=result,
+        )

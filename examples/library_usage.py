@@ -20,10 +20,17 @@ JOB = {
     "goal": "Check one delivery line and write a short note.",
     "budget_usd": 0.05,
     "subtasks": [
-        {"id": "extract", "task_type": "extraction",
-         "prompt": "Extract product, quantity and unit price from: 'FB-1042 oat milk 1L, 24 units at 1.35'."},
-        {"id": "note", "task_type": "drafting", "depends_on": ["extract"],
-         "prompt": "Write two sentences for the store manager about this delivery."},
+        {
+            "id": "extract",
+            "task_type": "extraction",
+            "prompt": "Extract product, quantity and unit price from: 'FB-1042 oat milk 1L, 24 units at 1.35'.",
+        },
+        {
+            "id": "note",
+            "task_type": "drafting",
+            "depends_on": ["extract"],
+            "prompt": "Write two sentences for the store manager about this delivery.",
+        },
     ],
 }
 

@@ -15,8 +15,13 @@ from .base import (
     ToolCall,
 )
 
-_STOP = {"end_turn": STOP_END, "stop_sequence": STOP_END, "tool_use": STOP_TOOL_USE, "max_tokens": STOP_MAX_TOKENS,
-         None: STOP_END}
+_STOP = {
+    "end_turn": STOP_END,
+    "stop_sequence": STOP_END,
+    "tool_use": STOP_TOOL_USE,
+    "max_tokens": STOP_MAX_TOKENS,
+    None: STOP_END,
+}
 
 
 def anthropic_messages(request: CompletionRequest) -> list[dict[str, Any]]:
@@ -28,16 +33,19 @@ def anthropic_messages(request: CompletionRequest) -> list[dict[str, Any]]:
             if m.is_error:
                 block["is_error"] = True
             last = out[-1] if out else None
-            if (last and last["role"] == "user" and isinstance(last["content"], list)
-                    and all(b.get("type") == "tool_result" for b in last["content"])):
+            if (
+                last
+                and last["role"] == "user"
+                and isinstance(last["content"], list)
+                and all(b.get("type") == "tool_result" for b in last["content"])
+            ):
                 last["content"].append(block)
             else:
                 out.append({"role": "user", "content": [block]})
         elif m.role == "assistant":
             if m.tool_calls:
                 blocks: list[dict[str, Any]] = [{"type": "text", "text": m.content}] if m.content else []
-                blocks += [{"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments}
-                           for c in m.tool_calls]
+                blocks += [{"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments} for c in m.tool_calls]
                 out.append({"role": "assistant", "content": blocks})
             else:
                 out.append({"role": "assistant", "content": m.content})
@@ -66,8 +74,9 @@ class AnthropicProvider(HTTPProvider):
             # Messages API effort parameter: https://platform.claude.com/docs/en/build-with-claude/effort
             body["output_config"] = {"effort": request.effort}
         if request.tools:
-            body["tools"] = [{"name": t.name, "description": t.description, "input_schema": t.parameters}
-                             for t in request.tools]
+            body["tools"] = [
+                {"name": t.name, "description": t.description, "input_schema": t.parameters} for t in request.tools
+            ]
         return body
 
     def complete(self, request: CompletionRequest) -> CompletionResponse:
@@ -77,13 +86,14 @@ class AnthropicProvider(HTTPProvider):
             "content-type": "application/json",
         }
         data, latency = self._post(
-            f"{self.base_url}/v1/messages", payload=self.build_payload(request), headers=headers,
-            timeout=request.timeout_s)
+            f"{self.base_url}/v1/messages",
+            payload=self.build_payload(request),
+            headers=headers,
+            timeout=request.timeout_s,
+        )
         return self.parse_response(data, request, latency)
 
-    def parse_response(
-        self, data: Any, request: CompletionRequest, latency_ms: float = 0.0
-    ) -> CompletionResponse:
+    def parse_response(self, data: Any, request: CompletionRequest, latency_ms: float = 0.0) -> CompletionResponse:
         try:
             blocks = data["content"]
             text = "".join(block.get("text", "") for block in blocks if block.get("type") == "text")
@@ -92,9 +102,14 @@ class AnthropicProvider(HTTPProvider):
                 if block.get("type") != "tool_use":
                     continue
                 args = block.get("input")
-                calls.append(ToolCall(id=str(block["id"]), name=str(block["name"]),
-                                      arguments=args if isinstance(args, dict) else {},
-                                      error=None if isinstance(args, dict) else "tool input was not a JSON object"))
+                calls.append(
+                    ToolCall(
+                        id=str(block["id"]),
+                        name=str(block["name"]),
+                        arguments=args if isinstance(args, dict) else {},
+                        error=None if isinstance(args, dict) else "tool input was not a JSON object",
+                    )
+                )
             usage = data.get("usage") or {}
             stop = _STOP.get(data.get("stop_reason"), STOP_OTHER)
             if calls and stop == STOP_END:

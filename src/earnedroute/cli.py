@@ -51,8 +51,10 @@ def format_subtask_extras(result: RunResult) -> list[str]:
         if res.risk and (res.risk_source != "default" or res.review_depth != "review"):
             parts.append(f"risk {res.risk} ({res.risk_source}), review {res.review_depth}")
         if res.security:
-            parts.append(f"security review {res.security_status}"
-                         + (f" by {res.security_reviewer}" if res.security_reviewer else ""))
+            parts.append(
+                f"security review {res.security_status}"
+                + (f" by {res.security_reviewer}" if res.security_reviewer else "")
+            )
         if res.status == "conflict":
             parts.append("merge conflict, changes not applied")
         if res.checks:
@@ -79,8 +81,9 @@ def format_run_summary(result: RunResult, mode: str) -> str:
         lines.append(f"Evidence: {result.evidence} (earnedroute receipts {result.run_id} --verify)")
     for check in result.plan_verification:
         by = f" by {check['verifier']}" if check.get("verifier") else ""
-        lines.append(f"Plan verification{by}: {check.get('status')}"
-                     + (f", {check['reason']}" if check.get("reason") else ""))
+        lines.append(
+            f"Plan verification{by}: {check.get('status')}" + (f", {check['reason']}" if check.get("reason") else "")
+        )
     if result.planning is not None:
         plan = result.planning
         lines.append(
@@ -91,8 +94,9 @@ def format_run_summary(result: RunResult, mode: str) -> str:
         if not note.startswith("mock mode"):
             lines.append(f"Note: {note}")
     lines.append("")
-    header = (f"{'Subtask':<12} {'Type':<11} {'Status':<14} {'Route':<20} {'Reviewer':<26} {'Grade':<10} "
-              f"{'Cost USD':>10}")
+    header = (
+        f"{'Subtask':<12} {'Type':<11} {'Status':<14} {'Route':<20} {'Reviewer':<26} {'Grade':<10} {'Cost USD':>10}"
+    )
     lines.append(header)
     lines.append("-" * len(header))
     for res in result.subtasks:
@@ -115,8 +119,15 @@ def format_run_summary(result: RunResult, mode: str) -> str:
         if res.assigned_by and res.assigned_by != "tool":
             esc = f" (escalated from {res.escalated_from})" if res.escalated_from else ""
             lines.append(f"  {res.subtask_id}: {res.route}{esc}, by {res.assigned_by}: {res.reason}")
-    flagged = ("no_other_family", "failed", "reviewer_truncated", "unparseable_verdict", "reviewer_step_limit",
-               "reviewer_failed", "no_receipt")
+    flagged = (
+        "no_other_family",
+        "failed",
+        "reviewer_truncated",
+        "unparseable_verdict",
+        "reviewer_step_limit",
+        "reviewer_failed",
+        "no_receipt",
+    )
     details = [r for r in result.subtasks if r.error or r.review_status in flagged]
     for res in details:
         lines.append(f"  {res.subtask_id}: {res.error or res.review_notes}")
@@ -147,8 +158,10 @@ def format_workspace_summary(result: RunResult) -> list[str]:
         lines.append(f"Worked in place: {result.workspace} (your files were changed directly)")
     else:
         lines.append(f"Working copy: {result.workspace}")
-        lines.append(f"Your folder {result.workspace_source} was not changed. Review the copy, then copy back "
-                     "what you want to keep (or run again with --in-place).")
+        lines.append(
+            f"Your folder {result.workspace_source} was not changed. Review the copy, then copy back "
+            "what you want to keep (or run again with --in-place)."
+        )
     return lines
 
 
@@ -165,8 +178,10 @@ def print_run_event(kind: str, data: dict) -> None:
     """Live progress lines for workspace runs, one line per tool call."""
     sid = data.get("subtask_id", "")
     if kind == "planned":
-        print(f"plan  {sid}: {data.get('task_type')} on {data.get('route')} ({data.get('mode')}): "
-              f"{_one_line(data.get('goal', ''), 90)}")
+        print(
+            f"plan  {sid}: {data.get('task_type')} on {data.get('route')} ({data.get('mode')}): "
+            f"{_one_line(data.get('goal', ''), 90)}"
+        )
         for criterion in data.get("done_criteria") or []:
             print(f"        done when: {_one_line(criterion, 100)}")
     elif kind == "subtask_started":
@@ -174,9 +189,11 @@ def print_run_event(kind: str, data: dict) -> None:
         print(f"  goal: {_one_line(data.get('goal', ''), 110)}")
     elif kind == "tool":
         status = "ok" if data.get("ok") else "error"
-        print(f"  {data.get('role'):<8} {data.get('step'):>2} {data.get('name'):<15} "
-              f"{_one_line(_short_args(str(data.get('name')), data.get('arguments') or {}), 50)}  "
-              f"[{status}] {_one_line(data.get('result', ''), 60)}")
+        print(
+            f"  {data.get('role'):<8} {data.get('step'):>2} {data.get('name'):<15} "
+            f"{_one_line(_short_args(str(data.get('name')), data.get('arguments') or {}), 50)}  "
+            f"[{status}] {_one_line(data.get('result', ''), 60)}"
+        )
     elif kind == "worker_report":
         print(f"  report from {data.get('route')}: {_one_line(data.get('report', ''), 100)}")
     elif kind == "verdict":
@@ -204,15 +221,31 @@ def _cmd_run(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     approval = _approval_for(args)
     with Memory(args.db) as memory:
-        orch = Orchestrator(roster, providers, memory=memory, policy=policy, approval=approval,
-                            runs_dir=args.runs_dir, on_event=None if args.json else print_run_event)
+        orch = Orchestrator(
+            roster,
+            providers,
+            memory=memory,
+            policy=policy,
+            approval=approval,
+            runs_dir=args.runs_dir,
+            on_event=None if args.json else print_run_event,
+        )
         workspace = args.workspace or job.workspace
         if workspace is not None and not args.json:
-            where = ("in place: agents will change the files in this folder" if args.in_place else
-                     f"on a working copy under {args.runs_dir}/; your folder is not changed")
+            where = (
+                "in place: agents will change the files in this folder"
+                if args.in_place
+                else f"on a working copy under {args.runs_dir}/; your folder is not changed"
+            )
             print(f"Workspace job: {workspace}, running {where}")
-        result = orch.run(job, budget_usd=args.budget, max_iterations=args.max_iterations, run_id=args.run_id,
-                          workspace=args.workspace, in_place=args.in_place)
+        result = orch.run(
+            job,
+            budget_usd=args.budget,
+            max_iterations=args.max_iterations,
+            run_id=args.run_id,
+            workspace=args.workspace,
+            in_place=args.in_place,
+        )
         if workspace is not None and not args.json:
             print()
     if args.json:
@@ -269,8 +302,7 @@ def format_agent_summary(result: AgentResult, run_id: str, mode: str, budget_usd
     ]
     if result.error:
         lines.append(f"Stopped: {result.error}")
-    lines += ["", "Report:", result.report.strip() or "(no report)", "",
-              f"Audit trail: earnedroute audit {run_id}"]
+    lines += ["", "Report:", result.report.strip() or "(no report)", "", f"Audit trail: earnedroute audit {run_id}"]
     return "\n".join(lines)
 
 
@@ -295,21 +327,30 @@ def _cmd_agent(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     limits = policy.agent
     if args.max_steps is not None:
-        limits = type(limits)(max_steps=args.max_steps, context_chars=limits.context_chars,
-                              max_tokens=limits.max_tokens)
+        limits = type(limits)(
+            max_steps=args.max_steps, context_chars=limits.context_chars, max_tokens=limits.max_tokens
+        )
     run_id = args.run_id or uuid.uuid4().hex[:12]
     brief = Brief(goal=args.goal, context=args.context or "", done_criteria=tuple(args.done or ()))
     gate = ApprovalGate(policy, _approval_for(args))
     workspace = Workspace(args.workspace)
-    toolset = build_toolset(workspace, commands=policy.commands, gate=gate, subtask_id="agent",
-                            read_only=args.read_only)
+    toolset = build_toolset(
+        workspace, commands=policy.commands, gate=gate, subtask_id="agent", read_only=args.read_only
+    )
     breaker = BudgetBreaker(args.budget, args.max_iterations)
     print(f"Agent run {run_id}  route: {route.name}  mode: {mode}  workspace: {args.workspace}")
     with Memory(args.db) as memory:
         memory.start_run(run_id, f"agent: {_one_line(args.goal, 60)}", args.budget, mode)
         runner = AgentRunner(providers, policy=policy, audit=memory.audit)
-        result = runner.run([route], brief, toolset, breaker, run_id=run_id, limits=limits,
-                            on_event=None if args.json else _print_agent_event)
+        result = runner.run(
+            [route],
+            brief,
+            toolset,
+            breaker,
+            run_id=run_id,
+            limits=limits,
+            on_event=None if args.json else _print_agent_event,
+        )
         memory.finish_run(run_id, result.status, breaker.spent_usd, breaker.iterations, result.error)
     if args.json:
         print(json.dumps({"run_id": run_id, **result.to_dict()}, indent=2))
@@ -323,8 +364,10 @@ def _cmd_agent(args: argparse.Namespace) -> int:
 def format_roster(roster: Roster, demotions: dict[str, set[str]] | None = None) -> str:
     demotions = demotions or {}
     pw = max([10] + [len(r.provider) for r in roster.routes])
-    header = (f"{'Route':<22} {'Provider':<{pw}} {'Family':<8} {'Tier':>4} {'In/Mtok':>8} {'Out/Mtok':>9}  "
-              f"{'Default for':<46} Notes")
+    header = (
+        f"{'Route':<22} {'Provider':<{pw}} {'Family':<8} {'Tier':>4} {'In/Mtok':>8} {'Out/Mtok':>9}  "
+        f"{'Default for':<46} Notes"
+    )
     lines = [header, "-" * len(header)]
     for r in sorted(roster.by_tier(), key=lambda r: not r.enabled):
         notes = []
@@ -340,14 +383,18 @@ def format_roster(roster: Roster, demotions: dict[str, set[str]] | None = None) 
             notes.append(f"escalates to {r.escalate_to}")
         if demotions.get(r.name):
             notes.append("DEMOTED for " + ", ".join(sorted(demotions[r.name])))
-        lines.append(f"{r.name:<22} {r.provider:<{pw}} {r.family:<8} {r.tier:>4} {r.input_cost_per_mtok:>8.2f} "
-                     f"{r.output_cost_per_mtok:>9.2f}  {', '.join(r.default_for) or '-':<46} "
-                     f"{'; '.join(notes)}".rstrip())
+        lines.append(
+            f"{r.name:<22} {r.provider:<{pw}} {r.family:<8} {r.tier:>4} {r.input_cost_per_mtok:>8.2f} "
+            f"{r.output_cost_per_mtok:>9.2f}  {', '.join(r.default_for) or '-':<46} "
+            f"{'; '.join(notes)}".rstrip()
+        )
     lines.append("")
     lines.append("Prices are USD per million tokens. Tier 1 is the cheapest. use_for and avoid texts: --long.")
     if any(r.billing == "subscription" for r in roster.routes):
-        lines.append("Subscription routes are paid by a flat plan: no per-token price, cost shows as 0 USD "
-                     "(not free; plan limits apply). Tokens are still counted.")
+        lines.append(
+            "Subscription routes are paid by a flat plan: no per-token price, cost shows as 0 USD "
+            "(not free; plan limits apply). Tokens are still counted."
+        )
     return "\n".join(lines)
 
 
@@ -364,16 +411,19 @@ def _cmd_roster(args: argparse.Namespace) -> int:
         warnings = check_roster(roster)
         for warning in warnings:
             print(f"  warning: {warning}")
-        print("  default route per task type (lowest tier, then lowest price, then name, among enabled "
-              "routes that list it in default_for; pins in policy.yaml win):")
+        print(
+            "  default route per task type (lowest tier, then lowest price, then name, among enabled "
+            "routes that list it in default_for; pins in policy.yaml win):"
+        )
         for task_type in roster.task_types:
             listing = [r.name for r in roster.defaults_for(task_type) if r.enabled]
             then = f" (also listed: {', '.join(listing[1:])})" if len(listing) > 1 else ""
             print(f"    {task_type}: {listing[0] if listing else 'none, cheapest route'}{then}")
         enabled = sum(1 for r in roster.routes if r.enabled)
         disabled = len(roster.routes) - enabled
-        print(f"{path}: {len(roster.routes)} routes ({enabled} enabled, {disabled} disabled), "
-              f"{len(warnings)} warning(s)")
+        print(
+            f"{path}: {len(roster.routes)} routes ({enabled} enabled, {disabled} disabled), {len(warnings)} warning(s)"
+        )
         return EXIT_OK
     roster = load_roster(path)
     with Memory(args.db) as memory:
@@ -414,8 +464,10 @@ def _cmd_feedback(args: argparse.Namespace) -> int:
             print("-" * len(header))
             for r in rows:
                 note = f"  ({r['note']})" if r["note"] else ""
-                print(f"{r['feedback_id']:>4}  {r['run_id']:<14} {r['subtask_id']:<12} {r['route']:<22} "
-                      f"{r['task_type']:<15} {r['difficulty'] or 'n/a':<8} {r['label']}{note}")
+                print(
+                    f"{r['feedback_id']:>4}  {r['run_id']:<14} {r['subtask_id']:<12} {r['route']:<22} "
+                    f"{r['task_type']:<15} {r['difficulty'] or 'n/a':<8} {r['label']}{note}"
+                )
             print("\nRemove a label with: earnedroute feedback --remove ID")
             return EXIT_OK
         if not (args.run_id and args.subtask_id and args.label):
@@ -426,16 +478,19 @@ def _cmd_feedback(args: argparse.Namespace) -> int:
             return EXIT_USAGE
         row = next((s for s in memory.get_subtasks(args.run_id) if s["subtask_id"] == args.subtask_id), None)
         if row is None or not row.get("route") or not row.get("task_type"):
-            print(f"error: no model subtask '{args.subtask_id}' in run '{args.run_id}' in {args.db}",
-                  file=sys.stderr)
+            print(f"error: no model subtask '{args.subtask_id}' in run '{args.run_id}' in {args.db}", file=sys.stderr)
             return EXIT_USAGE
-        assigned = [e for e in memory.get_audit(args.run_id)
-                    if e.event == "assigned" and e.subtask_id == args.subtask_id]
+        assigned = [
+            e for e in memory.get_audit(args.run_id) if e.event == "assigned" and e.subtask_id == args.subtask_id
+        ]
         difficulty = assigned[-1].data.get("difficulty") if assigned else None
-        fid = memory.add_feedback(args.run_id, args.subtask_id, row["route"], row["task_type"], difficulty,
-                                  args.label, args.note or "")
-    print(f"Feedback {fid}: {args.label} for {row['route']} on {row['task_type']}/{difficulty or 'n/a'} "
-          f"(run {args.run_id}, subtask {args.subtask_id}).")
+        fid = memory.add_feedback(
+            args.run_id, args.subtask_id, row["route"], row["task_type"], difficulty, args.label, args.note or ""
+        )
+    print(
+        f"Feedback {fid}: {args.label} for {row['route']} on {row['task_type']}/{difficulty or 'n/a'} "
+        f"(run {args.run_id}, subtask {args.subtask_id})."
+    )
     if difficulty is None:
         print("Note: this run has no difficulty bucket recorded, so the label does not affect routing.")
     return EXIT_OK
@@ -471,15 +526,21 @@ def run_smoke(roster: Roster, providers: dict, skipped: dict[str, str] | None = 
             rows.append((r.name, "skipped", skipped.get(r.name, f"provider '{r.provider}' not configured")))
             continue
         try:
-            resp = provider.complete(CompletionRequest(model=r.model_id, prompt=SMOKE_PROMPT, max_tokens=5,
-                                                       timeout_s=r.timeout_s))
+            resp = provider.complete(
+                CompletionRequest(model=r.model_id, prompt=SMOKE_PROMPT, max_tokens=5, timeout_s=r.timeout_s)
+            )
         except ProviderError as exc:
             rows.append((r.name, "failed", explain_error(exc, r)))
             continue
         cost = r.estimate_cost(resp.input_tokens, resp.output_tokens)
         price = "0 USD (subscription, not metered)" if r.billing == "subscription" else f"{cost:.6f} USD"
-        rows.append((r.name, "ok", f"{resp.input_tokens}+{resp.output_tokens} tokens, {price}, "
-                                   f"reply: {' '.join(resp.text.split())[:40]}"))
+        rows.append(
+            (
+                r.name,
+                "ok",
+                f"{resp.input_tokens}+{resp.output_tokens} tokens, {price}, reply: {' '.join(resp.text.split())[:40]}",
+            )
+        )
     return rows
 
 
@@ -497,9 +558,15 @@ def _cmd_smoke(args: argparse.Namespace) -> int:
 
 
 def _cmd_init(args: argparse.Namespace) -> int:
-    report = init_project(args.dir, env=os.environ, force=args.force, mock_only=args.mock_only,
-                          subscription=args.subscription,
-                          openai_model=args.openai_model, ollama_model=args.ollama_model)
+    report = init_project(
+        args.dir,
+        env=os.environ,
+        force=args.force,
+        mock_only=args.mock_only,
+        subscription=args.subscription,
+        openai_model=args.openai_model,
+        ollama_model=args.ollama_model,
+    )
     print(f"Project folder: {report.directory}")
     print(f"Wrote: {', '.join(report.written) or 'nothing'}")
     print(f"Live routes enabled: {', '.join(report.live_enabled) or 'none (mock-only setup)'}")
@@ -534,18 +601,24 @@ def _cmd_lessons(args: argparse.Namespace) -> int:
             if not rows:
                 print(f"No {status} lessons." if status else "No lessons.")
                 return EXIT_OK
-            header = (f"{'Id':>4}  {'Status':<9} {'Scope':<28} {'Seen':>4} {'Used':>4} {'First':>5} {'After':>5} "
-                      f"{'Failed':>6}  Lesson")
+            header = (
+                f"{'Id':>4}  {'Status':<9} {'Scope':<28} {'Seen':>4} {'Used':>4} {'First':>5} {'After':>5} "
+                f"{'Failed':>6}  Lesson"
+            )
             print(header)
             print("-" * len(header))
             for x in rows:
                 u = x.uses
-                print(f"{x.lesson_id:>4}  {x.status:<9} {x.scope()[:28]:<28} {x.repeats:>4} {x.injected:>4} "
-                      f"{u.get('first_pass', 0):>5} {u.get('after_rejection', 0):>5} {u.get('failed', 0):>6}  "
-                      f"{x.text[:80]}")
-            print("\nSeen: times the candidate was found. Used: times it was added to a brief, then how those "
-                  "subtasks ended\n(accepted first time, accepted after a rejection, failed). These are "
-                  "associations, not proof.")
+                print(
+                    f"{x.lesson_id:>4}  {x.status:<9} {x.scope()[:28]:<28} {x.repeats:>4} {x.injected:>4} "
+                    f"{u.get('first_pass', 0):>5} {u.get('after_rejection', 0):>5} {u.get('failed', 0):>6}  "
+                    f"{x.text[:80]}"
+                )
+            print(
+                "\nSeen: times the candidate was found. Used: times it was added to a brief, then how those "
+                "subtasks ended\n(accepted first time, accepted after a rejection, failed). These are "
+                "associations, not proof."
+            )
             return EXIT_OK
         if action == "export":
             text = store.export_yaml()
@@ -571,8 +644,10 @@ def _cmd_lessons(args: argparse.Namespace) -> int:
             print(f"Lesson {lesson.lesson_id} ({lesson.status}, {lesson.source} extraction)")
             print(f"Scope: {lesson.scope()}")
             print(f"Text: {lesson.text}")
-            print(f"Seen {lesson.repeats} time(s); added to {lesson.injected} brief(s): "
-                  + (", ".join(f"{k} {v}" for k, v in sorted(lesson.uses.items())) or "none"))
+            print(
+                f"Seen {lesson.repeats} time(s); added to {lesson.injected} brief(s): "
+                + (", ".join(f"{k} {v}" for k, v in sorted(lesson.uses.items())) or "none")
+            )
             print("Evidence:")
             for e in store.evidence(lesson.lesson_id):
                 print(f"  run {e['run_id']} subtask {e['subtask_id']} route {e['route']}: {e['notes'][:300]}")
@@ -608,13 +683,10 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps([e.__dict__ for e in entries], indent=2))
         return EXIT_OK
-    print(f"Audit trail for run {run['run_id']} (job: {run['job_name']}, mode: {run['mode']}, "
-          f"status: {run['status']})")
+    print(f"Audit trail for run {run['run_id']} (job: {run['job_name']}, mode: {run['mode']}, status: {run['status']})")
     for e in entries:
         ts = dt.datetime.fromtimestamp(e.ts, tz=dt.timezone.utc).strftime("%H:%M:%S")
-        data = " ".join(
-            f"{k}={_fmt(v)}" for k, v in e.data.items() if v is not None and v != "" and v != []
-        )
+        data = " ".join(f"{k}={_fmt(v)}" for k, v in e.data.items() if v is not None and v != "" and v != [])
         print(f"{e.seq:>4} {ts} {e.event:<22} {e.subtask_id or 'n/a':<10} {data}")
     return EXIT_OK
 
@@ -624,8 +696,10 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     token = os.environ.get(TOKEN_ENV) or None
     if not is_local(args.host) and not token:
-        print(f"error: binding to {args.host} needs an access token: set {TOKEN_ENV} (clients send it as "
-              "a Bearer token)", file=sys.stderr)
+        print(
+            f"error: binding to {args.host} needs an access token: set {TOKEN_ENV} (clients send it as a Bearer token)",
+            file=sys.stderr,
+        )
         return EXIT_USAGE
     if args.budget < 0:
         print("error: --budget must not be negative", file=sys.stderr)
@@ -640,15 +714,24 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         print(f"error: no route can run in {mode} mode ({hint})", file=sys.stderr)
         return EXIT_USAGE
     try:
-        proxy = Proxy(roster, providers, policy=policy, config=load_serve_config(policy_path), db_path=args.db,
-                      budget_usd=args.budget, mode=mode)
+        proxy = Proxy(
+            roster,
+            providers,
+            policy=policy,
+            config=load_serve_config(policy_path),
+            db_path=args.db,
+            budget_usd=args.budget,
+            mode=mode,
+        )
         server = make_server(proxy, args.host, args.port, token=token, quiet=args.quiet)
     except ServeConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
     host, port = server.server_address[:2]
-    print(f"earnedroute serve: http://{host}:{port}/v1  mode: {mode}  budget: {args.budget:.6f} USD  "
-          f"verify: {proxy.config.verify}  auth: {'token' if token else 'none (local only)'}")
+    print(
+        f"earnedroute serve: http://{host}:{port}/v1  mode: {mode}  budget: {args.budget:.6f} USD  "
+        f"verify: {proxy.config.verify}  auth: {'token' if token else 'none (local only)'}"
+    )
     print(f"Run id: {proxy.run_id}  audit trail: earnedroute audit {proxy.run_id} --db {args.db}")
     for name, why in skipped.items():
         print(f"  skipped route {name}: {why}")
@@ -688,8 +771,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--json", action="store_true", help="print the result as JSON")
     run.add_argument("--run-id", help="use this run id instead of a random one")
     run.add_argument("--workspace", help="folder agent workers work in (overrides the job's workspace)")
-    run.add_argument("--in-place", action="store_true",
-                     help="let agents change the workspace folder itself instead of a working copy")
+    run.add_argument(
+        "--in-place",
+        action="store_true",
+        help="let agents change the workspace folder itself instead of a working copy",
+    )
     run.add_argument("--runs-dir", default="earnedroute-runs", help="where working copies are made")
     run.set_defaults(func=_cmd_run)
 
@@ -698,14 +784,14 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--route", required=True, help="route name from the roster")
     agent.add_argument("--goal", required=True, help="what the agent should achieve")
     agent.add_argument("--context", help="extra context for the brief")
-    agent.add_argument("--done", action="append", metavar="CRITERION",
-                       help="a done criterion (repeat for several)")
+    agent.add_argument("--done", action="append", metavar="CRITERION", help="a done criterion (repeat for several)")
     agent.add_argument("--mock", action="store_true", help="use the deterministic mock provider only")
     agent.add_argument("--budget", type=float, default=0.10, help="budget in USD (default 0.10)")
     agent.add_argument("--max-steps", type=int, help="cap on agent model calls (default: policy agent.max_steps)")
     agent.add_argument("--max-iterations", type=int, help="cap on model call attempts, retries included")
-    agent.add_argument("--read-only", action="store_true",
-                       help="only list_dir, read_file, search and allow-listed commands")
+    agent.add_argument(
+        "--read-only", action="store_true", help="only list_dir, read_file, search and allow-listed commands"
+    )
     agent_group = agent.add_mutually_exclusive_group()
     agent_group.add_argument("--yes", action="store_true", help="approve every command that needs approval")
     agent_group.add_argument("--no-approve", action="store_true", help="deny every command that needs approval")
@@ -748,10 +834,12 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--approved", action="store_true", help="lessons in use")
     group.add_argument("--rejected", action="store_true", help="rejected candidates")
     group.add_argument("--all", action="store_true", help="every lesson")
-    for name, text in (("show", "show one lesson with its evidence and history"),
-                       ("approve", "approve a candidate so later briefs can use it"),
-                       ("reject", "reject a candidate; it is kept but never used"),
-                       ("remove", "delete a lesson and its counts")):
+    for name, text in (
+        ("show", "show one lesson with its evidence and history"),
+        ("approve", "approve a candidate so later briefs can use it"),
+        ("reject", "reject a candidate; it is kept but never used"),
+        ("remove", "delete a lesson and its counts"),
+    ):
         cmd = lsub.add_parser(name, help=text)
         cmd.add_argument("id", type=int)
         if name == "approve":
@@ -773,8 +861,11 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--dir", default=".", help="target folder (default: current folder)")
     init.add_argument("--force", action="store_true", help="overwrite existing files")
     init.add_argument("--mock-only", action="store_true", help="ignore keys in the environment")
-    init.add_argument("--subscription", action="store_true",
-                      help="add subscription routes (Claude, GPT, Gemini) for each official CLI you are signed in to")
+    init.add_argument(
+        "--subscription",
+        action="store_true",
+        help="add subscription routes (Claude, GPT, Gemini) for each official CLI you are signed in to",
+    )
     init.add_argument("--openai-model", help="add an OpenAI route with this model id (needs OPENAI_API_KEY)")
     init.add_argument("--ollama-model", help="add an Ollama route with this model id (needs OLLAMA_HOST)")
     init.set_defaults(func=_cmd_init)
@@ -786,8 +877,9 @@ def build_parser() -> argparse.ArgumentParser:
     audit.set_defaults(func=_cmd_audit)
 
     serve = sub.add_parser("serve", help="local OpenAI-compatible proxy that routes each request (docs/proxy.md)")
-    serve.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1; any other "
-                       "needs EARNEDROUTE_SERVE_TOKEN)")
+    serve.add_argument(
+        "--host", default="127.0.0.1", help="bind address (default 127.0.0.1; any other needs EARNEDROUTE_SERVE_TOKEN)"
+    )
     serve.add_argument("--port", type=int, default=8787, help="port (default 8787, 0 for any free port)")
     serve.add_argument("--budget", type=float, default=1.0, help="server-wide budget in USD (default 1.0)")
     serve.add_argument("--roster", help="role roster YAML (default: ./roster.yaml, ./config/, packaged)")

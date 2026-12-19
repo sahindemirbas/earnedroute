@@ -212,7 +212,7 @@ def _roster_from_prompt(prompt: str) -> list[tuple[str, list[str], list[str]]]:
     routes: list[tuple[str, list[str], list[str]]] = []
     for line in prompt.splitlines():
         if line.startswith("Route: "):
-            routes.append((line[len("Route: "):].strip(), [], []))
+            routes.append((line[len("Route: ") :].strip(), [], []))
         elif routes and line.strip().startswith(("default for:", "demoted for:")):
             label, _, value = line.strip().partition(":")
             names = [v.strip() for v in value.split(",") if v.strip() and v.strip() != "none"]
@@ -233,7 +233,8 @@ def mock_plan(prompt: str) -> str:
     goal = _line_value(prompt, "Goal:") or "the stated goal"
     roster = _roster_from_prompt(prompt)
     pins = dict(
-        part.strip().split(" = ", 1) for part in _line_value(prompt, "Pinned by the user (use these):").split(",")
+        part.strip().split(" = ", 1)
+        for part in _line_value(prompt, "Pinned by the user (use these):").split(",")
         if " = " in part
     )
 
@@ -252,11 +253,25 @@ def mock_plan(prompt: str) -> str:
         types = [t.strip() for t in _line_value(prompt, "Task types:").split(",") if t.strip()]
         task_type = "coding" if "coding" in types or not types else types[0]
         route, reason = assign(task_type)
-        return json.dumps({"subtasks": [{
-            "id": "work", "task_type": task_type, "route": route, "mode": "agent", "reason": reason,
-            "depends_on": [], "brief": {
-                "goal": goal, "context": "Simulated orchestrator: the workspace listing is in the request.",
-                "done_criteria": [f"The goal is met in the workspace files: {goal}"]}}]})
+        return json.dumps(
+            {
+                "subtasks": [
+                    {
+                        "id": "work",
+                        "task_type": task_type,
+                        "route": route,
+                        "mode": "agent",
+                        "reason": reason,
+                        "depends_on": [],
+                        "brief": {
+                            "goal": goal,
+                            "context": "Simulated orchestrator: the workspace listing is in the request.",
+                            "done_criteria": [f"The goal is met in the workspace files: {goal}"],
+                        },
+                    }
+                ]
+            }
+        )
     steps = [
         ("gather", "extraction", [], f"List the facts and figures needed for this goal: {goal}"),
         ("analyse", "reasoning", ["gather"], f"Analyse the gathered facts for this goal: {goal}"),
@@ -266,16 +281,30 @@ def mock_plan(prompt: str) -> str:
     plan = []
     for sid, task_type, deps, brief in steps:
         route, reason = assign(task_type)
-        plan.append({"id": sid, "task_type": task_type, "route": route, "brief": brief, "reason": reason,
-                     "depends_on": [d for d in deps if d in kept], "action": "generate"})
+        plan.append(
+            {
+                "id": sid,
+                "task_type": task_type,
+                "route": route,
+                "brief": brief,
+                "reason": reason,
+                "depends_on": [d for d in deps if d in kept],
+                "action": "generate",
+            }
+        )
     return json.dumps({"subtasks": plan})
 
 
 class MockProvider(Provider):
     name = "mock"
 
-    def __init__(self, scenarios: Mapping[str, MockScenario] | None = None, *, latency_s: float = 0.0,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(
+        self,
+        scenarios: Mapping[str, MockScenario] | None = None,
+        *,
+        latency_s: float = 0.0,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.scenarios = dict(scenarios or {})
         # Optional wall-clock wait per call, to measure parallel runs; off by default (the reported latency_ms
         # stays the simulated figure either way).
@@ -301,15 +330,11 @@ class MockProvider(Provider):
         scenario = self.scenarios.get(model)
         if scenario is not None:
             if self._take(model, "rate_limit", scenario.rate_limit_times):
-                raise RateLimitError(
-                    f"mock: simulated rate limit for {model}", retry_after=scenario.retry_after
-                )
+                raise RateLimitError(f"mock: simulated rate limit for {model}", retry_after=scenario.retry_after)
             if self._take(model, "timeout", scenario.timeout_times):
                 raise ProviderTimeout(f"mock: simulated timeout for {model}")
             if self._take(model, "error", scenario.error_times):
-                raise ProviderError(
-                    f"mock: simulated server error for {model}", status_code=503, retryable=True
-                )
+                raise ProviderError(f"mock: simulated server error for {model}", status_code=503, retryable=True)
 
         conversation = request.conversation()
         flat = "\n".join(m.content for m in conversation)
@@ -322,8 +347,11 @@ class MockProvider(Provider):
             scripted = scenario.plan_verdicts if scenario is not None else ()
             index = self._used[(model, "plan_verdict")]
             self._used[(model, "plan_verdict")] += 1
-            text = scripted[index] if index < len(scripted) else "PLAN: READY\nThe plan covers the goal " \
-                "(simulated plan verifier)."
+            text = (
+                scripted[index]
+                if index < len(scripted)
+                else "PLAN: READY\nThe plan covers the goal (simulated plan verifier)."
+            )
         elif request.prompt.startswith(SECURITY_REVIEW_OPENING_LINE):
             if scenario is not None and self._take(model, "security_fail", scenario.security_fail_times):
                 text = "VERDICT: FAIL\nA secret is written in plain text (simulated security review)."
@@ -385,8 +413,9 @@ class MockProvider(Provider):
         )
 
     @staticmethod
-    def _agent_turn(model: str, scenario: MockScenario | None, turn: int,
-                    conversation: list[Message]) -> tuple[str, tuple[ToolCall, ...]]:
+    def _agent_turn(
+        model: str, scenario: MockScenario | None, turn: int, conversation: list[Message]
+    ) -> tuple[str, tuple[ToolCall, ...]]:
         first = conversation[0].content if conversation else ""
         script = scenario.agent_script if scenario is not None else None
         if AGENT_REVIEW_GOAL in first:
@@ -398,14 +427,18 @@ class MockProvider(Provider):
         elif REVISION_MARKER in first and scenario is not None and scenario.revision_script is not None:
             script = scenario.revision_script
         if script is None:
-            script = (tool_turn(("list_dir", {"path": "."})),
-                      final_turn("Listed the workspace. No changes made (default mock agent, no script given)."))
+            script = (
+                tool_turn(("list_dir", {"path": "."})),
+                final_turn("Listed the workspace. No changes made (default mock agent, no script given)."),
+            )
         if turn >= len(script):
             return f"[simulated agent report from {model}] Script finished; stopping.", ()
         step = script[turn]
         if step.auto_verdict:
             return auto_verdict(conversation), ()
-        calls = tuple(ToolCall(id=f"mock-{turn}-{i}", name=name, arguments=dict(args))
-                      for i, (name, args) in enumerate(step.calls))
+        calls = tuple(
+            ToolCall(id=f"mock-{turn}-{i}", name=name, arguments=dict(args))
+            for i, (name, args) in enumerate(step.calls)
+        )
         text = step.text if calls else f"[simulated agent report from {model}] {step.text}"
         return text, calls

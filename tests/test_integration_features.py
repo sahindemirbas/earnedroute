@@ -23,8 +23,19 @@ from .test_learned_routing import _demote
 from .test_workspace_jobs import CALC, CHECK, CHECKING_REVIEW, GOOD_FIX
 
 CRITERION = "`python3 check.py` exits 0"
-KNOWN = {"done", "unreviewed", "precheck_passed", "failed", "review_failed", "skipped", "conflict", "truncated",
-         "step_limit", "interrupted", "not_run"}
+KNOWN = {
+    "done",
+    "unreviewed",
+    "precheck_passed",
+    "failed",
+    "review_failed",
+    "skipped",
+    "conflict",
+    "truncated",
+    "step_limit",
+    "interrupted",
+    "not_run",
+}
 
 EVERYTHING = {
     "default": "needs_approval",
@@ -33,8 +44,11 @@ EVERYTHING = {
     "roles": {"plan_verifier": "b-large", "security_reviewer": "b-large"},
     "plan_verifier": {"enabled": True, "on_revise": "proceed"},
     "effort": {"worker": "medium", "reviewer": "high"},
-    "risk": {"default": "medium", "high_paths": ["*secret*"],
-             "review": {"low": "checks", "medium": "review", "high": "thorough"}},
+    "risk": {
+        "default": "medium",
+        "high_paths": ["*secret*"],
+        "review": {"low": "checks", "medium": "review", "high": "thorough"},
+    },
     "parallel": {"max_workers": 2},
     "precheck": True,
     "lessons": {"enabled": True, "extract": "model", "max_inject": 2},
@@ -44,15 +58,24 @@ EVERYTHING = {
 
 
 def scenarios():
-    return {"a-small": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed add()."))),
-            "b-small": MockScenario(review_script=CHECKING_REVIEW),
-            "b-large": MockScenario(review_script=CHECKING_REVIEW)}
+    return {
+        "a-small": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed add()."))),
+        "b-small": MockScenario(review_script=CHECKING_REVIEW),
+        "b-large": MockScenario(review_script=CHECKING_REVIEW),
+    }
 
 
 def make(roster, policy, memory=None, tmp_path=None, provider=None, **kwargs):
-    return Orchestrator(roster, {"mock": provider or MockProvider(scenarios())}, memory=memory or Memory(),
-                        policy=policy, approval=kwargs.pop("approval", approve_all), sleep=lambda s: None,
-                        runs_dir=(tmp_path / "runs") if tmp_path is not None else "runs", **kwargs)
+    return Orchestrator(
+        roster,
+        {"mock": provider or MockProvider(scenarios())},
+        memory=memory or Memory(),
+        policy=policy,
+        approval=kwargs.pop("approval", approve_all),
+        sleep=lambda s: None,
+        runs_dir=(tmp_path / "runs") if tmp_path is not None else "runs",
+        **kwargs,
+    )
 
 
 @pytest.fixture
@@ -77,8 +100,10 @@ def coherent(result, memory):
 
 def test_every_section_parses_from_one_file_and_both_copies_match(tmp_path):
     from .conftest import ROOT
-    assert (ROOT / "config" / "policy.yaml").read_bytes() == \
-        (ROOT / "src" / "earnedroute" / "defaults" / "policy.yaml").read_bytes()
+
+    assert (ROOT / "config" / "policy.yaml").read_bytes() == (
+        ROOT / "src" / "earnedroute" / "defaults" / "policy.yaml"
+    ).read_bytes()
     path = tmp_path / "policy.yaml"
     path.write_text(yaml.safe_dump(EVERYTHING))
     policy = load_policy(path)
@@ -97,9 +122,20 @@ def test_everything_on_goal_only_job(two_family_roster):
 
 def test_everything_on_workspace_job(two_family_roster, ws, tmp_path):
     memory = Memory()
-    job = Job(name="ws", goal="fix calc", subtasks=tuple(
-        Subtask(f"s{i}", f"Make check.py pass (step {i}).", "coding", done_criteria=(CRITERION,),
-                depends_on=("s0",) if i == 2 else ()) for i in range(3)))
+    job = Job(
+        name="ws",
+        goal="fix calc",
+        subtasks=tuple(
+            Subtask(
+                f"s{i}",
+                f"Make check.py pass (step {i}).",
+                "coding",
+                done_criteria=(CRITERION,),
+                depends_on=("s0",) if i == 2 else (),
+            )
+            for i in range(3)
+        ),
+    )
     result = make(two_family_roster, Policy.from_dict(EVERYTHING), memory, tmp_path).run(job, workspace=ws)
     coherent(result, memory)
     # s0 and s1 fix the same line in isolated copies: the one merged second is a conflict, not a silent overwrite
@@ -110,12 +146,18 @@ def test_everything_on_workspace_job(two_family_roster, ws, tmp_path):
 
 def test_parallel_with_precheck_skips_and_unblocks_dependants(two_family_roster, ws, tmp_path):
     (ws / "calc.py").write_text("def add(a, b):\n    return a + b\n")
-    job = Job(name="ws", goal="", subtasks=(
-        Subtask("a", "Make check.py pass.", "coding", done_criteria=(CRITERION,)),
-        Subtask("b", "Make check.py pass too.", "coding", done_criteria=(CRITERION,)),
-        Subtask("c", "Then keep it passing.", "coding", done_criteria=(CRITERION,), depends_on=("a", "b"))))
-    policy = dataclasses.replace(Policy.from_dict({"actions": {"generate": "auto"}, "parallel": {"max_workers": 2}}),
-                                 precheck=True)
+    job = Job(
+        name="ws",
+        goal="",
+        subtasks=(
+            Subtask("a", "Make check.py pass.", "coding", done_criteria=(CRITERION,)),
+            Subtask("b", "Make check.py pass too.", "coding", done_criteria=(CRITERION,)),
+            Subtask("c", "Then keep it passing.", "coding", done_criteria=(CRITERION,), depends_on=("a", "b")),
+        ),
+    )
+    policy = dataclasses.replace(
+        Policy.from_dict({"actions": {"generate": "auto"}, "parallel": {"max_workers": 2}}), precheck=True
+    )
     provider = MockProvider(scenarios())
     result = make(two_family_roster, policy, Memory(), tmp_path, provider).run(job, workspace=ws)
     assert [s.status for s in result.subtasks] == ["precheck_passed"] * 3
@@ -123,8 +165,11 @@ def test_parallel_with_precheck_skips_and_unblocks_dependants(two_family_roster,
 
 
 def _independent(n):
-    return Job(name="ind", goal="", subtasks=tuple(
-        Subtask(f"s{i}", f"Task number {i}", "extraction", max_tokens=100) for i in range(n)))
+    return Job(
+        name="ind",
+        goal="",
+        subtasks=tuple(Subtask(f"s{i}", f"Task number {i}", "extraction", max_tokens=100) for i in range(n)),
+    )
 
 
 def test_parallel_resume_after_budget_stop_reruns_nothing_finished(two_family_roster):
@@ -133,8 +178,7 @@ def test_parallel_resume_after_budget_stop_reruns_nothing_finished(two_family_ro
     one = max(s.cost_usd for s in full.subtasks)
     for factor in range(2, 40):  # the smallest budget that lets some, but not all, subtasks finish
         memory = Memory()
-        stopped = make(two_family_roster, policy, memory).run(_independent(4), run_id="r1",
-                                                               budget_usd=one * factor / 2)
+        stopped = make(two_family_roster, policy, memory).run(_independent(4), run_id="r1", budget_usd=one * factor / 2)
         finished = {s.subtask_id for s in stopped.subtasks if s.status == "done"}
         if finished:
             break
@@ -155,21 +199,34 @@ def test_parallel_workspace_run_receipts_verify_valid(two_family_roster, tmp_pat
     for name in ("one", "two"):
         (root / f"{name}.py").write_text("def add(a, b):\n    return a - b\n")
         (root / f"check_{name}.py").write_text(
-            f"import sys\nfrom {name} import add\nsys.exit(0 if add(2, 3) == 5 else 1)\n")
-    fix = {n: ("replace_in_file", {"path": f"{n}.py", "old_text": "return a - b", "new_text": "return a + b"})
-           for n in ("one", "two")}
+            f"import sys\nfrom {name} import add\nsys.exit(0 if add(2, 3) == 5 else 1)\n"
+        )
+    fix = {
+        n: ("replace_in_file", {"path": f"{n}.py", "old_text": "return a - b", "new_text": "return a + b"})
+        for n in ("one", "two")
+    }
     (root / "smoke.py").write_text("import one\nimport two\n")
     review = (tool_turn(("run_command", {"command": "python3 smoke.py"})), verdict_turn())
-    job = Job(name="ws", goal="", subtasks=tuple(
-        Subtask(n, f"Fix {n}.py.", "coding", route=r, done_criteria=("`python3 smoke.py` exits 0",))
-        for n, r in (("one", "a-small"), ("two", "a-large"))))
+    job = Job(
+        name="ws",
+        goal="",
+        subtasks=tuple(
+            Subtask(n, f"Fix {n}.py.", "coding", route=r, done_criteria=("`python3 smoke.py` exits 0",))
+            for n, r in (("one", "a-small"), ("two", "a-large"))
+        ),
+    )
     db = tmp_path / "er.db"
-    policy = Policy.from_dict({"actions": {"generate": "auto"}, "parallel": {"max_workers": 2},
-                               "commands": {"allow": ["python3"]}})
-    provider = MockProvider({"a-small": MockScenario(agent_script=(tool_turn(fix["one"]), final_turn("ok"))),
-                             "a-large": MockScenario(agent_script=(tool_turn(fix["two"]), final_turn("ok"))),
-                             "b-small": MockScenario(review_script=review),
-                             "b-large": MockScenario(review_script=review)})
+    policy = Policy.from_dict(
+        {"actions": {"generate": "auto"}, "parallel": {"max_workers": 2}, "commands": {"allow": ["python3"]}}
+    )
+    provider = MockProvider(
+        {
+            "a-small": MockScenario(agent_script=(tool_turn(fix["one"]), final_turn("ok"))),
+            "a-large": MockScenario(agent_script=(tool_turn(fix["two"]), final_turn("ok"))),
+            "b-small": MockScenario(review_script=review),
+            "b-large": MockScenario(review_script=review),
+        }
+    )
     with Memory(db) as memory:
         result = make(two_family_roster, policy, memory, tmp_path, provider).run(job, workspace=root, run_id="p1")
     assert result.status in ("completed", "partial")
@@ -191,8 +248,9 @@ def test_lessons_injected_and_uses_recorded_under_parallel(two_family_roster):
     store = LessonStore.for_memory(memory)
     lid, _ = store.add_candidate("extraction", "Quote the source line for each date.", source="rule")
     store.set_status(lid, APPROVED)
-    policy = Policy.from_dict({"actions": {"generate": "auto"}, "parallel": {"max_workers": 3},
-                               "lessons": {"enabled": True}})
+    policy = Policy.from_dict(
+        {"actions": {"generate": "auto"}, "parallel": {"max_workers": 3}, "lessons": {"enabled": True}}
+    )
     result = make(two_family_roster, policy, memory).run(_independent(4), run_id="L1")
     assert all(s.lessons == [lid] for s in result.subtasks)
     assert store.get(lid).injected == 4
@@ -213,8 +271,9 @@ def test_probe_counter_follows_plan_order_under_parallel(two_family_roster, monk
         return plain(subtask, **kwargs)
 
     monkeypatch.setattr(assignment_module, "estimate_subtask", slow_first)
-    policy = Policy.from_dict({"actions": {"generate": "auto"}, "parallel": {"max_workers": 2},
-                               "routing": {"probe_every": 2}})
+    policy = Policy.from_dict(
+        {"actions": {"generate": "auto"}, "parallel": {"max_workers": 2}, "routing": {"probe_every": 2}}
+    )
     for _ in range(3):
         memory = Memory()
         _demote(memory)
@@ -225,12 +284,22 @@ def test_probe_counter_follows_plan_order_under_parallel(two_family_roster, monk
 def test_default_sections_give_byte_identical_output(tmp_path):
     roster = __import__("earnedroute.roster", fromlist=["load_roster"]).load_roster(ROSTER_YAML)
     full = yaml.safe_load(POLICY_YAML.read_text())
-    bare = {k: v for k, v in full.items() if k not in ("routing", "lessons", "serve", "parallel", "precheck",
-                                                         "roles", "plan_verifier", "effort", "risk")}
+    bare = {
+        k: v
+        for k, v in full.items()
+        if k not in ("routing", "lessons", "serve", "parallel", "precheck", "roles", "plan_verifier", "effort", "risk")
+    }
     outputs = []
     for data in (full, bare):
-        orch = Orchestrator(roster, {"mock": MockProvider()}, memory=Memory(), policy=Policy.from_dict(data),
-                            approval=approve_all, sleep=lambda s: None, runs_dir=tmp_path / "runs")
+        orch = Orchestrator(
+            roster,
+            {"mock": MockProvider()},
+            memory=Memory(),
+            policy=Policy.from_dict(data),
+            approval=approve_all,
+            sleep=lambda s: None,
+            runs_dir=tmp_path / "runs",
+        )
         outputs.append(format_run_summary(orch.run(load_job(SAMPLE_JOB), run_id="same"), "mock"))
     assert outputs[0] == outputs[1]
 
@@ -243,8 +312,9 @@ def test_simple_job_still_runs_sequentially(two_family_roster):
 @pytest.mark.parametrize("workers", [1, 2])
 def test_failing_lesson_hook_keeps_the_subtask_record(two_family_roster, workers):
     memory = Memory()
-    policy = Policy.from_dict({"actions": {"generate": "auto"}, "parallel": {"max_workers": workers},
-                               "lessons": {"enabled": True}})
+    policy = Policy.from_dict(
+        {"actions": {"generate": "auto"}, "parallel": {"max_workers": workers}, "lessons": {"enabled": True}}
+    )
     orch = make(two_family_roster, policy, memory)
 
     def broken(*args, **kwargs):
@@ -260,8 +330,7 @@ def test_failing_lesson_hook_keeps_the_subtask_record(two_family_roster, workers
 
 
 def test_summary_shows_new_fields_only_when_present(two_family_roster):
-    plain = make(two_family_roster, Policy.from_dict({"actions": {"generate": "auto"}}), Memory()).run(
-        _independent(1))
+    plain = make(two_family_roster, Policy.from_dict({"actions": {"generate": "auto"}}), Memory()).run(_independent(1))
     text = format_run_summary(plain, "mock")
     assert "Resumed:" not in text and "Evidence:" not in text and "checks " not in text and "lessons " not in text
     plain.resumed, plain.evidence = True, "current"
@@ -291,15 +360,22 @@ def test_parallel_stop_mid_subtask_drops_its_copy_and_resume_restarts_it(two_fam
                 raise KeyboardInterrupt
             return super().complete(request)
 
-    job = Job(name="ws", goal="", subtasks=(
-        Subtask("a", "Make check.py pass.", "coding", route="a-small", done_criteria=(CRITERION,)),
-        Subtask("b", "Also make check.py pass.", "coding", route="a-small", done_criteria=(CRITERION,)),
-        Subtask("c", "Keep it passing.", "coding", done_criteria=(CRITERION,), depends_on=("a", "b"))))
-    policy = Policy.from_dict({"actions": {"generate": "auto"}, "parallel": {"max_workers": 2},
-                               "commands": {"allow": ["python3"]}})
+    job = Job(
+        name="ws",
+        goal="",
+        subtasks=(
+            Subtask("a", "Make check.py pass.", "coding", route="a-small", done_criteria=(CRITERION,)),
+            Subtask("b", "Also make check.py pass.", "coding", route="a-small", done_criteria=(CRITERION,)),
+            Subtask("c", "Keep it passing.", "coding", done_criteria=(CRITERION,), depends_on=("a", "b")),
+        ),
+    )
+    policy = Policy.from_dict(
+        {"actions": {"generate": "auto"}, "parallel": {"max_workers": 2}, "commands": {"allow": ["python3"]}}
+    )
     memory = Memory()
     stopped = make(two_family_roster, policy, memory, tmp_path, StopAfterTheFix(scenarios())).run(
-        job, workspace=ws, run_id="X1")
+        job, workspace=ws, run_id="X1"
+    )
     assert stopped.stop_reason == "interrupted" and stopped.get("a").status == "interrupted"
     assert stopped.get("c").status == "not_run"
     assert (tmp_path / "runs" / "X1" / "workspace" / "calc.py").read_text() == CALC  # half-done work dropped

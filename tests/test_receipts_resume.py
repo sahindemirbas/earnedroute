@@ -28,13 +28,24 @@ WORKER = MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed add()
 
 
 def scenarios(review=CHECKING_REVIEW, worker=WORKER):
-    return {"a-small": worker, "b-small": MockScenario(review_script=review),
-            "b-large": MockScenario(review_script=review)}
+    return {
+        "a-small": worker,
+        "b-small": MockScenario(review_script=review),
+        "b-large": MockScenario(review_script=review),
+    }
 
 
 def job(n=1, criteria=(CRITERION,)):
-    subtasks = tuple(Subtask(f"s{i}", f"Make check.py pass (step {i}).", "coding", done_criteria=criteria,
-                             depends_on=(f"s{i - 1}",) if i else ()) for i in range(n))
+    subtasks = tuple(
+        Subtask(
+            f"s{i}",
+            f"Make check.py pass (step {i}).",
+            "coding",
+            done_criteria=criteria,
+            depends_on=(f"s{i - 1}",) if i else (),
+        )
+        for i in range(n)
+    )
     return Job(name="ws-job", goal="fix calc", subtasks=subtasks)
 
 
@@ -104,8 +115,20 @@ def test_broken_chain_is_tampered(tmp_path):
     with Memory(str(tmp_path / "c.db")) as memory:
         store = ReceiptStore(memory)
         for i in range(3):
-            store.add("rx", subtask_id="s", kind="review_command", command=f"cmd {i}", state="passed", exit_code=0,
-                      reason="", output="ok", started_at=1.0, finished_at=2.0, route="b-small", tree=None)
+            store.add(
+                "rx",
+                subtask_id="s",
+                kind="review_command",
+                command=f"cmd {i}",
+                state="passed",
+                exit_code=0,
+                reason="",
+                output="ok",
+                started_at=1.0,
+                finished_at=2.0,
+                route="b-small",
+                tree=None,
+            )
         assert {r["status"] for r in store.verify("rx")} == {"valid"}
         memory.conn.execute("DELETE FROM check_receipts WHERE run_id = 'rx' AND seq = 2")
         memory.conn.commit()
@@ -125,10 +148,13 @@ def test_failed_check_grades_the_route(two_family_roster, ws, tmp_path):
     assert res.grades == {"a-small": "bad"}
 
 
-@pytest.mark.parametrize("command, state", [
-    ({"command": "curl https://example.com"}, "blocked"),
-    ({"command": "python3 -c \"import time; time.sleep(5)\"", "timeout_s": 0.3}, "not_executed"),
-])
+@pytest.mark.parametrize(
+    "command, state",
+    [
+        ({"command": "curl https://example.com"}, "blocked"),
+        ({"command": 'python3 -c "import time; time.sleep(5)"', "timeout_s": 0.3}, "not_executed"),
+    ],
+)
 def test_checks_that_could_not_run_leave_the_ledger_untouched(two_family_roster, ws, tmp_path, command, state):
     review = (tool_turn(("run_command", command)), verdict_turn())
     memory = Memory()
@@ -179,7 +205,8 @@ def _stopped_run(roster, ws, tmp_path, memory):
     # Calls are admitted on a pre-call estimate, so find the smallest budget that lets s0 finish.
     for i, factor in enumerate((1.5, 2, 3, 5, 8, 13, 21, 34, 55)):
         trial = orchestrator(roster, scenarios(), Memory(), tmp_path / "probe").run(
-            job(2), workspace=ws, run_id=f"t{i}", budget_usd=first_cost * factor)
+            job(2), workspace=ws, run_id=f"t{i}", budget_usd=first_cost * factor
+        )
         if trial.get("s0").status == "done":
             break
     orch = orchestrator(roster, scenarios(), memory, tmp_path)
@@ -207,8 +234,16 @@ def test_resume_after_budget_stop_finishes_without_rerunning_done_subtasks(two_f
 def test_resume_guards(two_family_roster, ws, tmp_path):
     memory = Memory()
     stopped = _stopped_run(two_family_roster, ws, tmp_path, memory)
-    other = make_roster(*[route(n, f, t, 0.2, 0.8, d) for n, f, t, d in (
-        ("a-small", "alpha", 1, ["coding"]), ("b-small", "beta", 1, ["review"]), ("b-large", "beta", 2, ["review"]))])
+    other = make_roster(
+        *[
+            route(n, f, t, 0.2, 0.8, d)
+            for n, f, t, d in (
+                ("a-small", "alpha", 1, ["coding"]),
+                ("b-small", "beta", 1, ["review"]),
+                ("b-large", "beta", 2, ["review"]),
+            )
+        ]
+    )
     with pytest.raises(ResumeRefused, match="roster changed"):
         orchestrator(other, scenarios(), memory, tmp_path).resume("r1")
     with pytest.raises(ResumeRefused, match="policy changed"):
@@ -219,7 +254,8 @@ def test_resume_guards(two_family_roster, ws, tmp_path):
     with pytest.raises(ResumeRefused, match="accept-workspace-changes"):
         orchestrator(two_family_roster, scenarios(), memory, tmp_path).resume("r1", budget_usd=1.0)
     result = orchestrator(two_family_roster, scenarios(), memory, tmp_path).resume(
-        "r1", budget_usd=1.0, accept_workspace_changes=True)
+        "r1", budget_usd=1.0, accept_workspace_changes=True
+    )
     assert result.status == "completed" and any("changed since the run stopped" in n for n in result.notes)
 
     with pytest.raises(ResumeRefused, match="completed"):
@@ -263,10 +299,12 @@ def test_stale_evidence_is_reported_in_the_run_result(two_family_roster, ws, tmp
 def test_old_database_opens_and_gains_the_new_tables(tmp_path):
     db = str(tmp_path / "old.db")
     conn = sqlite3.connect(db)
-    conn.executescript("CREATE TABLE runs (run_id TEXT PRIMARY KEY, job_name TEXT, mode TEXT, status TEXT, "
-                       "stop_reason TEXT, budget_usd REAL, spent_usd REAL, iterations INTEGER, started_at REAL, "
-                       "finished_at REAL);"
-                       "INSERT INTO runs VALUES ('old', 'j', 'mock', 'partial', 'budget_exhausted', 1, 1, 3, 0, 1);")
+    conn.executescript(
+        "CREATE TABLE runs (run_id TEXT PRIMARY KEY, job_name TEXT, mode TEXT, status TEXT, "
+        "stop_reason TEXT, budget_usd REAL, spent_usd REAL, iterations INTEGER, started_at REAL, "
+        "finished_at REAL);"
+        "INSERT INTO runs VALUES ('old', 'j', 'mock', 'partial', 'budget_exhausted', 1, 1, 3, 0, 1);"
+    )
     conn.close()
     with Memory(db) as memory:
         assert ReceiptStore(memory).for_run("old") == []

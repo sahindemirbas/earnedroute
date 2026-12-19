@@ -124,8 +124,9 @@ class Learner:
 
     # decision
 
-    def decide(self, selector: RouteSelector, task_type: str, bucket: str,
-               can_probe: Callable[[Route], bool]) -> Decision:
+    def decide(
+        self, selector: RouteSelector, task_type: str, bucket: str, can_probe: Callable[[Route], bool]
+    ) -> Decision:
         pin = selector.pinned(task_type)
         if pin is not None:
             return Decision(pin, "pin", f"pinned to {pin.name} for {task_type} in policy.yaml")
@@ -155,24 +156,41 @@ class Learner:
             if route.list_price >= default.list_price:
                 break
             if self.good_enough(evidence.get(route.name)):
-                return Decision(route, "learned", f"learned for {task_type}/{bucket}: "
-                                f"{evidence[route.name].text()}, cheaper than roster default {default.name}",
-                                evidence=listed)
+                return Decision(
+                    route,
+                    "learned",
+                    f"learned for {task_type}/{bucket}: "
+                    f"{evidence[route.name].text()}, cheaper than roster default {default.name}",
+                    evidence=listed,
+                )
         if mine is not None and self.proven_poor(mine):
             for route in options:
                 if route.list_price > default.list_price and self.good_enough(evidence.get(route.name)):
-                    return Decision(route, "learned", f"learned for {task_type}/{bucket}: roster default "
-                                    f"{mine.text()} is below {self.policy.min_success_bound}; "
-                                    f"{evidence[route.name].text()}", evidence=listed)
-        need = (f"need {self.policy.min_samples} outcomes and bound {self.policy.min_success_bound}")
+                    return Decision(
+                        route,
+                        "learned",
+                        f"learned for {task_type}/{bucket}: roster default "
+                        f"{mine.text()} is below {self.policy.min_success_bound}; "
+                        f"{evidence[route.name].text()}",
+                        evidence=listed,
+                    )
+        need = f"need {self.policy.min_samples} outcomes and bound {self.policy.min_success_bound}"
         seen = ", ".join(e.text() for e in sorted(evidence.values(), key=lambda e: e.route)) or "no outcomes"
-        return Decision(default, source, f"{fallback_reason}; not enough evidence in {task_type}/{bucket} "
-                        f"({seen}; {need})", evidence=listed)
+        return Decision(
+            default,
+            source,
+            f"{fallback_reason}; not enough evidence in {task_type}/{bucket} ({seen}; {need})",
+            evidence=listed,
+        )
 
-    def _too_strong_probe(self, selector: RouteSelector, task_type: str, bucket: str, base: Route,
-                          can_probe: Callable[[Route], bool]) -> Decision | None:
-        labels = [row for row in self.memory.feedback(task_type, bucket)
-                  if row["label"] == TOO_STRONG and row["route"] == base.name]
+    def _too_strong_probe(
+        self, selector: RouteSelector, task_type: str, bucket: str, base: Route, can_probe: Callable[[Route], bool]
+    ) -> Decision | None:
+        labels = [
+            row
+            for row in self.memory.feedback(task_type, bucket)
+            if row["label"] == TOO_STRONG and row["route"] == base.name
+        ]
         if not labels:
             return None
         cheaper = [r for r in selector.roster.routes if selector.usable(r) and r.list_price < base.list_price]
@@ -182,15 +200,29 @@ class Learner:
         since = max(row["outcome_seq"] for row in labels)
         if self.memory.outcomes_since(target.name, task_type, bucket, since) > 0 or not can_probe(target):
             return None
-        return Decision(target, "probe", f"probe: feedback too-strong on {base.name} for {task_type}/{bucket}; "
-                        f"trying one step cheaper {target.name} with review", probe=True)
+        return Decision(
+            target,
+            "probe",
+            f"probe: feedback too-strong on {base.name} for {task_type}/{bucket}; "
+            f"trying one step cheaper {target.name} with review",
+            probe=True,
+        )
 
-    def _probe(self, selector: RouteSelector, task_type: str, bucket: str, base: Route,
-               can_probe: Callable[[Route], bool]) -> Decision | None:
-        demoted = sorted((r for r in selector.roster.routes
-                          if selector.usable(r) and r.name != base.name and selector.demoted(r, task_type)
-                          and task_type in r.default_for and can_probe(r)),
-                         key=lambda r: (r.list_price, r.tier, r.name))
+    def _probe(
+        self, selector: RouteSelector, task_type: str, bucket: str, base: Route, can_probe: Callable[[Route], bool]
+    ) -> Decision | None:
+        demoted = sorted(
+            (
+                r
+                for r in selector.roster.routes
+                if selector.usable(r)
+                and r.name != base.name
+                and selector.demoted(r, task_type)
+                and task_type in r.default_for
+                and can_probe(r)
+            ),
+            key=lambda r: (r.list_price, r.tier, r.name),
+        )
         if not demoted:
             return None
         count = self.memory.bump_counter(f"probe:{task_type}")
@@ -198,5 +230,10 @@ class Learner:
             return None
         target = demoted[0]
         recent = " ".join(selector.ledger.recent(target.name, task_type)) if selector.ledger else ""
-        return Decision(target, "probe", f"probe: {target.name} is demoted for {task_type} (last: {recent}); "
-                        f"eligible subtask {count}, probe_every {self.policy.probe_every}, review on", probe=True)
+        return Decision(
+            target,
+            "probe",
+            f"probe: {target.name} is demoted for {task_type} (last: {recent}); "
+            f"eligible subtask {count}, probe_every {self.policy.probe_every}, review on",
+            probe=True,
+        )

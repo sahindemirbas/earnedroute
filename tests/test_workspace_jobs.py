@@ -42,9 +42,16 @@ def ws(tmp_path):
 
 def orchestrator(roster, scenarios, memory, tmp_path, policy=POLICY, events=None):
     provider = MockProvider({k: v for k, v in scenarios.items()})
-    return Orchestrator(roster, {"mock": provider}, memory=memory, policy=policy, approval=approve_all,
-                        sleep=lambda s: None, runs_dir=tmp_path / "runs",
-                        on_event=(lambda kind, data: events.append((kind, data))) if events is not None else None)
+    return Orchestrator(
+        roster,
+        {"mock": provider},
+        memory=memory,
+        policy=policy,
+        approval=approve_all,
+        sleep=lambda s: None,
+        runs_dir=tmp_path / "runs",
+        on_event=(lambda kind, data: events.append((kind, data))) if events is not None else None,
+    )
 
 
 def goal_job(**kwargs):
@@ -53,16 +60,19 @@ def goal_job(**kwargs):
 
 def run(roster, scenarios, ws, tmp_path, memory=None, job=None, **kwargs):
     memory = memory or Memory()
-    orch = orchestrator(roster, scenarios, memory, tmp_path, **{k: kwargs.pop(k) for k in ("policy", "events")
-                                                                 if k in kwargs})
+    orch = orchestrator(
+        roster, scenarios, memory, tmp_path, **{k: kwargs.pop(k) for k in ("policy", "events") if k in kwargs}
+    )
     return orch.run(job or goal_job(), workspace=ws, run_id="r1", **kwargs), memory
 
 
 def test_end_to_end_plan_work_review_pass(two_family_roster, ws, tmp_path):
     events = []
-    scenarios = {"a-small": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed add()."))),
-                 "b-small": MockScenario(review_script=CHECKING_REVIEW),
-                 "b-large": MockScenario(review_script=CHECKING_REVIEW)}
+    scenarios = {
+        "a-small": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed add()."))),
+        "b-small": MockScenario(review_script=CHECKING_REVIEW),
+        "b-large": MockScenario(review_script=CHECKING_REVIEW),
+    }
     result, memory = run(two_family_roster, scenarios, ws, tmp_path, events=events)
     assert result.status == "completed"
     assert result.planning is not None and result.planning.status == "done"
@@ -83,8 +93,10 @@ def test_end_to_end_plan_work_review_pass(two_family_roster, ws, tmp_path):
 
 
 def test_in_place_changes_the_folder(two_family_roster, ws, tmp_path):
-    scenarios = {"a-small": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed."))),
-                 "b-small": MockScenario(review_script=CHECKING_REVIEW)}
+    scenarios = {
+        "a-small": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed."))),
+        "b-small": MockScenario(review_script=CHECKING_REVIEW),
+    }
     result, _ = run(two_family_roster, scenarios, ws, tmp_path, in_place=True)
     assert result.in_place and result.workspace == str(ws.resolve())
     assert "return a + b" in (ws / "calc.py").read_text()
@@ -92,11 +104,18 @@ def test_in_place_changes_the_folder(two_family_roster, ws, tmp_path):
 
 
 def test_fail_then_revise_then_pass(two_family_roster, ws, tmp_path):
-    scenarios = {"a-small": MockScenario(agent_script=(tool_turn(WRONG_FIX), final_turn("Fixed, all good.")),
-                                         revision_script=(tool_turn(("replace_in_file", {
-                                             "path": "calc.py", "old_text": "return b - a",
-                                             "new_text": "return a + b"})), final_turn("Fixed for real."))),
-                 "b-small": MockScenario(review_script=CHECKING_REVIEW)}
+    scenarios = {
+        "a-small": MockScenario(
+            agent_script=(tool_turn(WRONG_FIX), final_turn("Fixed, all good.")),
+            revision_script=(
+                tool_turn(
+                    ("replace_in_file", {"path": "calc.py", "old_text": "return b - a", "new_text": "return a + b"})
+                ),
+                final_turn("Fixed for real."),
+            ),
+        ),
+        "b-small": MockScenario(review_script=CHECKING_REVIEW),
+    }
     result, memory = run(two_family_roster, scenarios, ws, tmp_path)
     res = result.subtasks[0]
     assert res.status == "done" and res.grades == {"a-small": "ok"}
@@ -104,12 +123,17 @@ def test_fail_then_revise_then_pass(two_family_roster, ws, tmp_path):
 
 
 def test_fail_twice_then_escalate(two_family_roster, ws, tmp_path):
-    scenarios = {"a-small": MockScenario(agent_script=(tool_turn(WRONG_FIX), final_turn("Fixed, tests pass.")),
-                                         revision_script=(tool_turn(WRONG_AGAIN), final_turn("Fixed now."))),
-                 "a-large": MockScenario(agent_script=(tool_turn(STRONG_FIX), tool_turn(RUN_CHECK),
-                                                       final_turn("Rewrote add(); check passes."))),
-                 "b-small": MockScenario(review_script=CHECKING_REVIEW),
-                 "b-large": MockScenario(review_script=CHECKING_REVIEW)}
+    scenarios = {
+        "a-small": MockScenario(
+            agent_script=(tool_turn(WRONG_FIX), final_turn("Fixed, tests pass.")),
+            revision_script=(tool_turn(WRONG_AGAIN), final_turn("Fixed now.")),
+        ),
+        "a-large": MockScenario(
+            agent_script=(tool_turn(STRONG_FIX), tool_turn(RUN_CHECK), final_turn("Rewrote add(); check passes."))
+        ),
+        "b-small": MockScenario(review_script=CHECKING_REVIEW),
+        "b-large": MockScenario(review_script=CHECKING_REVIEW),
+    }
     result, memory = run(two_family_roster, scenarios, ws, tmp_path)
     res = result.subtasks[0]
     assert result.status == "completed"
@@ -120,10 +144,16 @@ def test_fail_twice_then_escalate(two_family_roster, ws, tmp_path):
 
 
 def test_reviewer_cannot_change_the_workers_folder(two_family_roster, ws, tmp_path):
-    vandal = (tool_turn(("run_command", {"command": "python3 -c \"open('calc.py','w').write('x')\""})),
-              tool_turn(RUN_CHECK), verdict_turn())
-    scenarios = {"a-small": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed."))),
-                 "b-small": MockScenario(review_script=vandal), "b-large": MockScenario(review_script=vandal)}
+    vandal = (
+        tool_turn(("run_command", {"command": "python3 -c \"open('calc.py','w').write('x')\""})),
+        tool_turn(RUN_CHECK),
+        verdict_turn(),
+    )
+    scenarios = {
+        "a-small": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed."))),
+        "b-small": MockScenario(review_script=vandal),
+        "b-large": MockScenario(review_script=vandal),
+    }
     result, _ = run(two_family_roster, scenarios, ws, tmp_path)
     copy = tmp_path / "runs" / "r1" / "workspace"
     assert (copy / "calc.py").read_text() == "def add(a, b):\n    return a + b\n"
@@ -131,9 +161,11 @@ def test_reviewer_cannot_change_the_workers_folder(two_family_roster, ws, tmp_pa
 
 
 def test_unparseable_verdict_means_unreviewed(two_family_roster, ws, tmp_path):
-    scenarios = {"a-small": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed."))),
-                 "b-small": MockScenario(review_script=(final_turn("Looks fine to me."),)),
-                 "b-large": MockScenario(review_script=(final_turn("Looks fine to me."),))}
+    scenarios = {
+        "a-small": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed."))),
+        "b-small": MockScenario(review_script=(final_turn("Looks fine to me."),)),
+        "b-large": MockScenario(review_script=(final_turn("Looks fine to me."),)),
+    }
     result, memory = run(two_family_roster, scenarios, ws, tmp_path)
     res = result.subtasks[0]
     assert res.status == "unreviewed" and res.review_status == "unparseable_verdict"
@@ -154,8 +186,10 @@ def test_step_limit_writes_no_ledger_entry(two_family_roster, ws, tmp_path):
 def test_budget_stop_inside_agent_subtask_is_partial(two_family_roster, ws, tmp_path):
     looping = tuple(tool_turn(("list_dir", {"path": "."})) for _ in range(40))
     scenarios = {"a-small": MockScenario(agent_script=looping)}
-    subtasks = (Subtask(id="first", prompt="Write notes.", task_type="drafting", mode="call", max_tokens=100),
-                Subtask(id="second", prompt=GOAL, task_type="coding", depends_on=("first",)))
+    subtasks = (
+        Subtask(id="first", prompt="Write notes.", task_type="drafting", mode="call", max_tokens=100),
+        Subtask(id="second", prompt=GOAL, task_type="coding", depends_on=("first",)),
+    )
     job = Job(name="budget", goal="", subtasks=subtasks)
     result, _ = run(two_family_roster, scenarios, ws, tmp_path, job=job, max_iterations=8)
     assert result.status == "partial" and result.stop_reason
@@ -166,9 +200,12 @@ def test_pin_and_demotion_apply_to_agent_subtasks(two_family_roster, ws, tmp_pat
     memory = Memory()
     for _ in range(3):
         Ledger(memory).record("a-small", "coding", "bad")
-    scenarios = {"b-large": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed."))),
-                 "a-large": MockScenario(review_script=CHECKING_REVIEW, agent_script=(tool_turn(GOOD_FIX),
-                                                                                     final_turn("Fixed.")))}
+    scenarios = {
+        "b-large": MockScenario(agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed."))),
+        "a-large": MockScenario(
+            review_script=CHECKING_REVIEW, agent_script=(tool_turn(GOOD_FIX), final_turn("Fixed."))
+        ),
+    }
     result, _ = run(two_family_roster, scenarios, ws, tmp_path, memory=memory)
     assert result.subtasks[0].route != "a-small"
     pinned = dataclasses.replace(POLICY, pins={"coding": "b-large"})
@@ -178,8 +215,7 @@ def test_pin_and_demotion_apply_to_agent_subtasks(two_family_roster, ws, tmp_pat
 
 
 def test_single_call_job_unchanged(two_family_roster, tmp_path):
-    job = Job(name="plain", goal="", subtasks=(Subtask(id="s", prompt="Say hi", task_type="drafting",
-                                                       max_tokens=50),))
+    job = Job(name="plain", goal="", subtasks=(Subtask(id="s", prompt="Say hi", task_type="drafting", max_tokens=50),))
     result = orchestrator(two_family_roster, {}, Memory(), tmp_path).run(job)
     assert result.workspace is None and result.changes == []
     assert result.subtasks[0].mode == "call" and result.subtasks[0].steps == 0
@@ -188,9 +224,11 @@ def test_single_call_job_unchanged(two_family_roster, tmp_path):
 def test_job_yaml_workspace_and_mode(tmp_path):
     (tmp_path / "proj").mkdir()
     path = tmp_path / "job.yaml"
-    path.write_text("name: j\nworkspace: proj\nsubtasks:\n  - id: a\n    prompt: fix it\n    task_type: coding\n"
-                    "    done: [tests pass]\n  - id: b\n    prompt: summarise\n    task_type: drafting\n"
-                    "    mode: call\n    depends_on: [a]\n")
+    path.write_text(
+        "name: j\nworkspace: proj\nsubtasks:\n  - id: a\n    prompt: fix it\n    task_type: coding\n"
+        "    done: [tests pass]\n  - id: b\n    prompt: summarise\n    task_type: drafting\n"
+        "    mode: call\n    depends_on: [a]\n"
+    )
     job = load_job(path)
     assert job.workspace == str(tmp_path / "proj")
     assert job.subtasks[0].done_criteria == ("tests pass",) and job.subtasks[1].mode == "call"
@@ -198,8 +236,7 @@ def test_job_yaml_workspace_and_mode(tmp_path):
 
 
 def test_parse_agent_verdict_is_strict():
-    ok = {"verdict": "pass", "criteria": [{"criterion": "c", "met": True, "evidence": "ran x: exit 0"}],
-          "findings": []}
+    ok = {"verdict": "pass", "criteria": [{"criterion": "c", "met": True, "evidence": "ran x: exit 0"}], "findings": []}
     assert parse_agent_verdict(json.dumps(ok), ("c",)).passed
     mixed = dict(ok, criteria=[{"criterion": "c", "met": False, "evidence": "exit 1"}])
     verdict = parse_agent_verdict(json.dumps(mixed), ("c",))
@@ -214,8 +251,22 @@ def test_cli_run_workspace_prints_copy_and_changes(ws, tmp_path, capsys, monkeyp
     monkeypatch.chdir(tmp_path)
     job = tmp_path / "job.yaml"
     job.write_text(f"name: cli-ws\ngoal: {GOAL}\ntask_type: coding\n")
-    code = main(["run", str(job), "--mock", "--workspace", str(ws), "--yes", "--db", str(tmp_path / "m.db"),
-                 "--run-id", "c1", "--runs-dir", str(tmp_path / "runs")])
+    code = main(
+        [
+            "run",
+            str(job),
+            "--mock",
+            "--workspace",
+            str(ws),
+            "--yes",
+            "--db",
+            str(tmp_path / "m.db"),
+            "--run-id",
+            "c1",
+            "--runs-dir",
+            str(tmp_path / "runs"),
+        ]
+    )
     out = capsys.readouterr().out
     assert code == 0, out
     assert "on a working copy" in out and "Working copy:" in out and "was not changed" in out

@@ -27,15 +27,20 @@ AUTO = {"generate": "auto", "tool": "auto"}
 
 @pytest.mark.parametrize("stop, truncated", [("max_tokens", True), ("end_turn", False), (None, False)])
 def test_anthropic_truncated_flag(stop, truncated):
-    data = {"content": [{"type": "text", "text": "def f("}], "stop_reason": stop,
-            "usage": {"input_tokens": 1, "output_tokens": 10}}
+    data = {
+        "content": [{"type": "text", "text": "def f("}],
+        "stop_reason": stop,
+        "usage": {"input_tokens": 1, "output_tokens": 10},
+    }
     assert AnthropicProvider(api_key="k").parse_response(data, REQ).truncated is truncated
 
 
 @pytest.mark.parametrize("reason, truncated", [("MAX_TOKENS", True), ("STOP", False)])
 def test_gemini_truncated_flag(reason, truncated):
-    data = {"candidates": [{"content": {"parts": [{"text": "half"}]}, "finishReason": reason}],
-            "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 10}}
+    data = {
+        "candidates": [{"content": {"parts": [{"text": "half"}]}, "finishReason": reason}],
+        "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 10},
+    }
     assert GeminiProvider(api_key="k").parse_response(data, REQ).truncated is truncated
 
 
@@ -49,8 +54,10 @@ def test_gemini_truncated_with_no_content_parts():
 @pytest.mark.parametrize("cls", [OpenAIProvider, OpenAICompatibleProvider])
 @pytest.mark.parametrize("reason, truncated", [("length", True), ("stop", False)])
 def test_openai_truncated_flag(cls, reason, truncated):
-    data = {"choices": [{"message": {"content": "half"}, "finish_reason": reason}],
-            "usage": {"prompt_tokens": 1, "completion_tokens": 10}}
+    data = {
+        "choices": [{"message": {"content": "half"}, "finish_reason": reason}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 10},
+    }
     provider = cls(api_key="k", base_url="http://local.test")
     assert provider.parse_response(data, REQ).truncated is truncated
 
@@ -108,7 +115,8 @@ def test_truncation_retry_is_capped_by_policy(two_family_roster):
     assert [c.max_tokens for c in provider.calls] == [100, 150]
     at_cap = MockProvider({"a-small": MockScenario(truncate_times=10)})
     Orchestrator(two_family_roster, {"mock": at_cap}, policy=Policy(actions=AUTO, max_output_tokens=100)).run(
-        simple_job(1))
+        simple_job(1)
+    )
     assert [c.max_tokens for c in at_cap.calls] == [100]  # no room to grow, no retry
 
 
@@ -124,7 +132,8 @@ def test_truncated_plan_is_retried_then_falls_back(two_family_roster):
     provider = MockProvider({"a-large": MockScenario(truncate_below=100_000)})
     memory = Memory()
     result = Orchestrator(two_family_roster, {"mock": provider}, memory=memory).run(
-        Job(name="g", goal="Summarise a delivery.", subtasks=()))
+        Job(name="g", goal="Summarise a delivery.", subtasks=())
+    )
     assert result.plan_source == "fallback"
     plan_calls = [c.max_tokens for c in provider.calls if c.model == "a-large" and "Assignment request" in c.prompt]
     assert plan_calls == [PLAN_MAX_TOKENS, min(2 * PLAN_MAX_TOKENS, 4000)]
@@ -135,8 +144,22 @@ def test_plan_may_set_max_tokens_in_range(two_family_roster):
     selector = RouteSelector(two_family_roster)
 
     def plan(**extra):
-        return json.dumps({"subtasks": [{"id": "s", "task_type": "extraction", "route": "a-small", "brief": "b",
-                                         "reason": "r", "depends_on": [], "action": "generate", **extra}]})
+        return json.dumps(
+            {
+                "subtasks": [
+                    {
+                        "id": "s",
+                        "task_type": "extraction",
+                        "route": "a-small",
+                        "brief": "b",
+                        "reason": "r",
+                        "depends_on": [],
+                        "action": "generate",
+                        **extra,
+                    }
+                ]
+            }
+        )
 
     assert parse_assignment(plan(), selector, 8)[0].max_tokens == DEFAULT_SUBTASK_MAX_TOKENS
     assert parse_assignment(plan(max_tokens=900), selector, 8)[0].max_tokens == 900
@@ -161,7 +184,8 @@ def test_review_call_uses_the_policy_review_limit(two_family_roster):
     assert [c.max_tokens for c in provider.calls if c.model == "b-small"] == [1500]
     custom = MockProvider()
     Orchestrator(two_family_roster, {"mock": custom}, policy=Policy(actions=AUTO, review_max_tokens=900)).run(
-        simple_job(1))
+        simple_job(1)
+    )
     assert [c.max_tokens for c in custom.calls if c.model == "b-small"] == [900]
 
 

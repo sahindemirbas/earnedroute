@@ -50,8 +50,16 @@ class Ledger:
     def __init__(self, memory: Memory) -> None:
         self.memory = memory
 
-    def record(self, route: str, task_type: str, grade: str, *, run_id: str = "", subtask_id: str = "",
-               difficulty: str | None = None) -> bool:
+    def record(
+        self,
+        route: str,
+        task_type: str,
+        grade: str,
+        *,
+        run_id: str = "",
+        subtask_id: str = "",
+        difficulty: str | None = None,
+    ) -> bool:
         """Store one outcome. Returns True if this outcome newly demoted the route.
 
         difficulty is the subtask's difficulty bucket (simple, medium, complex), used by learned routing.
@@ -80,8 +88,17 @@ class Ledger:
         rows = []
         for route, task_type, counts in self.memory.outcome_counts():
             recent = tuple(self.recent(route, task_type))
-            rows.append(LedgerRow(route, task_type, counts.get(GOOD, 0), counts.get(OK, 0), counts.get(BAD, 0),
-                                  recent, is_demoted(recent)))
+            rows.append(
+                LedgerRow(
+                    route,
+                    task_type,
+                    counts.get(GOOD, 0),
+                    counts.get(OK, 0),
+                    counts.get(BAD, 0),
+                    recent,
+                    is_demoted(recent),
+                )
+            )
         return rows
 
     def reset(self, route: str | None = None, task_type: str | None = None) -> int:
@@ -92,8 +109,10 @@ class Ledger:
         lines = []
         for row in self.rows():
             flag = " DEMOTED" if row.demoted else ""
-            lines.append(f"{row.route} on {row.task_type}: good {row.good}, ok {row.ok}, bad {row.bad}, "
-                         f"last {WINDOW}: {' '.join(row.recent)}{flag}")
+            lines.append(
+                f"{row.route} on {row.task_type}: good {row.good}, ok {row.ok}, bad {row.bad}, "
+                f"last {WINDOW}: {' '.join(row.recent)}{flag}"
+            )
         return lines
 
 
@@ -104,9 +123,13 @@ def format_ledger(ledger: Ledger) -> str:
     header = f"{'Route':<22} {'Task type':<15} {'Good':>5} {'Ok':>4} {'Bad':>4}  {'Last ' + str(WINDOW):<20} Status"
     lines = [header, "-" * len(header)]
     for row in rows:
-        lines.append(f"{row.route:<22} {row.task_type:<15} {row.good:>5} {row.ok:>4} {row.bad:>4}  "
-                     f"{' '.join(row.recent):<20} {'demoted' if row.demoted else 'active'}")
+        lines.append(
+            f"{row.route:<22} {row.task_type:<15} {row.good:>5} {row.ok:>4} {row.bad:>4}  "
+            f"{' '.join(row.recent):<20} {'demoted' if row.demoted else 'active'}"
+        )
     lines.append("")
-    lines.append(f"Rule: a route is demoted for a task type when at least {DEMOTE_BAD} of its last "
-                 f"{WINDOW} outcomes there are bad.")
+    lines.append(
+        f"Rule: a route is demoted for a task type when at least {DEMOTE_BAD} of its last "
+        f"{WINDOW} outcomes there are bad."
+    )
     return "\n".join(lines)

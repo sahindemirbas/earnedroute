@@ -29,28 +29,70 @@ def seed(db, run_id="job-1"):
     """A finished mock run with a subtask, audit events, a receipt and a lesson, holding hostile values."""
     with Memory(db) as memory:
         memory.start_run(run_id, "demo job", 0.5, "mock")
-        memory.audit(run_id, "assigned", "s1", task_type="coding", route="small", assigned_by="ledger",
-                     reason=f"cheapest route {SCRIPT}", difficulty="hard", difficulty_score=4,
-                     difficulty_signals=["long brief"], probe=True, evidence={"good": 2})
-        memory.audit(run_id, "risk_assessed", "s1", risk="high", source="policy", reason="touches auth",
-                     review_depth="full", security=True)
+        memory.audit(
+            run_id,
+            "assigned",
+            "s1",
+            task_type="coding",
+            route="small",
+            assigned_by="ledger",
+            reason=f"cheapest route {SCRIPT}",
+            difficulty="hard",
+            difficulty_score=4,
+            difficulty_signals=["long brief"],
+            probe=True,
+            evidence={"good": 2},
+        )
+        memory.audit(
+            run_id,
+            "risk_assessed",
+            "s1",
+            risk="high",
+            source="policy",
+            reason="touches auth",
+            review_depth="full",
+            security=True,
+        )
         memory.audit(run_id, "review", "s1", reviewer="large", verdict="reject", notes=f"leaked {KEY_LIKE}")
         memory.audit(run_id, "escalated", "s1", from_route="small", to_route="large", reason="rejected")
-        memory.audit(run_id, "plan_verdict", "_plan", round=1, verifier="large", verdict="ready", parsed=True,
-                     notes="fine")
+        memory.audit(
+            run_id, "plan_verdict", "_plan", round=1, verifier="large", verdict="ready", parsed=True, notes="fine"
+        )
         memory.audit(run_id, "merge_conflict", "s2", files=["app.py"])
-        memory.record_subtask(run_id, {"subtask_id": "s1", "task_type": "coding", "status": "completed",
-                                       "route": "large", "reviewer": "large", "review_status": "approved",
-                                       "cost_usd": 0.01, "calls": 3, "output": "SECRET OUTPUT TEXT",
-                                       "error": SCRIPT})
+        memory.record_subtask(
+            run_id,
+            {
+                "subtask_id": "s1",
+                "task_type": "coding",
+                "status": "completed",
+                "route": "large",
+                "reviewer": "large",
+                "review_status": "approved",
+                "cost_usd": 0.01,
+                "calls": 3,
+                "output": "SECRET OUTPUT TEXT",
+                "error": SCRIPT,
+            },
+        )
         memory.add_outcome("small", "coding", "bad", run_id, "s1", difficulty="hard")
         memory.add_outcome("large", "coding", "good", run_id, "s1", difficulty="hard")
         memory.add_feedback(run_id, "s1", "large", "coding", "hard", "good", f"note {SCRIPT}")
         memory.finish_run(run_id, "completed", 0.01, 3, "done")
         load_or_create_key(key_path_for(str(db)))
-        ReceiptStore(memory).add(run_id, subtask_id="s1", kind="command", command=f"pytest {SCRIPT}",
-                                 state=PASSED, exit_code=0, reason="", output="", started_at=1.0,
-                                 finished_at=2.0, route="large", tree=None)
+        ReceiptStore(memory).add(
+            run_id,
+            subtask_id="s1",
+            kind="command",
+            command=f"pytest {SCRIPT}",
+            state=PASSED,
+            exit_code=0,
+            reason="",
+            output="",
+            started_at=1.0,
+            finished_at=2.0,
+            route="large",
+            tree=None,
+        )
         store = LessonStore.for_memory(memory)
         lesson_id, _ = store.add_candidate("coding", "Run the tests first.", source="review")
         store.set_status(lesson_id, APPROVED)
@@ -71,16 +113,26 @@ class Serve:
     def __init__(self, tmp_path, token=None, env=None):
         self.db = tmp_path / "serve.db"
         self.provider = Scripted()
-        self.proxy = Proxy(roster(), {"mock": self.provider}, policy=Policy(), config=ServeConfig(),
-                           db_path=self.db, budget_usd=1.0, mode="mock", sleep=lambda s: None, env=env or {})
+        self.proxy = Proxy(
+            roster(),
+            {"mock": self.provider},
+            policy=Policy(),
+            config=ServeConfig(),
+            db_path=self.db,
+            budget_usd=1.0,
+            mode="mock",
+            sleep=lambda s: None,
+            env=env or {},
+        )
         self.httpd = make_server(self.proxy, "127.0.0.1", 0, token=token, quiet=True)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, args=(0.05,), daemon=True).start()
 
     def chat(self, content="Hello", headers=None):
         body = json.dumps({"model": "earnedroute/auto", "messages": [{"role": "user", "content": content}]})
-        return get(self.port, "/v1/chat/completions", "POST", {"content-type": "application/json",
-                                                              **(headers or {})}, body)
+        return get(
+            self.port, "/v1/chat/completions", "POST", {"content-type": "application/json", **(headers or {})}, body
+        )
 
     def close(self):
         self.httpd.shutdown()

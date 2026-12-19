@@ -36,23 +36,34 @@ def body(request):
 
 def test_anthropic_mapping():
     seen = []
-    reply = {"model": "model-x", "content": [{"type": "text", "text": "Hi there"}],
-             "usage": {"input_tokens": 11, "output_tokens": 3}}
+    reply = {
+        "model": "model-x",
+        "content": [{"type": "text", "text": "Hi there"}],
+        "usage": {"input_tokens": 11, "output_tokens": 3},
+    }
     p = AnthropicProvider(api_key="test-key", client=client_for(lambda r: httpx.Response(200, json=reply), seen))
     resp = p.complete(REQ)
     req = seen[0]
     assert str(req.url) == "https://api.anthropic.com/v1/messages"
     assert req.headers["x-api-key"] == "test-key"
     assert req.headers["anthropic-version"] == "2023-06-01"
-    assert body(req) == {"model": "model-x", "max_tokens": 64, "system": "Be brief", "temperature": 0.2,
-                         "messages": [{"role": "user", "content": "Hello"}]}
+    assert body(req) == {
+        "model": "model-x",
+        "max_tokens": 64,
+        "system": "Be brief",
+        "temperature": 0.2,
+        "messages": [{"role": "user", "content": "Hello"}],
+    }
     assert (resp.text, resp.input_tokens, resp.output_tokens) == ("Hi there", 11, 3)
 
 
 def test_openai_mapping():
     seen = []
-    reply = {"model": "model-x", "choices": [{"message": {"role": "assistant", "content": "Yo"}}],
-             "usage": {"prompt_tokens": 9, "completion_tokens": 2}}
+    reply = {
+        "model": "model-x",
+        "choices": [{"message": {"role": "assistant", "content": "Yo"}}],
+        "usage": {"prompt_tokens": 9, "completion_tokens": 2},
+    }
     p = OpenAIProvider(api_key="test-key", client=client_for(lambda r: httpx.Response(200, json=reply), seen))
     resp = p.complete(REQ)
     req = seen[0]
@@ -66,8 +77,11 @@ def test_openai_mapping():
 
 def test_gemini_mapping():
     seen = []
-    reply = {"modelVersion": "model-x", "candidates": [{"content": {"parts": [{"text": "A"}, {"text": "B"}]}}],
-             "usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 4, "thoughtsTokenCount": 5}}
+    reply = {
+        "modelVersion": "model-x",
+        "candidates": [{"content": {"parts": [{"text": "A"}, {"text": "B"}]}}],
+        "usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 4, "thoughtsTokenCount": 5},
+    }
     p = GeminiProvider(api_key="test-key", client=client_for(lambda r: httpx.Response(200, json=reply), seen))
     resp = p.complete(REQ)
     req = seen[0]
@@ -82,11 +96,14 @@ def test_gemini_mapping():
 
 def test_gemini_vertex_base_url_is_used_as_given():
     seen = []
-    reply = {"candidates": [{"content": {"parts": [{"text": "A"}]}}],
-             "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1}}
+    reply = {
+        "candidates": [{"content": {"parts": [{"text": "A"}]}}],
+        "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1},
+    }
     base = "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/google/"
-    p = GeminiProvider(api_key="test-key", base_url=base,
-                       client=client_for(lambda r: httpx.Response(200, json=reply), seen))
+    p = GeminiProvider(
+        api_key="test-key", base_url=base, client=client_for(lambda r: httpx.Response(200, json=reply), seen)
+    )
     p.complete(REQ)
     assert str(seen[0].url) == (
         "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global"
@@ -98,8 +115,12 @@ def test_gemini_vertex_base_url_is_used_as_given():
 def test_ollama_mapping(monkeypatch):
     monkeypatch.setenv("OLLAMA_HOST", "localhost:9999")
     seen = []
-    reply = {"model": "model-x", "message": {"role": "assistant", "content": "local"},
-             "prompt_eval_count": 6, "eval_count": 8}
+    reply = {
+        "model": "model-x",
+        "message": {"role": "assistant", "content": "local"},
+        "prompt_eval_count": 6,
+        "eval_count": 8,
+    }
     p = OllamaProvider(client=client_for(lambda r: httpx.Response(200, json=reply), seen))
     resp = p.complete(REQ)
     req = seen[0]

@@ -29,8 +29,19 @@ from .workcopy import check_reviewer_path
 
 TOOL_TASK_TYPE = "tool"
 PLAN_MARKER = "earnedroute-assignment-request/v2"
-PLAN_FIELDS = ("id", "task_type", "route", "brief", "reason", "depends_on", "action", "max_tokens", "mode",
-               "risk", "security")
+PLAN_FIELDS = (
+    "id",
+    "task_type",
+    "route",
+    "brief",
+    "reason",
+    "depends_on",
+    "action",
+    "max_tokens",
+    "mode",
+    "risk",
+    "security",
+)
 BRIEF_FIELDS = ("goal", "context", "done_criteria")
 AGENT_MODE = "agent"  # the worker is a tool-using agent in the job's workspace
 CALL_MODE = "call"  # the worker is one model call that returns text
@@ -240,8 +251,9 @@ def parse_job(data: Any, base_dir: str | Path | None = None) -> Job:
     return Job(
         name=name,
         goal=goal,
-        subtasks=tuple(_parse_subtask(entry, i, None if base_dir is None else Path(base_dir))
-                       for i, entry in enumerate(raw)),
+        subtasks=tuple(
+            _parse_subtask(entry, i, None if base_dir is None else Path(base_dir)) for i, entry in enumerate(raw)
+        ),
         budget_usd=None if budget is None else float(budget),
         max_iterations=max_iter,
         documents=_parse_documents(data.get("documents"), None if base_dir is None else Path(base_dir)),
@@ -319,8 +331,10 @@ def roster_lines(selector: RouteSelector) -> list[str]:
             continue
         demoted = sorted(t for t in demotions.get(route.name, set()) if selector.pins.get(t) != route.name)
         lines.append(f"Route: {route.name}")
-        lines.append(f"  family: {route.family}; tier: {route.tier}; price in/out per Mtok: "
-                     f"{route.input_cost_per_mtok:.2f}/{route.output_cost_per_mtok:.2f}")
+        lines.append(
+            f"  family: {route.family}; tier: {route.tier}; price in/out per Mtok: "
+            f"{route.input_cost_per_mtok:.2f}/{route.output_cost_per_mtok:.2f}"
+        )
         lines.append(f"  default for: {', '.join(route.default_for) or 'none'}")
         lines.append(f"  demoted for: {', '.join(demoted) or 'none'}")
         learner = getattr(selector, "learner", None)
@@ -331,9 +345,14 @@ def roster_lines(selector: RouteSelector) -> list[str]:
     return lines
 
 
-def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int,
-                            allowed_actions: Iterable[str] = ("generate",),
-                            workspace_listing: str | None = None, ask_risk: bool = False) -> str:
+def build_assignment_prompt(
+    job: Job,
+    selector: RouteSelector,
+    max_subtasks: int,
+    allowed_actions: Iterable[str] = ("generate",),
+    workspace_listing: str | None = None,
+    ask_risk: bool = False,
+) -> str:
     task_types = list(selector.roster.task_types)
     actions = sorted(set(allowed_actions) | {"generate"})
     lines = [
@@ -373,15 +392,19 @@ def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int
         lines[lines.index("Return only a JSON object of this form, with no text before or after it:") + 1] = (
             '{"subtasks": [{"id": "fix_bug", "task_type": "coding", "route": "route-name", "mode": "agent", '
             '"brief": {"goal": "...", "context": "...", "done_criteria": ["..."]}, "reason": "one line", '
-            '"depends_on": []}]}')
+            '"depends_on": []}]}'
+        )
     if ask_risk:
-        lines.append("Optional fields per subtask: risk ('low', 'medium' or 'high': how much harm a wrong result "
-                     "would do; review depth follows it) and security (true when the step touches authentication, "
-                     "secrets, permissions, command execution or file handling; a security reviewer then checks "
-                     "it too).")
+        lines.append(
+            "Optional fields per subtask: risk ('low', 'medium' or 'high': how much harm a wrong result "
+            "would do; review depth follows it) and security (true when the step touches authentication, "
+            "secrets, permissions, command execution or file handling; a security reviewer then checks "
+            "it too)."
+        )
     if selector.pins:
-        lines.append("Pinned by the user (use these): "
-                     + ", ".join(f"{t} = {r}" for t, r in sorted(selector.pins.items())))
+        lines.append(
+            "Pinned by the user (use these): " + ", ".join(f"{t} = {r}" for t, r in sorted(selector.pins.items()))
+        )
     lines += ["", "Roster:", *roster_lines(selector)]
     if selector.ledger is not None:
         summary = selector.ledger.summary_lines()
@@ -389,8 +412,10 @@ def build_assignment_prompt(job: Job, selector: RouteSelector, max_subtasks: int
     lines += ["", f"Goal: {' '.join(job.goal.split())}"]
     if job.documents:
         lines.append("")
-        lines.append(f"Input documents (subtasks without dependencies receive the first {DOCUMENT_CONTEXT_CHARS} "
-                     "characters of each):")
+        lines.append(
+            f"Input documents (subtasks without dependencies receive the first {DOCUMENT_CONTEXT_CHARS} "
+            "characters of each):"
+        )
         for doc in job.documents:
             lines.append(f"[{doc.name}]\n{doc.content[:DOCUMENT_PREVIEW_CHARS]}")
     if workspace_listing is not None:
@@ -461,15 +486,24 @@ def _parse_brief(brief: Any, where: str, errors: list[str]) -> tuple[str, str, t
     if not isinstance(context, str):
         errors.append(f"{where}: brief.context must be a string")
         context = ""
-    if (not isinstance(done, list) or not done or len(done) > MAX_DONE_CRITERIA
-            or not all(isinstance(c, str) and c.strip() for c in done)):
+    if (
+        not isinstance(done, list)
+        or not done
+        or len(done) > MAX_DONE_CRITERIA
+        or not all(isinstance(c, str) and c.strip() for c in done)
+    ):
         errors.append(f"{where}: brief.done_criteria must be a list of 1 to {MAX_DONE_CRITERIA} non-empty strings")
         done = []
     return goal, context, tuple(" ".join(c.split()) for c in done)
 
 
-def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int,
-                     allowed_actions: Iterable[str] = ("generate",), workspace: bool = False) -> list[Subtask]:
+def parse_assignment(
+    text: str,
+    selector: RouteSelector,
+    max_subtasks: int,
+    allowed_actions: Iterable[str] = ("generate",),
+    workspace: bool = False,
+) -> list[Subtask]:
     """Strictly validate the orchestrator's JSON plan and return it in dependency order.
 
     Actions are limited to `allowed_actions` (generate plus the actions declared
@@ -531,10 +565,12 @@ def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int,
             errors.append(f"{where}: action {action!r} is not one of {sorted(allowed)}")
             action = "generate"
         max_tokens = entry.get("max_tokens", DEFAULT_SUBTASK_MAX_TOKENS)
-        if (isinstance(max_tokens, bool) or not isinstance(max_tokens, int)
-                or not PLAN_MIN_MAX_TOKENS <= max_tokens <= PLAN_MAX_MAX_TOKENS):
-            errors.append(f"{where}: max_tokens must be an integer from {PLAN_MIN_MAX_TOKENS} "
-                          f"to {PLAN_MAX_MAX_TOKENS}")
+        if (
+            isinstance(max_tokens, bool)
+            or not isinstance(max_tokens, int)
+            or not PLAN_MIN_MAX_TOKENS <= max_tokens <= PLAN_MAX_MAX_TOKENS
+        ):
+            errors.append(f"{where}: max_tokens must be an integer from {PLAN_MIN_MAX_TOKENS} to {PLAN_MAX_MAX_TOKENS}")
             max_tokens = DEFAULT_SUBTASK_MAX_TOKENS
         risk, security = entry.get("risk"), entry.get("security")
         if risk is not None and risk not in LEVELS:
@@ -543,10 +579,23 @@ def parse_assignment(text: str, selector: RouteSelector, max_subtasks: int,
         if security is not None and not isinstance(security, bool):
             errors.append(f"{where}: security must be true or false")
             security = None
-        subtasks.append(Subtask(id=sid, prompt=brief, task_type=str(task_type), depends_on=tuple(deps),
-                                action=action, route=str(route), reason=" ".join(str(reason).split()),
-                                max_tokens=max_tokens, mode=mode if workspace else None,
-                                context=context, done_criteria=done, risk=risk, security=security))
+        subtasks.append(
+            Subtask(
+                id=sid,
+                prompt=brief,
+                task_type=str(task_type),
+                depends_on=tuple(deps),
+                action=action,
+                route=str(route),
+                reason=" ".join(str(reason).split()),
+                max_tokens=max_tokens,
+                mode=mode if workspace else None,
+                context=context,
+                done_criteria=done,
+                risk=risk,
+                security=security,
+            )
+        )
     if errors:
         raise PlanValidationError("; ".join(errors))
     try:
@@ -592,16 +641,27 @@ class AssignmentPlanner:
         """Ask for a plan. `revision_note` (from the plan verifier) is appended to the request."""
         if not job.goal.strip():
             raise PlanningError("the orchestrator model needs a goal")
-        original = build_assignment_prompt(job, self.selector, self.max_subtasks, self.allowed_actions,
-                                           self.workspace_listing, ask_risk=self.ask_risk) + self.notes + revision_note
+        original = (
+            build_assignment_prompt(
+                job,
+                self.selector,
+                self.max_subtasks,
+                self.allowed_actions,
+                self.workspace_listing,
+                ask_risk=self.ask_risk,
+            )
+            + self.notes
+            + revision_note
+        )
         workspace = self.workspace_listing is not None
         prompt = original
         last_error = ""
         for attempt in range(1, self.max_attempts + 1):
             reply = self.complete(prompt)
             try:
-                return parse_assignment(reply, self.selector, self.max_subtasks, self.allowed_actions,
-                                        workspace=workspace)
+                return parse_assignment(
+                    reply, self.selector, self.max_subtasks, self.allowed_actions, workspace=workspace
+                )
             except PlanValidationError as exc:
                 last_error = str(exc)
                 if self.on_rejected is not None:

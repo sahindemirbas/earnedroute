@@ -88,8 +88,14 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     job = load_job(HERE / "job.yaml")
     with Memory(str(out_dir / "demo.db")) as memory:
-        orch = Orchestrator(roster, providers, memory=memory, policy=load_policy(args.policy),
-                            approval=approval, tools=make_tools(out_dir, simulated=args.mock))
+        orch = Orchestrator(
+            roster,
+            providers,
+            memory=memory,
+            policy=load_policy(args.policy),
+            approval=approval,
+            tools=make_tools(out_dir, simulated=args.mock),
+        )
         result = orch.run(job, run_id=args.run_id)
 
     check = result.get("check_docs")

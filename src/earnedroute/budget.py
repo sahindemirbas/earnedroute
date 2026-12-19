@@ -92,7 +92,9 @@ class BudgetBreaker:
             self._reserved.pop(threading.get_ident(), None)
             self.spent_usd += cost_usd
             if self.spent_usd > self.limit_usd:
-                self.tripped = (f"budget overrun: spent {self.spent_usd:.6f} USD of {self.limit_usd:.6f} USD, "
-                                f"{self.overrun_usd:.6f} USD over the budget")
+                self.tripped = (
+                    f"budget overrun: spent {self.spent_usd:.6f} USD of {self.limit_usd:.6f} USD, "
+                    f"{self.overrun_usd:.6f} USD over the budget"
+                )
             elif self.spent_usd >= self.limit_usd and not self.tripped:
                 self.tripped = f"budget exhausted: spent {self.spent_usd:.6f} of {self.limit_usd:.6f} USD"

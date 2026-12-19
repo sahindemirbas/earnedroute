@@ -35,8 +35,13 @@ def _run_eval_module():
 
 
 def test_hard_suite_shape():
-    assert Counter(t.task_type for t in HARD) == {"coding": 8, "reasoning": 6, "extraction": 5, "drafting": 2,
-                                                  "review": 3}
+    assert Counter(t.task_type for t in HARD) == {
+        "coding": 8,
+        "reasoning": 6,
+        "extraction": 5,
+        "drafting": 2,
+        "review": 3,
+    }
     for task in HARD:
         assert task.naive, f"{task.id} needs a naive answer"
         assert task.input.isascii() and task.reference.isascii() and task.naive.isascii(), task.id
@@ -93,8 +98,9 @@ def test_suites_load_separately_and_together():
 def test_report_shows_counts_type_tables_and_honesty_notes():
     roster = load_roster(ROSTER_YAML)
     tasks = load_suite(EVALS, "hard")
-    report = run_evaluation(roster, tasks, mock_providers(roster, tasks), simulated=True, suite="hard",
-                            strategies=("cheapest", "by_role"))
+    report = run_evaluation(
+        roster, tasks, mock_providers(roster, tasks), simulated=True, suite="hard", strategies=("cheapest", "by_role")
+    )
     text = render_markdown(report)
     assert "Suite: hard" in text and "with model assistance" in text and "assumptions" in text
     assert "strongest" not in task_type_tables(report)
@@ -108,8 +114,24 @@ def test_report_shows_counts_type_tables_and_honesty_notes():
 
 def test_run_eval_strategies_limit_and_suite(tmp_path, capsys):
     module = _run_eval_module()
-    assert module.main(["--mock", "--suite", "hard", "--limit", "2", "--strategies", "cheapest,by_role",
-                        "--repeats", "3", "--out-dir", str(tmp_path)]) == 0
+    assert (
+        module.main(
+            [
+                "--mock",
+                "--suite",
+                "hard",
+                "--limit",
+                "2",
+                "--strategies",
+                "cheapest,by_role",
+                "--repeats",
+                "3",
+                "--out-dir",
+                str(tmp_path),
+            ]
+        )
+        == 0
+    )
     out = capsys.readouterr().out
     assert "2 tasks x 2 strategies x 3 repeats = 12 model calls planned" in out
     data = json.loads((tmp_path / "results_hard.json").read_text())

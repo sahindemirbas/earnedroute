@@ -14,8 +14,14 @@ def test_dashboard_demo_script_builds_database(tmp_path):
     for name in list(env):
         if name.endswith("_API_KEY"):
             env.pop(name)
-    proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "dashboard_demo.py"), "demo"],
-                          cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300)
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "dashboard_demo.py"), "demo"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
     assert proc.returncode == 0, proc.stderr
     assert "dashboard --db" in proc.stdout
     dbs = list((tmp_path / "demo").glob("*.db"))

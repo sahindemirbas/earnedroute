@@ -20,11 +20,14 @@ def test_topological_order_is_stable():
     assert [s.id for s in plan] == ["a", "c", "b"]
 
 
-@pytest.mark.parametrize("subtasks, message", [
-    ([st("a"), st("a")], "duplicate"),
-    ([st("a", ["zzz"])], "unknown"),
-    ([st("a", ["b"]), st("b", ["a"])], "cycle"),
-])
+@pytest.mark.parametrize(
+    "subtasks, message",
+    [
+        ([st("a"), st("a")], "duplicate"),
+        ([st("a", ["zzz"])], "unknown"),
+        ([st("a", ["b"]), st("b", ["a"])], "cycle"),
+    ],
+)
 def test_invalid_plans(subtasks, message):
     with pytest.raises(JobError, match=message):
         order_subtasks(subtasks)
@@ -32,8 +35,9 @@ def test_invalid_plans(subtasks, message):
 
 def test_unknown_task_type_is_rejected():
     with pytest.raises(JobError):
-        Planner(["extraction"]).plan(parse_job({"name": "x", "subtasks": [
-            {"id": "a", "task_type": "poetry", "prompt": "p"}]}))
+        Planner(["extraction"]).plan(
+            parse_job({"name": "x", "subtasks": [{"id": "a", "task_type": "poetry", "prompt": "p"}]})
+        )
 
 
 def test_parse_job_validation():

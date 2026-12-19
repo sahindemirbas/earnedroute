@@ -46,43 +46,75 @@ from earnedroute.roster import load_roster  # noqa: E402
 
 TESTS = ("run_command", {"command": "python3 -m pytest -q -p no:cacheprovider"})
 READ = ("read_file", {"path": "pantry/invoice.py"})
-PLAN = {"subtasks": [{
-    "id": "fix_invoice", "task_type": "coding", "route": "mock-small-a", "mode": "agent",
-    "reason": "cheapest route that takes coding; the reviewer will check the tests",
-    "depends_on": [],
-    "brief": {
-        "goal": "Fix the bug in the pantry package that makes the test suite fail, without changing the tests.",
-        "context": "pantry/invoice.py computes invoice totals; tests/test_pantry.py holds the tests.",
-        "done_criteria": ["python3 -m pytest -q exits 0", "no file under tests/ was changed"],
-    },
-}]}
+PLAN = {
+    "subtasks": [
+        {
+            "id": "fix_invoice",
+            "task_type": "coding",
+            "route": "mock-small-a",
+            "mode": "agent",
+            "reason": "cheapest route that takes coding; the reviewer will check the tests",
+            "depends_on": [],
+            "brief": {
+                "goal": "Fix the bug in the pantry package that makes the test suite fail, without changing the tests.",
+                "context": "pantry/invoice.py computes invoice totals; tests/test_pantry.py holds the tests.",
+                "done_criteria": ["python3 -m pytest -q exits 0", "no file under tests/ was changed"],
+            },
+        }
+    ]
+}
 REVIEW = (tool_turn(READ), tool_turn(TESTS), verdict_turn())
 SCENARIOS = {
     "mock-large-a": MockScenario(
         plan_reply=json.dumps(PLAN),
         agent_script=(
             tool_turn(READ),
-            tool_turn(("replace_in_file", {"path": "pantry/invoice.py", "old_text": "subtotal - discount_pct",
-                                           "new_text": "subtotal * (1 - discount_pct / 100)"})),
+            tool_turn(
+                (
+                    "replace_in_file",
+                    {
+                        "path": "pantry/invoice.py",
+                        "old_text": "subtotal - discount_pct",
+                        "new_text": "subtotal * (1 - discount_pct / 100)",
+                    },
+                )
+            ),
             # The escalated route inherits the workspace, so it also undoes the earlier wrong rounding edit.
-            tool_turn(("replace_in_file", {"path": "pantry/invoice.py", "old_text": "(1 + VAT_RATE), 1)",
-                                           "new_text": "(1 + VAT_RATE), 2)"})),
+            tool_turn(
+                (
+                    "replace_in_file",
+                    {"path": "pantry/invoice.py", "old_text": "(1 + VAT_RATE), 1)", "new_text": "(1 + VAT_RATE), 2)"},
+                )
+            ),
             tool_turn(TESTS),
             final_turn("discount_pct is a percentage; the discount now divides it by 100. Tests pass."),
-        )),
+        ),
+    ),
     "mock-small-a": MockScenario(
         agent_script=(
             tool_turn(READ),
-            tool_turn(("replace_in_file", {"path": "pantry/invoice.py", "old_text": "(1 + VAT_RATE), 2)",
-                                           "new_text": "(1 + VAT_RATE), 1)"})),
+            tool_turn(
+                (
+                    "replace_in_file",
+                    {"path": "pantry/invoice.py", "old_text": "(1 + VAT_RATE), 2)", "new_text": "(1 + VAT_RATE), 1)"},
+                )
+            ),
             final_turn("The total was off by a rounding step; rounded to one decimal. All tests pass now."),
         ),
         revision_script=(
-            tool_turn(("replace_in_file", {"path": "pantry/invoice.py",
-                                           "old_text": "subtotal - subtotal * discount_pct",
-                                           "new_text": "subtotal - discount_pct"})),
+            tool_turn(
+                (
+                    "replace_in_file",
+                    {
+                        "path": "pantry/invoice.py",
+                        "old_text": "subtotal - subtotal * discount_pct",
+                        "new_text": "subtotal - discount_pct",
+                    },
+                )
+            ),
             final_turn("The discount was applied twice; it is now subtracted once. Fixed."),
-        )),
+        ),
+    ),
     "mock-small-b": MockScenario(review_script=REVIEW),
     "mock-large-b": MockScenario(review_script=REVIEW),
 }
@@ -101,14 +133,22 @@ def main(argv: list[str] | None = None) -> int:
     print("runs and their results are real. Your folder examples/agent_demo/workspace is not changed.")
     print()
     with tempfile.TemporaryDirectory() as tmp, Memory() as memory:
-        orch = Orchestrator(roster, {"mock": MockProvider(SCENARIOS)}, memory=memory, policy=policy,
-                            approval=approve_all, sleep=lambda s: None, runs_dir=Path(tmp),
-                            on_event=print_run_event)
+        orch = Orchestrator(
+            roster,
+            {"mock": MockProvider(SCENARIOS)},
+            memory=memory,
+            policy=policy,
+            approval=approve_all,
+            sleep=lambda s: None,
+            runs_dir=Path(tmp),
+            on_event=print_run_event,
+        )
         result = orch.run(job, run_id=args.run_id)
         print()
         text = format_run_summary(result, "mock")
-        text = text.replace(str(Path(tmp).resolve()), "<temp>").replace(str(HERE / "workspace"),
-                                                                         "examples/agent_demo/workspace")
+        text = text.replace(str(Path(tmp).resolve()), "<temp>").replace(
+            str(HERE / "workspace"), "examples/agent_demo/workspace"
+        )
         print(re.sub(r"\n(Run id|Audit trail).*", "", text))
         print()
         print("Ledger after the run:")

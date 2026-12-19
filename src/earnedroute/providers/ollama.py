@@ -51,8 +51,13 @@ class OllamaProvider(HTTPProvider):
             if m.role == "tool":
                 messages.append({"role": "tool", "content": m.content, "tool_name": m.name or ""})
             elif m.role == "assistant" and m.tool_calls:
-                messages.append({"role": "assistant", "content": m.content, "tool_calls": [
-                    {"function": {"name": c.name, "arguments": c.arguments}} for c in m.tool_calls]})
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": m.content,
+                        "tool_calls": [{"function": {"name": c.name, "arguments": c.arguments}} for c in m.tool_calls],
+                    }
+                )
             else:
                 messages.append({"role": "assistant" if m.role == "assistant" else "user", "content": m.content})
         options: dict[str, Any] = {"num_predict": request.max_tokens}
@@ -70,20 +75,23 @@ class OllamaProvider(HTTPProvider):
         data, latency = self._post(
             f"{self.base_url}/api/chat",
             payload=self.build_payload(request),
-            headers={"content-type": "application/json"}, timeout=request.timeout_s)
+            headers={"content-type": "application/json"},
+            timeout=request.timeout_s,
+        )
         return self.parse_response(data, request, latency)
 
-    def parse_response(
-        self, data: Any, request: CompletionRequest, latency_ms: float = 0.0
-    ) -> CompletionResponse:
+    def parse_response(self, data: Any, request: CompletionRequest, latency_ms: float = 0.0) -> CompletionResponse:
         try:
             message = data["message"]
             calls = []
             for i, item in enumerate(message.get("tool_calls") or []):
                 function = item["function"]
                 args, error = parse_arguments(function.get("arguments"))
-                calls.append(ToolCall(id=str(item.get("id") or f"call_{i}"), name=str(function["name"]),
-                                      arguments=args, error=error))
+                calls.append(
+                    ToolCall(
+                        id=str(item.get("id") or f"call_{i}"), name=str(function["name"]), arguments=args, error=error
+                    )
+                )
             stop = _STOP.get(data.get("done_reason"), STOP_OTHER)
             if calls and stop == STOP_END:
                 stop = STOP_TOOL_USE

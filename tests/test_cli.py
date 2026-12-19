@@ -55,18 +55,22 @@ def test_cli_roster_check_reports_errors_and_warnings(tmp_path, capsys):
     assert main(["roster", "--check", "--roster", str(ROSTER_YAML)]) == 0
     assert "0 warning(s)" in capsys.readouterr().out
     bad = tmp_path / "roster.yaml"
-    bad.write_text("routes:\n  - name: x\n    provider: mock\n    family: a\n    tier: 1\n"
-                   "    default_for: [poetry]\n    use_for: u\n    avoid: a\n")
+    bad.write_text(
+        "routes:\n  - name: x\n    provider: mock\n    family: a\n    tier: 1\n"
+        "    default_for: [poetry]\n    use_for: u\n    avoid: a\n"
+    )
     assert main(["roster", "--check", "--roster", str(bad)]) == 4
     out = capsys.readouterr().out
     assert "unknown task type 'poetry'" in out and "missing 'pricing'" in out
     lonely = tmp_path / "lonely.yaml"
-    lonely.write_text("routes:\n  - name: x\n    provider: openai\n    model_id: m\n    family: a\n    tier: 1\n"
-                      "    default_for: [coding]\n    use_for: u\n    avoid: a\n"
-                      "    pricing: {input_per_mtok: 0, output_per_mtok: 0, verified: false}\n"
-                      "  - name: y\n    provider: openai\n    model_id: n\n    family: a\n    tier: 2\n"
-                      "    default_for: [review]\n    use_for: u\n    avoid: a\n"
-                      "    pricing: {input_per_mtok: 1, output_per_mtok: 2}\n")
+    lonely.write_text(
+        "routes:\n  - name: x\n    provider: openai\n    model_id: m\n    family: a\n    tier: 1\n"
+        "    default_for: [coding]\n    use_for: u\n    avoid: a\n"
+        "    pricing: {input_per_mtok: 0, output_per_mtok: 0, verified: false}\n"
+        "  - name: y\n    provider: openai\n    model_id: n\n    family: a\n    tier: 2\n"
+        "    default_for: [review]\n    use_for: u\n    avoid: a\n"
+        "    pricing: {input_per_mtok: 1, output_per_mtok: 2}\n"
+    )
     assert main(["roster", "--check", "--roster", str(lonely)]) == 0
     out = capsys.readouterr().out
     assert "no enabled reviewer from a different family" in out
@@ -82,8 +86,12 @@ def test_cli_smoke_mock_reports_each_route(capsys):
 def test_console_entry_point_end_to_end(tmp_path):
     exe = ROOT / ".venv" / "bin" / "earnedroute"
     cmd = [str(exe)] if exe.exists() else [sys.executable, "-m", "earnedroute.cli"]
-    proc = subprocess.run([*cmd, "run", str(SAMPLE_JOB), "--mock", "--yes", "--db", str(tmp_path / "e.db")],
-                          capture_output=True, text=True, cwd=tmp_path)
+    proc = subprocess.run(
+        [*cmd, "run", str(SAMPLE_JOB), "--mock", "--yes", "--db", str(tmp_path / "e.db")],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
     assert proc.returncode == 0, proc.stderr
 
 

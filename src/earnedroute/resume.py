@@ -88,11 +88,16 @@ def subtask_from_dict(data: dict[str, Any]) -> Subtask:
 
 def job_from_json(text: str) -> Job:
     data = json.loads(text)
-    return Job(name=data["name"], goal=data["goal"],
-               subtasks=tuple(subtask_from_dict(s) for s in data.get("subtasks") or ()),
-               budget_usd=data.get("budget_usd"), max_iterations=data.get("max_iterations"),
-               documents=tuple(Document(**d) for d in data.get("documents") or ()),
-               task_type=data.get("task_type"), workspace=data.get("workspace"))
+    return Job(
+        name=data["name"],
+        goal=data["goal"],
+        subtasks=tuple(subtask_from_dict(s) for s in data.get("subtasks") or ()),
+        budget_usd=data.get("budget_usd"),
+        max_iterations=data.get("max_iterations"),
+        documents=tuple(Document(**d) for d in data.get("documents") or ()),
+        task_type=data.get("task_type"),
+        workspace=data.get("workspace"),
+    )
 
 
 @dataclass
@@ -117,26 +122,49 @@ class RunStateStore:
         self.conn = conn
         ensure_schema(conn)
 
-    def start(self, run_id: str, job: Job, roster_hash: str, policy_hash: str, max_iterations: int | None,
-              workspace: str | None, workspace_source: str | None, in_place: bool,
-              before: dict[str, str] | None) -> None:
+    def start(
+        self,
+        run_id: str,
+        job: Job,
+        roster_hash: str,
+        policy_hash: str,
+        max_iterations: int | None,
+        workspace: str | None,
+        workspace_source: str | None,
+        in_place: bool,
+        before: dict[str, str] | None,
+    ) -> None:
         self.conn.execute(
             "INSERT OR REPLACE INTO run_state (run_id, job_json, roster_hash, policy_hash, max_iterations, workspace, "
             "workspace_source, in_place, before_json, tree_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (run_id, job_to_json(job), roster_hash, policy_hash, max_iterations, workspace, workspace_source,
-             int(in_place), json.dumps(before or {}), tree_hash(workspace) if workspace else None))
+            (
+                run_id,
+                job_to_json(job),
+                roster_hash,
+                policy_hash,
+                max_iterations,
+                workspace,
+                workspace_source,
+                int(in_place),
+                json.dumps(before or {}),
+                tree_hash(workspace) if workspace else None,
+            ),
+        )
         self.conn.commit()
 
     def save_plan(self, run_id: str, plan: list[Subtask], plan_source: str) -> None:
-        self.conn.execute("UPDATE run_state SET plan_json = ?, plan_source = ? WHERE run_id = ?",
-                          (json.dumps([asdict(s) for s in plan], default=_default), plan_source, run_id))
+        self.conn.execute(
+            "UPDATE run_state SET plan_json = ?, plan_source = ? WHERE run_id = ?",
+            (json.dumps([asdict(s) for s in plan], default=_default), plan_source, run_id),
+        )
         self.conn.commit()
 
     def finish_subtask(self, run_id: str, result: dict[str, Any], workspace: str | None) -> None:
         tree = tree_hash(workspace) if workspace else None
-        self.conn.execute("INSERT OR REPLACE INTO subtask_state (run_id, subtask_id, result_json, tree_hash) "
-                          "VALUES (?, ?, ?, ?)",
-                          (run_id, result["subtask_id"], json.dumps(result, default=_default), tree))
+        self.conn.execute(
+            "INSERT OR REPLACE INTO subtask_state (run_id, subtask_id, result_json, tree_hash) VALUES (?, ?, ?, ?)",
+            (run_id, result["subtask_id"], json.dumps(result, default=_default), tree),
+        )
         self.conn.execute("UPDATE run_state SET tree_hash = ? WHERE run_id = ?", (tree, run_id))
         self.conn.commit()
 
@@ -146,15 +174,36 @@ class RunStateStore:
             return None
         row = dict(row)  # Memory sets sqlite3.Row as the row factory
         plan = [subtask_from_dict(s) for s in json.loads(row["plan_json"])] if row["plan_json"] else None
-        results = {r[0]: json.loads(r[1]) for r in self.conn.execute(
-            "SELECT subtask_id, result_json FROM subtask_state WHERE run_id = ?", (run_id,))}
-        return RunState(run_id, job_from_json(row["job_json"]), row["roster_hash"], row["policy_hash"],
-                        row["max_iterations"], row["workspace"], row["workspace_source"], bool(row["in_place"]),
-                        json.loads(row["before_json"] or "{}"), plan, row["plan_source"], row["tree_hash"], results)
+        results = {
+            r[0]: json.loads(r[1])
+            for r in self.conn.execute("SELECT subtask_id, result_json FROM subtask_state WHERE run_id = ?", (run_id,))
+        }
+        return RunState(
+            run_id,
+            job_from_json(row["job_json"]),
+            row["roster_hash"],
+            row["policy_hash"],
+            row["max_iterations"],
+            row["workspace"],
+            row["workspace_source"],
+            bool(row["in_place"]),
+            json.loads(row["before_json"] or "{}"),
+            plan,
+            row["plan_source"],
+            row["tree_hash"],
+            results,
+        )
 
 
-def check_resumable(state: RunState | None, run: dict[str, Any] | None, *, roster_hash: str, policy_hash: str,
-                    allow_config_change: bool = False, accept_workspace_changes: bool = False) -> list[str]:
+def check_resumable(
+    state: RunState | None,
+    run: dict[str, Any] | None,
+    *,
+    roster_hash: str,
+    policy_hash: str,
+    allow_config_change: bool = False,
+    accept_workspace_changes: bool = False,
+) -> list[str]:
     """Apply the resume guards. Returns warnings to keep in the run notes; raises ResumeRefused."""
     if run is None:
         raise ResumeRefused("run not found in this database")
@@ -164,23 +213,31 @@ def check_resumable(state: RunState | None, run: dict[str, Any] | None, *, roste
         raise ResumeRefused("the run completed; there is nothing to resume")
     warnings = []
     if run["status"] == "running":  # no final record: the process was killed (SIGKILL, power loss, crash)
-        warnings.append("the earlier process did not finish cleanly (the run was still marked running); "
-                        "subtasks without a stored result restart from their beginning")
-    changed = [name for name, old, new in (("roster", state.roster_hash, roster_hash),
-                                            ("policy", state.policy_hash, policy_hash)) if old != new]
+        warnings.append(
+            "the earlier process did not finish cleanly (the run was still marked running); "
+            "subtasks without a stored result restart from their beginning"
+        )
+    changed = [
+        name
+        for name, old, new in (("roster", state.roster_hash, roster_hash), ("policy", state.policy_hash, policy_hash))
+        if old != new
+    ]
     if changed:
         what = " and ".join(changed)
         if not allow_config_change:
-            raise ResumeRefused(f"the {what} changed since the run started; use the same files, or pass "
-                                "--allow-config-change to continue with the current ones")
+            raise ResumeRefused(
+                f"the {what} changed since the run started; use the same files, or pass "
+                "--allow-config-change to continue with the current ones"
+            )
         warnings.append(f"resumed with a changed {what} (--allow-config-change)")
     if state.workspace is not None:
         if not Path(state.workspace).is_dir():
             raise ResumeRefused(f"the working copy {state.workspace} is gone; the run cannot be resumed")
         if state.tree_hash is not None and tree_hash(state.workspace) != state.tree_hash:
             if not accept_workspace_changes:
-                raise ResumeRefused(f"files in {state.workspace} changed since the last finished subtask; pass "
-                                    "--accept-workspace-changes to continue on the changed files")
-            warnings.append("resumed on a working copy that changed since the run stopped "
-                            "(--accept-workspace-changes)")
+                raise ResumeRefused(
+                    f"files in {state.workspace} changed since the last finished subtask; pass "
+                    "--accept-workspace-changes to continue on the changed files"
+                )
+            warnings.append("resumed on a working copy that changed since the run stopped (--accept-workspace-changes)")
     return warnings

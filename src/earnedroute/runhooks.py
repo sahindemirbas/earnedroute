@@ -70,8 +70,9 @@ class RunHooks:
 
     # run start and end
 
-    def _begin_run(self, run_id: str, job: Job, budget: float, mode: str, cap: int | None, breaker: Any,
-                   notes: list[str]) -> bool:
+    def _begin_run(
+        self, run_id: str, job: Job, budget: float, mode: str, cap: int | None, breaker: Any, notes: list[str]
+    ) -> bool:
         """Before the run record is written. Returns True for a resumed run (record already exists)."""
         self._plan_saved = False
         ctx = self._resume_ctx
@@ -79,23 +80,42 @@ class RunHooks:
             return False
         breaker.spent_usd = ctx.spent_usd
         breaker.iterations = ctx.iterations
-        self.memory.conn.execute("UPDATE runs SET status = 'running', budget_usd = ?, finished_at = NULL, "
-                                 "stop_reason = NULL WHERE run_id = ?", (budget, run_id))
+        self.memory.conn.execute(
+            "UPDATE runs SET status = 'running', budget_usd = ?, finished_at = NULL, "
+            "stop_reason = NULL WHERE run_id = ?",
+            (budget, run_id),
+        )
         self.memory.conn.commit()
         self._plan_saved = True
         notes.extend(ctx.warnings)
         reloaded = sorted(k for k, v in ctx.state.results.items() if self._accepted(v))
-        self._audit(run_id, "run_resumed", budget_usd=budget, spent_usd=ctx.spent_usd, iterations=ctx.iterations,
-                    max_iterations=cap, reloaded=reloaded or None, warnings=ctx.warnings or None,
-                    workspace=None if ctx.work is None else str(ctx.work.path))
+        self._audit(
+            run_id,
+            "run_resumed",
+            budget_usd=budget,
+            spent_usd=ctx.spent_usd,
+            iterations=ctx.iterations,
+            max_iterations=cap,
+            reloaded=reloaded or None,
+            warnings=ctx.warnings or None,
+            workspace=None if ctx.work is None else str(ctx.work.path),
+        )
         return True
 
     def _record_run_state(self, run_id: str, job: Job, cap: int | None) -> None:
         roster_hash, policy_hash = self.config_hashes()
         work = self._work
-        self.run_state.start(run_id, job, roster_hash, policy_hash, cap,
-                             None if work is None else str(work.path), None if work is None else str(work.source),
-                             bool(work and work.in_place), dict(work.before) if work is not None else None)
+        self.run_state.start(
+            run_id,
+            job,
+            roster_hash,
+            policy_hash,
+            cap,
+            None if work is None else str(work.path),
+            None if work is None else str(work.source),
+            bool(work and work.in_place),
+            dict(work.before) if work is not None else None,
+        )
 
     def _after_run(self, result: RunResult) -> None:
         """Attach receipts and say whether the final files are the ones the last passing check ran on."""
@@ -121,8 +141,10 @@ class RunHooks:
             result.evidence = "current"
             return
         result.evidence = "stale"
-        message = (f"files changed after the last passing check of subtask {last.subtask_id} "
-                   f"(receipt {passing[-1]['seq']}); the final files were not checked")
+        message = (
+            f"files changed after the last passing check of subtask {last.subtask_id} "
+            f"(receipt {passing[-1]['seq']}); the final files were not checked"
+        )
         result.notes.append(message)
         self._audit(result.run_id, "evidence_stale", last.subtask_id, receipt=passing[-1]["seq"])
 
@@ -132,8 +154,9 @@ class RunHooks:
     def _accepted(result: dict[str, Any]) -> bool:
         return result.get("status") in ("done", "unreviewed", PRECHECK_PASSED)
 
-    def _before_subtask(self, run_id: str, plan: list[Subtask], plan_source: str, subtask: Subtask,
-                        results: dict[str, SubtaskResult]) -> bool:
+    def _before_subtask(
+        self, run_id: str, plan: list[Subtask], plan_source: str, subtask: Subtask, results: dict[str, SubtaskResult]
+    ) -> bool:
         """Returns True when the subtask needs no worker: reloaded from a stopped run, or the pre-check passed."""
         if not self._plan_saved:
             self.run_state.save_plan(run_id, plan, plan_source)
@@ -166,15 +189,26 @@ class RunHooks:
         files = subtask.reviewer_files
         replace = path_digests(self._work.path, files) if files else None
         with throwaway_copy(self._work.path, overlay=files) as copy:
-            toolset = record_commands(build_toolset(copy, commands=self.gate.policy.commands, gate=self.gate,
-                                                    subtask_id=subtask.id, read_only=True), copy, pending,
-                                      replace=replace)
+            toolset = record_commands(
+                build_toolset(
+                    copy, commands=self.gate.policy.commands, gate=self.gate, subtask_id=subtask.id, read_only=True
+                ),
+                copy,
+                pending,
+                replace=replace,
+            )
             for command in commands:
                 toolset.execute(ToolCall(f"precheck-{subtask.id}", "run_command", {"command": command}))
         receipts = self._store_checks(run_id, subtask.id, "precheck", None, pending)
         states = [r.state for r in receipts]
-        self._audit(run_id, "precheck", subtask.id, commands=commands, states=states,
-                    reasons=[r.reason for r in receipts if r.reason] or None)
+        self._audit(
+            run_id,
+            "precheck",
+            subtask.id,
+            commands=commands,
+            states=states,
+            reasons=[r.reason for r in receipts if r.reason] or None,
+        )
         if states and all(s == PASSED for s in states):
             res.status = PRECHECK_PASSED
             res.mode = AGENT_MODE
@@ -193,24 +227,48 @@ class RunHooks:
 
     # reviewer commands
 
-    def _review_toolset(self, toolset: Any, copy: Path, pending: list[PendingCheck],
-                        replace: Mapping[str, str | None] | None = None) -> Any:
+    def _review_toolset(
+        self, toolset: Any, copy: Path, pending: list[PendingCheck], replace: Mapping[str, str | None] | None = None
+    ) -> Any:
         return record_commands(toolset, copy, pending, replace=replace)
 
-    def _store_checks(self, run_id: str, subtask_id: str, kind: str, route: str | None,
-                      pending: list[PendingCheck]) -> list[Any]:
+    def _store_checks(
+        self, run_id: str, subtask_id: str, kind: str, route: str | None, pending: list[PendingCheck]
+    ) -> list[Any]:
         out = []
         for p in pending:
-            out.append(self.receipt_store.add(
-                run_id, subtask_id=subtask_id, kind=kind, command=p.command, state=p.state, exit_code=p.exit_code,
-                reason=p.reason, output=p.output, started_at=p.started_at, finished_at=p.finished_at, route=route,
-                tree=p.tree))
-            self._audit(run_id, "check_receipt", subtask_id, kind=kind, command=p.command, state=p.state,
-                        exit_code=p.exit_code, reason=p.reason or None, receipt=out[-1].seq)
+            out.append(
+                self.receipt_store.add(
+                    run_id,
+                    subtask_id=subtask_id,
+                    kind=kind,
+                    command=p.command,
+                    state=p.state,
+                    exit_code=p.exit_code,
+                    reason=p.reason,
+                    output=p.output,
+                    started_at=p.started_at,
+                    finished_at=p.finished_at,
+                    route=route,
+                    tree=p.tree,
+                )
+            )
+            self._audit(
+                run_id,
+                "check_receipt",
+                subtask_id,
+                kind=kind,
+                command=p.command,
+                state=p.state,
+                exit_code=p.exit_code,
+                reason=p.reason or None,
+                receipt=out[-1].seq,
+            )
         return out
 
-    def _review_evidence(self, run_id: str, subtask_id: str, route: str | None, pending: list[PendingCheck],
-                         res: SubtaskResult) -> str | None:
+    def _review_evidence(
+        self, run_id: str, subtask_id: str, route: str | None, pending: list[PendingCheck], res: SubtaskResult
+    ) -> str | None:
         """Store the reviewer's checks. Returns blocked or not_executed when none of them ran but some were stopped:
         the verdict then rests on no executed check and must not grade the route either way."""
         receipts = self._store_checks(run_id, subtask_id, "review_command", route, pending)
@@ -222,20 +280,33 @@ class RunHooks:
 
     # resume
 
-    def resume(self, run_id: str, *, budget_usd: float | None = None, max_iterations: int | None = None,
-               allow_config_change: bool = False, accept_workspace_changes: bool = False) -> RunResult:
+    def resume(
+        self,
+        run_id: str,
+        *,
+        budget_usd: float | None = None,
+        max_iterations: int | None = None,
+        allow_config_change: bool = False,
+        accept_workspace_changes: bool = False,
+    ) -> RunResult:
         """Continue a run that stopped. `budget_usd` and `max_iterations` add to what the run had left."""
         state = self.run_state.load(run_id)
         run = self.memory.get_run(run_id)
         roster_hash, policy_hash = self.config_hashes()
-        warnings = check_resumable(state, run, roster_hash=roster_hash, policy_hash=policy_hash,
-                                   allow_config_change=allow_config_change,
-                                   accept_workspace_changes=accept_workspace_changes)
+        warnings = check_resumable(
+            state,
+            run,
+            roster_hash=roster_hash,
+            policy_hash=policy_hash,
+            allow_config_change=allow_config_change,
+            accept_workspace_changes=accept_workspace_changes,
+        )
         assert state is not None and run is not None
         work = None
         if state.workspace is not None:
-            work = WorkingCopy(Path(state.workspace_source or state.workspace), Path(state.workspace),
-                               state.in_place, state.before)
+            work = WorkingCopy(
+                Path(state.workspace_source or state.workspace), Path(state.workspace), state.in_place, state.before
+            )
         if budget_usd is not None and budget_usd < 0:
             raise ValueError("--budget must not be negative")
         total = float(run["budget_usd"] or 0.0) + (budget_usd or 0.0)
@@ -248,8 +319,13 @@ class RunHooks:
             job = dataclasses.replace(job, subtasks=tuple(state.plan))
         self._resume_ctx = ResumeContext(state, work, float(run["spent_usd"] or 0.0), iterations, warnings)
         try:
-            return self.run(job, budget_usd=total, max_iterations=cap, run_id=run_id,
-                            workspace=None if work is None else str(work.source), in_place=state.in_place)
+            return self.run(
+                job,
+                budget_usd=total,
+                max_iterations=cap,
+                run_id=run_id,
+                workspace=None if work is None else str(work.source),
+                in_place=state.in_place,
+            )
         finally:
             self._resume_ctx = None
-

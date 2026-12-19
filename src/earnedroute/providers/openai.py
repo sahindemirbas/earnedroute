@@ -16,8 +16,13 @@ from .base import (
     ToolCall,
 )
 
-_STOP = {"stop": STOP_END, "tool_calls": STOP_TOOL_USE, "function_call": STOP_TOOL_USE, "length": STOP_MAX_TOKENS,
-         None: STOP_END}
+_STOP = {
+    "stop": STOP_END,
+    "tool_calls": STOP_TOOL_USE,
+    "function_call": STOP_TOOL_USE,
+    "length": STOP_MAX_TOKENS,
+    None: STOP_END,
+}
 
 
 def openai_messages(request: CompletionRequest) -> list[dict[str, Any]]:
@@ -28,17 +33,30 @@ def openai_messages(request: CompletionRequest) -> list[dict[str, Any]]:
         if m.role == "tool":
             messages.append({"role": "tool", "tool_call_id": m.tool_call_id, "content": m.content})
         elif m.role == "assistant" and m.tool_calls:
-            messages.append({"role": "assistant", "content": m.content or None, "tool_calls": [
-                {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
-                for c in m.tool_calls]})
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": m.content or None,
+                    "tool_calls": [
+                        {
+                            "id": c.id,
+                            "type": "function",
+                            "function": {"name": c.name, "arguments": json.dumps(c.arguments)},
+                        }
+                        for c in m.tool_calls
+                    ],
+                }
+            )
         else:
             messages.append({"role": "assistant" if m.role == "assistant" else "user", "content": m.content})
     return messages
 
 
 def openai_tools(request: CompletionRequest) -> list[dict[str, Any]]:
-    return [{"type": "function", "function": {"name": t.name, "description": t.description,
-                                              "parameters": t.parameters}} for t in request.tools]
+    return [
+        {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}}
+        for t in request.tools
+    ]
 
 
 def parse_arguments(raw: Any) -> tuple[dict[str, Any], str | None]:
@@ -82,13 +100,14 @@ class OpenAIProvider(HTTPProvider):
             "content-type": "application/json",
         }
         data, latency = self._post(
-            f"{self.base_url}/v1/chat/completions", payload=self.build_payload(request), headers=headers,
-            timeout=request.timeout_s)
+            f"{self.base_url}/v1/chat/completions",
+            payload=self.build_payload(request),
+            headers=headers,
+            timeout=request.timeout_s,
+        )
         return self.parse_response(data, request, latency)
 
-    def parse_response(
-        self, data: Any, request: CompletionRequest, latency_ms: float = 0.0
-    ) -> CompletionResponse:
+    def parse_response(self, data: Any, request: CompletionRequest, latency_ms: float = 0.0) -> CompletionResponse:
         try:
             choice = data["choices"][0]
             message = choice["message"]
@@ -96,8 +115,11 @@ class OpenAIProvider(HTTPProvider):
             for i, item in enumerate(message.get("tool_calls") or []):
                 function = item["function"]
                 args, error = parse_arguments(function.get("arguments"))
-                calls.append(ToolCall(id=str(item.get("id") or f"call_{i}"), name=str(function["name"]),
-                                      arguments=args, error=error))
+                calls.append(
+                    ToolCall(
+                        id=str(item.get("id") or f"call_{i}"), name=str(function["name"]), arguments=args, error=error
+                    )
+                )
             usage = data.get("usage") or {}
             reason = choice.get("finish_reason")
             stop = _STOP.get(reason, STOP_OTHER)

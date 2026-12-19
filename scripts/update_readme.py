@@ -50,9 +50,20 @@ def goal_run() -> str:
     from earnedroute.cli import main
 
     with tempfile.TemporaryDirectory() as tmp:
-        return _capture(lambda: main([
-            "run", "examples/goal_only_job.yaml", "--mock", "--yes", "--run-id", RUN_ID, "--db", f"{tmp}/r.db",
-        ]))
+        return _capture(
+            lambda: main(
+                [
+                    "run",
+                    "examples/goal_only_job.yaml",
+                    "--mock",
+                    "--yes",
+                    "--run-id",
+                    RUN_ID,
+                    "--db",
+                    f"{tmp}/r.db",
+                ]
+            )
+        )
 
 
 def demo_run() -> str:
@@ -99,13 +110,17 @@ def agent_demo() -> str:
     header = index("Subtask ")
     ledger = index("Ledger after the run:")
     row = re.sub(r"\d+\.\d{6}$", "(simulated)", lines[header + 2])
-    out = (lines[plan:first_finding + 1]
-           + ["  ... revision 1 on mock-small-a, rejected again with the same evidence ..."]
-           + lines[escalated:escalated + 1]
-           + ["  ... mock-large-a fixes the bug and runs the tests ..."]
-           + lines[passed - 1:end_pass] + [""]
-           + [lines[header].replace("Cost USD", "Cost").rstrip(), lines[header + 1], row] + [""]
-           + lines[ledger:ledger + 5])
+    out = (
+        lines[plan : first_finding + 1]
+        + ["  ... revision 1 on mock-small-a, rejected again with the same evidence ..."]
+        + lines[escalated : escalated + 1]
+        + ["  ... mock-large-a fixes the bug and runs the tests ..."]
+        + lines[passed - 1 : end_pass]
+        + [""]
+        + [lines[header].replace("Cost USD", "Cost").rstrip(), lines[header + 1], row]
+        + [""]
+        + lines[ledger : ledger + 5]
+    )
     return "\n".join(line.rstrip() for line in out)
 
 

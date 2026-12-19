@@ -38,10 +38,22 @@ GOAL = Job(name="g", goal="Summarise a supplier delivery and draft a note.", sub
 
 
 def plan_json(*steps) -> str:
-    return json.dumps({"subtasks": [
-        {"id": sid, "task_type": tt, "route": rt, "brief": "Do it.", "reason": "fits", "depends_on": [],
-         "action": action} for sid, tt, rt, action in steps
-    ]})
+    return json.dumps(
+        {
+            "subtasks": [
+                {
+                    "id": sid,
+                    "task_type": tt,
+                    "route": rt,
+                    "brief": "Do it.",
+                    "reason": "fits",
+                    "depends_on": [],
+                    "action": action,
+                }
+                for sid, tt, rt, action in steps
+            ]
+        }
+    )
 
 
 class ScriptedPlanProvider(MockProvider):
@@ -55,21 +67,21 @@ class ScriptedPlanProvider(MockProvider):
         if PLAN_MARKER in request.prompt:
             self.calls.append(request)
             text = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
-            return CompletionResponse(text=text, model=request.model, input_tokens=10, output_tokens=10,
-                                      simulated=True)
+            return CompletionResponse(text=text, model=request.model, input_tokens=10, output_tokens=10, simulated=True)
         return super().complete(request)
 
 
 # 1. Ollama provider construction
 
+
 def _ollama_roster(**extra):
-    return make_roster(route("local", "llama", 1, 0, 0, ["extraction"], provider="ollama", model_id="llama3",
-                             **extra))
+    return make_roster(route("local", "llama", 1, 0, 0, ["extraction"], provider="ollama", model_id="llama3", **extra))
 
 
 def test_ollama_route_base_url_with_host_set_does_not_crash():
-    providers, skipped = build_providers(_ollama_roster(base_url="http://box:11434"),
-                                         env={"OLLAMA_HOST": "other:11434"})
+    providers, skipped = build_providers(
+        _ollama_roster(base_url="http://box:11434"), env={"OLLAMA_HOST": "other:11434"}
+    )
     assert not skipped and next(iter(providers.values())).base_url == "http://box:11434"
 
 
@@ -87,6 +99,7 @@ def test_ollama_host_without_scheme_is_normalised():
 
 # 2. Pins and actions in orchestrator plans
 
+
 def test_assignment_must_respect_pin(two_family_roster):
     sel = RouteSelector(two_family_roster, pins={"extraction": "b-small"})
     with pytest.raises(PlanValidationError, match="pinned"):
@@ -98,14 +111,19 @@ def test_assignment_rejects_undeclared_action(two_family_roster):
     sel = RouteSelector(two_family_roster)
     with pytest.raises(PlanValidationError, match="action"):
         parse_assignment(plan_json(("a", "extraction", "a-small", "wire_money")), sel, 8)
-    plan = parse_assignment(plan_json(("a", "extraction", "a-small", "publish_report")), sel, 8,
-                            allowed_actions={"generate", "publish_report"})
+    plan = parse_assignment(
+        plan_json(("a", "extraction", "a-small", "publish_report")),
+        sel,
+        8,
+        allowed_actions={"generate", "publish_report"},
+    )
     assert plan[0].action == "publish_report"
 
 
 def test_orchestrator_path_respects_pin(two_family_roster):
-    provider = ScriptedPlanProvider([plan_json(("a", "extraction", "a-small", "generate")),
-                                     plan_json(("a", "extraction", "b-small", "generate"))])
+    provider = ScriptedPlanProvider(
+        [plan_json(("a", "extraction", "a-small", "generate")), plan_json(("a", "extraction", "b-small", "generate"))]
+    )
     memory = Memory()
     policy = Policy(actions={"generate": "auto"}, pins={"extraction": "b-small"})
     result = Orchestrator(two_family_roster, {"mock": provider}, memory=memory, policy=policy).run(GOAL)
@@ -122,6 +140,7 @@ def test_orchestrator_action_needing_approval_goes_through_gate(two_family_roste
 
 
 # 3. Fallback for goal-only jobs
+
 
 def test_invalid_plans_fall_back_to_one_subtask(two_family_roster):
     memory = Memory()
@@ -149,6 +168,7 @@ def test_goal_only_fails_when_no_route_at_all():
 
 # 4. Budget
 
+
 def test_estimate_is_conservative():
     assert estimate_tokens("a" * 300) >= 100
     assert estimate_tokens("\u00e9" * 300) >= 200
@@ -167,8 +187,13 @@ class UnderReportingProvider(MockProvider):
 
     def complete(self, request):
         resp = super().complete(request)
-        return CompletionResponse(text=resp.text, model=resp.model, input_tokens=resp.input_tokens * 50,
-                                  output_tokens=resp.output_tokens, simulated=True)
+        return CompletionResponse(
+            text=resp.text,
+            model=resp.model,
+            input_tokens=resp.input_tokens * 50,
+            output_tokens=resp.output_tokens,
+            simulated=True,
+        )
 
 
 @pytest.mark.parametrize("n, status, stop", [(1, "completed", None), (3, "partial", "budget_exhausted")])
@@ -207,6 +232,7 @@ def test_budget_stops_escalation():
 
 # 5. CLI errors
 
+
 def test_malformed_policy_yaml_is_one_line_error(tmp_path, capsys):
     bad = tmp_path / "policy.yaml"
     bad.write_text("actions: [unclosed\n", encoding="utf-8")
@@ -223,6 +249,7 @@ def test_bad_db_path_is_one_line_error(tmp_path, capsys):
 
 # 6. JSON extraction
 
+
 def test_extract_json_object_with_braces_in_prose():
     text = 'Plan {draft} below. {"subtasks": [1]} Done {ok}.'
     assert extract_json_object(text) == {"subtasks": [1]}
@@ -238,6 +265,7 @@ def test_assignment_planner_tolerates_braces(two_family_roster):
 
 
 # 7. Code evaluation runner
+
 
 def test_runner_kills_process_group_on_timeout(tmp_path):
     pid_file = tmp_path / "child.pid"
@@ -274,20 +302,29 @@ def test_runner_result_is_not_mixed_with_solution_output():
 
 # 8. Document truncation is stated and recorded
 
+
 def test_document_truncation_is_stated_and_recorded(two_family_roster):
     doc = {"name": "big.txt", "content": "x" * (DOCUMENT_CONTEXT_CHARS + 50)}
-    job = parse_job({"name": "d", "goal": "Use the document.", "documents": [doc],
-                     "subtasks": [{"id": "s", "task_type": "extraction", "prompt": "Task number 1."}]})
+    job = parse_job(
+        {
+            "name": "d",
+            "goal": "Use the document.",
+            "documents": [doc],
+            "subtasks": [{"id": "s", "task_type": "extraction", "prompt": "Task number 1."}],
+        }
+    )
     prompt = build_assignment_prompt(job, RouteSelector(two_family_roster), 8)
     assert str(DOCUMENT_CONTEXT_CHARS) in prompt and "full text" not in prompt
     memory = Memory()
     result = Orchestrator(two_family_roster, {"mock": MockProvider()}, memory=memory).run(job)
     assert any("big.txt" in n and "truncated" in n for n in result.notes)
-    assert [e.data["document"] for e in memory.get_audit(result.run_id) if e.event == "document_truncated"] == \
-        ["big.txt"]
+    assert [e.data["document"] for e in memory.get_audit(result.run_id) if e.event == "document_truncated"] == [
+        "big.txt"
+    ]
 
 
 # 9. Packaged defaults from a zip install
+
 
 def test_packaged_default_works_from_a_zip(tmp_path, monkeypatch):
     archive = tmp_path / "pkg.zip"
@@ -300,6 +337,7 @@ def test_packaged_default_works_from_a_zip(tmp_path, monkeypatch):
 
 # 10. Mock review detection
 
+
 def test_mock_does_not_treat_a_task_mentioning_verdicts_as_review():
     task = "Explain when a reviewer writes VERDICT: PASS and when VERDICT: FAIL."
     reply = MockProvider().complete(CompletionRequest(model="m", prompt=task)).text
@@ -310,6 +348,7 @@ def test_mock_does_not_treat_a_task_mentioning_verdicts_as_review():
 
 # 11. Escalation after a same-tier failover
 
+
 def test_escalation_uses_the_route_that_produced_the_failed_output():
     roster = make_roster(
         route("first", "alpha", 1, 0.1, 0.1, ["extraction"], escalate_to="big-first"),
@@ -318,8 +357,9 @@ def test_escalation_uses_the_route_that_produced_the_failed_output():
         route("big-second", "alpha", 2, 1, 1, []),
         route("rev", "beta", 1, 0.1, 0.1, ["review"]),
     )
-    provider = MockProvider({"first": MockScenario(error_times=100),
-                             "second": MockScenario(wrong_answer_when="Task number")})
+    provider = MockProvider(
+        {"first": MockScenario(error_times=100), "second": MockScenario(wrong_answer_when="Task number")}
+    )
     memory = Memory()
     result = Orchestrator(roster, {"mock": provider}, memory=memory, sleep=lambda s: None).run(simple_job(1))
     res = result.subtasks[0]
@@ -330,6 +370,7 @@ def test_escalation_uses_the_route_that_produced_the_failed_output():
 
 
 # 13. CLI wording
+
 
 def test_init_in_current_folder_has_no_cd_dot(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
@@ -342,8 +383,17 @@ def test_init_in_current_folder_has_no_cd_dot(tmp_path, monkeypatch, capsys):
 
 def test_roster_check_reports_enabled_and_disabled_counts(tmp_path, capsys):
     path = tmp_path / "roster.yaml"
-    path.write_text(yaml.safe_dump({"routes": [
-        route("a", "alpha", 1, 1, 1, ["extraction"]), route("b", "beta", 1, 1, 1, ["review"]),
-        route("c", "beta", 2, 1, 1, [], enabled=False)]}), encoding="utf-8")
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "routes": [
+                    route("a", "alpha", 1, 1, 1, ["extraction"]),
+                    route("b", "beta", 1, 1, 1, ["review"]),
+                    route("c", "beta", 2, 1, 1, [], enabled=False),
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
     assert main(["roster", "--check", "--roster", str(path)]) == 0
     assert "3 routes (2 enabled, 1 disabled)" in capsys.readouterr().out

@@ -131,9 +131,11 @@ def guard_context(messages: list[Message], limit: int) -> int:
             break
         if i == 0 or m.role != "tool" or len(m.content) <= TRIMMED_RESULT_CHARS:
             continue
-        short = (m.content[:TRIMMED_RESULT_CHARS]
-                 + f"\n[older tool result shortened from {len(m.content)} characters to save context; "
-                   "call the tool again if you need it]")
+        short = (
+            m.content[:TRIMMED_RESULT_CHARS]
+            + f"\n[older tool result shortened from {len(m.content)} characters to save context; "
+            "call the tool again if you need it]"
+        )
         if len(short) >= len(m.content):
             continue
         total -= len(m.content) - len(short)
@@ -197,8 +199,15 @@ class AgentRunner:
         messages: list[Message] = [Message("user", brief.render())]
         tools = toolset.specs()
         routes = list(chain)
-        self._audit(run_id, "agent_started", subtask_id, routes=[r.name for r in routes], goal=brief.goal[:300],
-                    tools=list(toolset.names), max_steps=limits.max_steps)
+        self._audit(
+            run_id,
+            "agent_started",
+            subtask_id,
+            routes=[r.name for r in routes],
+            goal=brief.goal[:300],
+            tools=list(toolset.names),
+            max_steps=limits.max_steps,
+        )
 
         while True:
             if result.steps >= limits.max_steps:
@@ -210,8 +219,9 @@ class AgentRunner:
                 result.context_trims += trimmed
                 self._audit(run_id, "agent_context_trimmed", subtask_id, shortened=trimmed)
             try:
-                outcome = self._call_untruncated(run_id, subtask_id, routes, messages, tools, limits.max_tokens,
-                                                 breaker, result)
+                outcome = self._call_untruncated(
+                    run_id, subtask_id, routes, messages, tools, limits.max_tokens, breaker, result
+                )
             except BudgetExceeded as exc:
                 result.status, result.error = BUDGET_EXHAUSTED, str(exc)
                 break
@@ -242,51 +252,104 @@ class AgentRunner:
                 emit("tool_call", {"step": result.steps, "name": call.name, "arguments": call.arguments})
                 tool_result = toolset.execute(call)
                 preview = tool_result.text[:RESULT_PREVIEW_CHARS]
-                result.tool_calls.append(ToolCallRecord(result.steps, call.name, dict(call.arguments),
-                                                        tool_result.ok, preview))
-                self._audit(run_id, "agent_tool_call", subtask_id, step=result.steps, tool=call.name,
-                            arguments=_short_args(call.arguments), ok=tool_result.ok, result_preview=preview)
-                emit("tool_result", {"step": result.steps, "name": call.name, "ok": tool_result.ok,
-                                     "text": tool_result.text})
-                messages.append(Message("tool", tool_result.text, tool_call_id=call.id, name=call.name,
-                                        is_error=not tool_result.ok))
+                result.tool_calls.append(
+                    ToolCallRecord(result.steps, call.name, dict(call.arguments), tool_result.ok, preview)
+                )
+                self._audit(
+                    run_id,
+                    "agent_tool_call",
+                    subtask_id,
+                    step=result.steps,
+                    tool=call.name,
+                    arguments=_short_args(call.arguments),
+                    ok=tool_result.ok,
+                    result_preview=preview,
+                )
+                emit(
+                    "tool_result",
+                    {"step": result.steps, "name": call.name, "ok": tool_result.ok, "text": tool_result.text},
+                )
+                messages.append(
+                    Message("tool", tool_result.text, tool_call_id=call.id, name=call.name, is_error=not tool_result.ok)
+                )
 
         if root is not None:
             result.files_changed = diff_snapshots(before, snapshot(root))
-        self._audit(run_id, "agent_finished", subtask_id, status=result.status, steps=result.steps,
-                    model_calls=result.model_calls, tool_calls=len(result.tool_calls),
-                    files_changed=result.files_changed.to_dict(), cost_usd=result.cost_usd, route=result.route,
-                    error=result.error, report_preview=result.report[:RESULT_PREVIEW_CHARS])
+        self._audit(
+            run_id,
+            "agent_finished",
+            subtask_id,
+            status=result.status,
+            steps=result.steps,
+            model_calls=result.model_calls,
+            tool_calls=len(result.tool_calls),
+            files_changed=result.files_changed.to_dict(),
+            cost_usd=result.cost_usd,
+            route=result.route,
+            error=result.error,
+            report_preview=result.report[:RESULT_PREVIEW_CHARS],
+        )
         return result
 
     # -- model calls, with the same accounting as Orchestrator._call
     def _call_untruncated(
-        self, run_id: str, subtask_id: str, chain: list[Route], messages: list[Message],
-        tools: tuple[ToolSpec, ...], max_tokens: int, breaker: BudgetBreaker, result: AgentResult,
+        self,
+        run_id: str,
+        subtask_id: str,
+        chain: list[Route],
+        messages: list[Message],
+        tools: tuple[ToolSpec, ...],
+        max_tokens: int,
+        breaker: BudgetBreaker,
+        result: AgentResult,
     ) -> CallOutcome:
         outcome = self._call(run_id, subtask_id, chain, messages, tools, max_tokens, breaker, result)
         if not outcome.response.truncated:
             return outcome
         retry_tokens = min(max_tokens * 2, self.policy.max_output_tokens)
         retrying = retry_tokens > max_tokens
-        self._audit(run_id, "output_truncated", subtask_id, purpose=AGENT_PURPOSE, route=outcome.route.name,
-                    max_tokens=max_tokens, retry_max_tokens=retry_tokens if retrying else None)
+        self._audit(
+            run_id,
+            "output_truncated",
+            subtask_id,
+            purpose=AGENT_PURPOSE,
+            route=outcome.route.name,
+            max_tokens=max_tokens,
+            retry_max_tokens=retry_tokens if retrying else None,
+        )
         if not retrying:
             return outcome
         retried = self._call(run_id, subtask_id, [outcome.route], messages, tools, retry_tokens, breaker, result)
         if retried.response.truncated:
-            self._audit(run_id, "output_truncated", subtask_id, purpose=AGENT_PURPOSE, route=retried.route.name,
-                        max_tokens=retry_tokens, retry_max_tokens=None)
+            self._audit(
+                run_id,
+                "output_truncated",
+                subtask_id,
+                purpose=AGENT_PURPOSE,
+                route=retried.route.name,
+                max_tokens=retry_tokens,
+                retry_max_tokens=None,
+            )
         return retried
 
     def _call(
-        self, run_id: str, subtask_id: str, chain: list[Route], messages: list[Message],
-        tools: tuple[ToolSpec, ...], max_tokens: int, breaker: BudgetBreaker, result: AgentResult,
+        self,
+        run_id: str,
+        subtask_id: str,
+        chain: list[Route],
+        messages: list[Message],
+        tools: tuple[ToolSpec, ...],
+        max_tokens: int,
+        breaker: BudgetBreaker,
+        result: AgentResult,
     ) -> CallOutcome:
         conversation = tuple(messages)
         tool_text = json.dumps([asdict(t) for t in tools])
-        est_in = estimate_tokens(self.system_prompt + tool_text + "".join(
-            m.content + json.dumps([asdict(c) for c in m.tool_calls]) for m in conversation))
+        est_in = estimate_tokens(
+            self.system_prompt
+            + tool_text
+            + "".join(m.content + json.dumps([asdict(c) for c in m.tool_calls]) for m in conversation)
+        )
 
         def before_attempt(route: Route) -> None:
             breaker.check(route.estimate_cost(est_in, max_tokens))
@@ -294,13 +357,22 @@ class AgentRunner:
             result.model_calls += 1
 
         def build_request(route: Route) -> CompletionRequest:
-            return CompletionRequest(model=route.model_id, prompt="", system=self.system_prompt,
-                                     max_tokens=max_tokens, timeout_s=route.timeout_s,
-                                     messages=conversation, tools=tools,
-                                     effort=None if self.effort_for is None else self.effort_for(route))
+            return CompletionRequest(
+                model=route.model_id,
+                prompt="",
+                system=self.system_prompt,
+                max_tokens=max_tokens,
+                timeout_s=route.timeout_s,
+                messages=conversation,
+                tools=tools,
+                effort=None if self.effort_for is None else self.effort_for(route),
+            )
 
         caller = ResilientCaller(
-            self.providers, self.retry, sleep=self.sleep, rate_limiters=self.rate_limiters,
+            self.providers,
+            self.retry,
+            sleep=self.sleep,
+            rate_limiters=self.rate_limiters,
             on_attempt=lambda a: self._audit(run_id, "attempt", subtask_id, purpose=AGENT_PURPOSE, **asdict(a)),
         )
         try:
@@ -316,11 +388,23 @@ class AgentRunner:
         result.output_tokens += response.output_tokens
         result.route = outcome.route.name
         result.simulated = result.simulated or response.simulated
-        self._audit(run_id, "model_call", subtask_id, purpose=AGENT_PURPOSE, role=self.role,
-                    route=outcome.route.name, family=outcome.route.family, input_tokens=response.input_tokens,
-                    output_tokens=response.output_tokens, cost_usd=cost, latency_ms=response.latency_ms,
-                    simulated=response.simulated, spent_usd=breaker.spent_usd, tool_calls=len(response.tool_calls),
-                    stop_reason=response.stop_reason)
+        self._audit(
+            run_id,
+            "model_call",
+            subtask_id,
+            purpose=AGENT_PURPOSE,
+            role=self.role,
+            route=outcome.route.name,
+            family=outcome.route.family,
+            input_tokens=response.input_tokens,
+            output_tokens=response.output_tokens,
+            cost_usd=cost,
+            latency_ms=response.latency_ms,
+            simulated=response.simulated,
+            spent_usd=breaker.spent_usd,
+            tool_calls=len(response.tool_calls),
+            stop_reason=response.stop_reason,
+        )
         return outcome
 
 

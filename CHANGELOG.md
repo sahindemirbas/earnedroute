@@ -20,6 +20,9 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- The code base is formatted with `ruff format`, CI checks the formatting, and the dev extra pins
+  ruff to 0.17 so the check does not move with new ruff style releases. No behaviour change.
+
 - `orchestrator.py` is split into assignment, escalation, review and run type modules, with no
   behaviour change. Old import paths still work.
 

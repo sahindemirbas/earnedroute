@@ -31,8 +31,7 @@ def build(spec):
 def test_retry_backoff_without_real_sleep():
     sleeps = []
     provider = MockProvider({"first": MockScenario(timeout_times=2)})
-    caller = ResilientCaller({"mock": provider}, RetryPolicy(max_attempts=3, base_delay_s=0.5),
-                             sleep=sleeps.append)
+    caller = ResilientCaller({"mock": provider}, RetryPolicy(max_attempts=3, base_delay_s=0.5), sleep=sleeps.append)
     outcome = caller.call(chain(), build)
     assert outcome.route.name == "first"
     assert sleeps == [0.5, 1.0]
@@ -76,8 +75,9 @@ def test_auth_error_is_not_retried():
 
 
 def test_missing_provider_fails_over():
-    m = make_roster(route("live", "x", 1, 1, 1, ["review"], provider="openai"),
-                    route("mocky", "y", 1, 1, 1, ["review"]))
+    m = make_roster(
+        route("live", "x", 1, 1, 1, ["review"], provider="openai"), route("mocky", "y", 1, 1, 1, ["review"])
+    )
     caller = ResilientCaller({"mock": MockProvider()}, sleep=lambda s: None)
     outcome = caller.call([m.get("live"), m.get("mocky")], build)
     assert outcome.route.name == "mocky"

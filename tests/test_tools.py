@@ -59,8 +59,7 @@ def test_symlink_escape_is_refused(ws, tmp_path):
     assert "outside the workspace" in call(tools, "read_file", path="link.txt").text
     res = call(tools, "write_file", path="linkdir/new.txt", content="x")
     assert not res.ok and not (tmp_path / "new.txt").exists()
-    assert "outside the workspace" in call(tools, "replace_in_file", path="link.txt", old_text="o",
-                                           new_text="x").text
+    assert "outside the workspace" in call(tools, "replace_in_file", path="link.txt", old_text="o", new_text="x").text
     assert (tmp_path / "secret.txt").read_text() == "outside"
 
 
@@ -137,7 +136,7 @@ def test_run_command_policy_and_gate(ws):
     approved = build_toolset(ws, gate=ApprovalGate(Policy(), lambda a: ApprovalDecision.approve()))
     assert call(approved, "run_command", command="touch made.txt").ok and (ws / "made.txt").exists()
     assert "no approval" in call(build_toolset(ws), "run_command", command="touch y").text
-    failing = call(tools, "run_command", command=f"{PY} -c \"import sys; sys.exit(3)\"")
+    failing = call(tools, "run_command", command=f'{PY} -c "import sys; sys.exit(3)"')
     assert failing.ok and "exit code 3" in failing.text
     assert "command not found" in call(approved, "run_command", command="no-such-binary-xyz").text
     # a permissive default does not make unlisted commands run unasked; an explicit entry does
@@ -162,7 +161,7 @@ def test_env_is_scrubbed(ws, monkeypatch):
     monkeypatch.setenv("HARMLESS_SETTING", "visible")
     commands = CommandPolicy(env_allow=("HARMLESS_SETTING", "SOME_TOKEN"))
     tools = build_toolset(ws, commands=commands)
-    res = call(tools, "run_command", command=f"{PY} -c \"import os; print(sorted(os.environ.items()))\"")
+    res = call(tools, "run_command", command=f'{PY} -c "import os; print(sorted(os.environ.items()))"')
     assert res.ok
     assert "sk-fake-parent-key" not in res.text and "tok-fake" not in res.text
     assert "ANTHROPIC_API_KEY" not in res.text and "visible" in res.text
@@ -173,12 +172,14 @@ def test_env_is_scrubbed(ws, monkeypatch):
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX only")
 def test_timeout_kills_the_process_group(ws):
     # The child starts a grandchild that would write a file after 3 s; killing the group stops both.
-    script = ("import subprocess, sys, time; "
-              "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3); open(\\'late.txt\\', \\'w\\')']); "
-              "time.sleep(30)")
+    script = (
+        "import subprocess, sys, time; "
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3); open(\\'late.txt\\', \\'w\\')']); "
+        "time.sleep(30)"
+    )
     tools = build_toolset(ws, commands=CommandPolicy(timeout_s=0.5))
     start = time.monotonic()
-    res = call(tools, "run_command", command=f"{PY} -c \"{script}\"")
+    res = call(tools, "run_command", command=f'{PY} -c "{script}"')
     assert res.ok and "timed out after 0.5 s" in res.text
     assert time.monotonic() - start < 10
     time.sleep(3.5)
@@ -204,8 +205,12 @@ def test_policy_yaml_command_and_agent_sections():
     assert "run_command" not in policy.actions  # not offered to the planner as a subtask action
     assert (policy.agent.max_steps, policy.commands.timeout_s) == (20, 60.0)
     assert Policy.from_dict({}).commands == CommandPolicy()
-    for bad in ({"commands": {"allow": "python"}}, {"commands": {"allow_shell": "yes"}},
-                {"agent": {"max_steps": 0}}, {"commands": {"timeout_s": -1}}):
+    for bad in (
+        {"commands": {"allow": "python"}},
+        {"commands": {"allow_shell": "yes"}},
+        {"agent": {"max_steps": 0}},
+        {"commands": {"timeout_s": -1}},
+    ):
         with pytest.raises(PolicyError):
             Policy.from_dict(bad)
     assert isinstance(Workspace(POLICY_YAML.parent).root, type(POLICY_YAML))

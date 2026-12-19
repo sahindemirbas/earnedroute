@@ -130,8 +130,13 @@ class LessonsPolicy:
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise LessonsPolicyError(f"'lessons.{key}' must be 0 or a positive integer")
             values[key] = value
-        return cls(enabled=data.get("enabled", False), extract=extract, per_route=data.get("per_route", False),
-                   per_project=data.get("per_project", False), **values)
+        return cls(
+            enabled=data.get("enabled", False),
+            extract=extract,
+            per_route=data.get("per_route", False),
+            per_project=data.get("per_project", False),
+            **values,
+        )
 
 
 # text hygiene
@@ -188,6 +193,7 @@ def safe_lesson(text: str, known_secrets: Iterable[str] = ()) -> str:
 
 # extraction
 
+
 @dataclass
 class Rejection:
     """Reviewer notes from one rejected attempt (review, check or security review)."""
@@ -207,8 +213,13 @@ def rejections_from_audit(entries: Iterable[Any], subtask_id: str) -> list[Rejec
         if e.event == "review" and data.get("verdict") == "failed":
             criteria = [str(c.get("criterion", "")) for c in data.get("criteria") or [] if not c.get("met", True)]
             notes = data.get("notes") or "; ".join(
-                [f"{c.get('criterion')}: {c.get('evidence')}" for c in data.get("criteria") or []
-                 if not c.get("met", True)] + [str(f) for f in data.get("findings") or []])
+                [
+                    f"{c.get('criterion')}: {c.get('evidence')}"
+                    for c in data.get("criteria") or []
+                    if not c.get("met", True)
+                ]
+                + [str(f) for f in data.get("findings") or []]
+            )
             found.append(Rejection("review", str(notes), criteria))
         elif e.event == "check" and data.get("passed") is False:
             found.append(Rejection("check", f"check {data.get('check')}: {data.get('problem')}"))
@@ -240,8 +251,12 @@ def rule_lesson(task_type: str, rejection: Rejection) -> str:
 
 
 def build_extract_prompt(task_type: str, notes: str, fix: str, outcome: str) -> str:
-    return EXTRACT_TEMPLATE.format(task_type=task_type, notes=clean_text(notes, EVIDENCE_MAX_CHARS),
-                                   fix=clean_text(fix, 1500) or "(none)", outcome=outcome)
+    return EXTRACT_TEMPLATE.format(
+        task_type=task_type,
+        notes=clean_text(notes, EVIDENCE_MAX_CHARS),
+        fix=clean_text(fix, 1500) or "(none)",
+        outcome=outcome,
+    )
 
 
 def subtask_outcome(status: str, rejected: bool) -> str:
@@ -253,6 +268,7 @@ def subtask_outcome(status: str, rejected: bool) -> str:
 
 
 # storage
+
 
 @dataclass(frozen=True)
 class Lesson:
@@ -296,50 +312,80 @@ class LessonStore:
         return cls(memory.conn, getattr(memory, "_clock", time.time))
 
     def _event(self, lesson_id: int, event: str, detail: str = "") -> None:
-        self.conn.execute("INSERT INTO lesson_events (lesson_id, event, detail, ts) VALUES (?, ?, ?, ?)",
-                          (lesson_id, event, detail, self._clock()))
+        self.conn.execute(
+            "INSERT INTO lesson_events (lesson_id, event, detail, ts) VALUES (?, ?, ?, ?)",
+            (lesson_id, event, detail, self._clock()),
+        )
 
-    def add_candidate(self, task_type: str, text: str, *, route: str = "", project: str = "", source: str,
-                      run_id: str = "", subtask_id: str = "", evidence_route: str = "", notes: str = "",
-                      known_secrets: Iterable[str] = ()) -> tuple[int, bool]:
+    def add_candidate(
+        self,
+        task_type: str,
+        text: str,
+        *,
+        route: str = "",
+        project: str = "",
+        source: str,
+        run_id: str = "",
+        subtask_id: str = "",
+        evidence_route: str = "",
+        notes: str = "",
+        known_secrets: Iterable[str] = (),
+    ) -> tuple[int, bool]:
         """Record a candidate or count a repeat of an existing one. Returns (id, created)."""
         text = safe_lesson(text, known_secrets)
-        notes = clean_text(mask_secrets(clean_text(notes, 4 * EVIDENCE_MAX_CHARS), known_secrets),
-                           EVIDENCE_MAX_CHARS)
+        notes = clean_text(mask_secrets(clean_text(notes, 4 * EVIDENCE_MAX_CHARS), known_secrets), EVIDENCE_MAX_CHARS)
         norm = normalise(text)
         now = self._clock()
-        row = self.conn.execute("SELECT lesson_id FROM lessons WHERE norm = ? AND task_type = ? AND route = ? "
-                                "AND project = ?", (norm, task_type, route, project)).fetchone()
+        row = self.conn.execute(
+            "SELECT lesson_id FROM lessons WHERE norm = ? AND task_type = ? AND route = ? AND project = ?",
+            (norm, task_type, route, project),
+        ).fetchone()
         if row is not None:
             lesson_id, created = int(row[0]), False
-            self.conn.execute("UPDATE lessons SET repeats = repeats + 1, last_seen = ? WHERE lesson_id = ?",
-                              (now, lesson_id))
+            self.conn.execute(
+                "UPDATE lessons SET repeats = repeats + 1, last_seen = ? WHERE lesson_id = ?", (now, lesson_id)
+            )
             self._event(lesson_id, "repeated", f"run {run_id} subtask {subtask_id}")
         else:
             cursor = self.conn.execute(
                 "INSERT INTO lessons (status, task_type, route, project, text, norm, source, repeats, created_at, "
                 "last_seen, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
-                (PENDING, task_type, route, project, text, norm, source, now, now, now))
+                (PENDING, task_type, route, project, text, norm, source, now, now, now),
+            )
             lesson_id, created = int(cursor.lastrowid or 0), True
             self._event(lesson_id, "recorded", f"{source} extraction, run {run_id} subtask {subtask_id}")
-        self.conn.execute("INSERT INTO lesson_evidence (lesson_id, run_id, subtask_id, route, notes, ts) "
-                          "VALUES (?, ?, ?, ?, ?, ?)", (lesson_id, run_id, subtask_id, evidence_route, notes, now))
+        self.conn.execute(
+            "INSERT INTO lesson_evidence (lesson_id, run_id, subtask_id, route, notes, ts) VALUES (?, ?, ?, ?, ?, ?)",
+            (lesson_id, run_id, subtask_id, evidence_route, notes, now),
+        )
         self.conn.commit()
         return lesson_id, created
 
     def _uses(self) -> dict[int, dict[str, int]]:
         out: dict[int, dict[str, int]] = {}
         for lid, outcome, n in self.conn.execute(
-                "SELECT lesson_id, outcome, COUNT(*) FROM lesson_uses GROUP BY lesson_id, outcome"):
+            "SELECT lesson_id, outcome, COUNT(*) FROM lesson_uses GROUP BY lesson_id, outcome"
+        ):
             out.setdefault(int(lid), {})[outcome] = int(n)
         return out
 
     def _from_row(self, row: Any, uses: Mapping[int, dict[str, int]]) -> Lesson:
-        return Lesson(int(row[0]), row[1], row[2], row[3], row[4], row[5], row[6], int(row[7]), row[8], row[9],
-                      row[10], dict(uses.get(int(row[0]), {})))
+        return Lesson(
+            int(row[0]),
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            row[5],
+            row[6],
+            int(row[7]),
+            row[8],
+            row[9],
+            row[10],
+            dict(uses.get(int(row[0]), {})),
+        )
 
-    _COLUMNS = ("lesson_id, status, task_type, route, project, text, source, repeats, created_at, last_seen, "
-                "updated_at")
+    _COLUMNS = "lesson_id, status, task_type, route, project, text, source, repeats, created_at, last_seen, updated_at"
 
     def entries(self, status: str | None = None) -> list[Lesson]:
         where, params = ("WHERE status = ?", (status,)) if status else ("", ())
@@ -352,13 +398,16 @@ class LessonStore:
         return None if row is None else self._from_row(row, self._uses())
 
     def evidence(self, lesson_id: int) -> list[dict[str, Any]]:
-        rows = self.conn.execute("SELECT run_id, subtask_id, route, notes, ts FROM lesson_evidence "
-                                 "WHERE lesson_id = ? ORDER BY seq", (lesson_id,)).fetchall()
+        rows = self.conn.execute(
+            "SELECT run_id, subtask_id, route, notes, ts FROM lesson_evidence WHERE lesson_id = ? ORDER BY seq",
+            (lesson_id,),
+        ).fetchall()
         return [dict(zip(("run_id", "subtask_id", "route", "notes", "ts"), r, strict=True)) for r in rows]
 
     def events(self, lesson_id: int) -> list[dict[str, Any]]:
-        rows = self.conn.execute("SELECT event, detail, ts FROM lesson_events WHERE lesson_id = ? ORDER BY seq",
-                                 (lesson_id,)).fetchall()
+        rows = self.conn.execute(
+            "SELECT event, detail, ts FROM lesson_events WHERE lesson_id = ? ORDER BY seq", (lesson_id,)
+        ).fetchall()
         return [dict(zip(("event", "detail", "ts"), r, strict=True)) for r in rows]
 
     def set_status(self, lesson_id: int, status: str, text: str | None = None) -> bool:
@@ -369,14 +418,14 @@ class LessonStore:
         if text is not None:
             text = safe_lesson(text)
             try:
-                self.conn.execute("UPDATE lessons SET text = ?, norm = ? WHERE lesson_id = ?",
-                                  (text, normalise(text), lesson_id))
+                self.conn.execute(
+                    "UPDATE lessons SET text = ?, norm = ? WHERE lesson_id = ?", (text, normalise(text), lesson_id)
+                )
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
                 raise ValueError("a lesson with the same text and scope already exists") from exc
             self._event(lesson_id, "edited", text)
-        self.conn.execute("UPDATE lessons SET status = ?, updated_at = ? WHERE lesson_id = ?",
-                          (status, now, lesson_id))
+        self.conn.execute("UPDATE lessons SET status = ?, updated_at = ? WHERE lesson_id = ?", (status, now, lesson_id))
         self._event(lesson_id, status)
         self.conn.commit()
         return True
@@ -390,13 +439,21 @@ class LessonStore:
         self.conn.commit()
         return True
 
-    def matching(self, task_type: str, route: str = "", project: str = "", *, max_count: int = DEFAULT_MAX_INJECT,
-                 max_chars: int = DEFAULT_MAX_CHARS) -> list[Lesson]:
+    def matching(
+        self,
+        task_type: str,
+        route: str = "",
+        project: str = "",
+        *,
+        max_count: int = DEFAULT_MAX_INJECT,
+        max_chars: int = DEFAULT_MAX_CHARS,
+    ) -> list[Lesson]:
         """Approved lessons for this scope, most repeated and most recent first, within the caps."""
         rows = self.conn.execute(
             f"SELECT {self._COLUMNS} FROM lessons WHERE status = ? AND task_type = ? AND route IN ('', ?) "
             "AND project IN ('', ?) ORDER BY repeats DESC, last_seen DESC, lesson_id DESC",
-            (APPROVED, task_type, route, project)).fetchall()
+            (APPROVED, task_type, route, project),
+        ).fetchall()
         chosen, total = [], 0
         for row in rows:
             if len(chosen) >= max_count:
@@ -409,8 +466,10 @@ class LessonStore:
 
     def record_uses(self, lesson_ids: Iterable[int], run_id: str, subtask_id: str, outcome: str) -> None:
         now = self._clock()
-        self.conn.executemany("INSERT INTO lesson_uses (lesson_id, run_id, subtask_id, outcome, ts) "
-                              "VALUES (?, ?, ?, ?, ?)", [(i, run_id, subtask_id, outcome, now) for i in lesson_ids])
+        self.conn.executemany(
+            "INSERT INTO lesson_uses (lesson_id, run_id, subtask_id, outcome, ts) VALUES (?, ?, ?, ?, ?)",
+            [(i, run_id, subtask_id, outcome, now) for i in lesson_ids],
+        )
         self.conn.commit()
 
     # export and import (YAML, approved lessons only)
@@ -435,14 +494,22 @@ class LessonStore:
             raise ValueError("a lessons file must be a mapping with a 'lessons' list")
         added = updated = 0
         for n, item in enumerate(items, 1):
-            if not isinstance(item, dict) or not str(item.get("task_type") or "").strip() \
-                    or not str(item.get("text") or "").strip():
+            if (
+                not isinstance(item, dict)
+                or not str(item.get("task_type") or "").strip()
+                or not str(item.get("text") or "").strip()
+            ):
                 raise ValueError(f"lesson {n}: needs 'task_type' and 'text'")
             text_ = safe_lesson(str(item["text"]))
-            key = (normalise(text_), str(item["task_type"]), str(item.get("route") or ""),
-                   str(item.get("project") or ""))
-            row = self.conn.execute("SELECT lesson_id FROM lessons WHERE norm = ? AND task_type = ? AND route = ? "
-                                    "AND project = ?", key).fetchone()
+            key = (
+                normalise(text_),
+                str(item["task_type"]),
+                str(item.get("route") or ""),
+                str(item.get("project") or ""),
+            )
+            row = self.conn.execute(
+                "SELECT lesson_id FROM lessons WHERE norm = ? AND task_type = ? AND route = ? AND project = ?", key
+            ).fetchone()
             now = self._clock()
             if row is None:
                 repeats = item.get("repeats", 1)
@@ -450,12 +517,14 @@ class LessonStore:
                 cursor = self.conn.execute(
                     "INSERT INTO lessons (status, task_type, route, project, text, norm, source, repeats, "
                     "created_at, last_seen, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'import', ?, ?, ?, ?)",
-                    (APPROVED, key[1], key[2], key[3], text_, key[0], repeats, now, now, now))
+                    (APPROVED, key[1], key[2], key[3], text_, key[0], repeats, now, now, now),
+                )
                 self._event(int(cursor.lastrowid or 0), "imported")
                 added += 1
             else:
-                self.conn.execute("UPDATE lessons SET status = ?, updated_at = ? WHERE lesson_id = ?",
-                                  (APPROVED, now, row[0]))
+                self.conn.execute(
+                    "UPDATE lessons SET status = ?, updated_at = ? WHERE lesson_id = ?", (APPROVED, now, row[0])
+                )
                 self._event(int(row[0]), "imported", "existing lesson set to approved")
                 updated += 1
         self.conn.commit()
@@ -472,8 +541,12 @@ def render_for_planner(lessons: Iterable[Lesson]) -> str:
     lines = [f'> [L{x.lesson_id}] for {x.task_type}: "{clean_text(x.text, LESSON_MAX_CHARS)}"' for x in lessons]
     if not lines:
         return ""
-    return ("\n\n" + LESSONS_HEADING + " When you write a worker brief, you may reflect the ones that apply.\n"
-            + "\n".join(lines))
+    return (
+        "\n\n"
+        + LESSONS_HEADING
+        + " When you write a worker brief, you may reflect the ones that apply.\n"
+        + "\n".join(lines)
+    )
 
 
 class LessonKeeper:
@@ -496,12 +569,14 @@ class LessonKeeper:
         """Lesson ids and the rendered block for one worker brief (audited when not empty)."""
         if self.store is None:
             return [], ""
-        found = self.store.matching(task_type, route, self.project, max_count=self.policy.max_inject,
-                                    max_chars=self.policy.max_chars)
+        found = self.store.matching(
+            task_type, route, self.project, max_count=self.policy.max_inject, max_chars=self.policy.max_chars
+        )
         ids = [x.lesson_id for x in found]
         if ids:
-            self.memory.audit(run_id, "lessons_injected", subtask_id, purpose="worker", lessons=ids,
-                              task_type=task_type, route=route)
+            self.memory.audit(
+                run_id, "lessons_injected", subtask_id, purpose="worker", lessons=ids, task_type=task_type, route=route
+            )
         return ids, render_lessons(found)
 
     def for_planner(self, run_id: str, subtask_id: str) -> tuple[list[int], str]:
@@ -509,8 +584,10 @@ class LessonKeeper:
         if self.store is None:
             return [], ""
         chosen, total = [], 0
-        lessons = sorted((x for x in self.store.entries(APPROVED) if x.project in ("", self.project)),
-                         key=lambda x: (-x.repeats, -x.last_seen, -x.lesson_id))
+        lessons = sorted(
+            (x for x in self.store.entries(APPROVED) if x.project in ("", self.project)),
+            key=lambda x: (-x.repeats, -x.last_seen, -x.lesson_id),
+        )
         for lesson in lessons:
             if len(chosen) >= self.policy.max_inject:
                 break
@@ -528,8 +605,7 @@ class LessonKeeper:
             return None
         rejections = rejections_from_audit(self.memory.get_audit(run_id), res.subtask_id)
         if res.lessons:
-            self.store.record_uses(res.lessons, run_id, res.subtask_id,
-                                   subtask_outcome(res.status, bool(rejections)))
+            self.store.record_uses(res.lessons, run_id, res.subtask_id, subtask_outcome(res.status, bool(rejections)))
         if not rejections or res.status not in ("done", "failed", "review_failed"):
             return None
         first = rejections[0]
@@ -544,9 +620,16 @@ class LessonKeeper:
             text = rule_lesson(res.task_type, first)
         failed_route = res.escalated_from or res.route or ""
         lesson_id, created = self.store.add_candidate(
-            res.task_type, text, route=failed_route if self.policy.per_route else "",
-            project=self.project if self.policy.per_project else "", source=source, run_id=run_id,
-            subtask_id=res.subtask_id, evidence_route=failed_route, notes=notes, known_secrets=self.known_secrets)
-        self.memory.audit(run_id, "lesson_candidate", res.subtask_id, lesson=lesson_id, new=created,
-                          source=source)
+            res.task_type,
+            text,
+            route=failed_route if self.policy.per_route else "",
+            project=self.project if self.policy.per_project else "",
+            source=source,
+            run_id=run_id,
+            subtask_id=res.subtask_id,
+            evidence_route=failed_route,
+            notes=notes,
+            known_secrets=self.known_secrets,
+        )
+        self.memory.audit(run_id, "lesson_candidate", res.subtask_id, lesson=lesson_id, new=created, source=source)
         return lesson_id

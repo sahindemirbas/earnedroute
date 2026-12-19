@@ -46,8 +46,12 @@ class Scripted(Provider):
         item = queue.pop(0) if queue else {}
         if isinstance(item, Exception):
             raise item
-        fields = {"text": f"reply from {request.model}", "model": request.model, "input_tokens": 10,
-                  "output_tokens": 20} | item
+        fields = {
+            "text": f"reply from {request.model}",
+            "model": request.model,
+            "input_tokens": 10,
+            "output_tokens": 20,
+        } | item
         return CompletionResponse(**fields)
 
 
@@ -63,9 +67,17 @@ class Server:
     def __init__(self, tmp_path, *, budget=1.0, config=None, token=None, env=None):
         self.provider = Scripted()
         self.db = tmp_path / "serve.db"
-        self.proxy = Proxy(roster(), {"mock": self.provider}, policy=Policy(), config=config or ServeConfig(),
-                           db_path=self.db, budget_usd=budget, mode="mock", sleep=lambda s: None,
-                           env=env if env is not None else {})
+        self.proxy = Proxy(
+            roster(),
+            {"mock": self.provider},
+            policy=Policy(),
+            config=config or ServeConfig(),
+            db_path=self.db,
+            budget_usd=budget,
+            mode="mock",
+            sleep=lambda s: None,
+            env=env if env is not None else {},
+        )
         self.httpd = make_server(self.proxy, "127.0.0.1", 0, token=token, quiet=True)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, args=(0.05,), daemon=True)
@@ -124,10 +136,19 @@ def test_plain_completion(make):
 
 def test_system_max_tokens_and_temperature_are_mapped(make):
     srv = make()
-    status, _, _ = srv.request("POST", "/v1/chat/completions", {
-        "model": "earnedroute/auto", "max_completion_tokens": 77, "temperature": 0.2,
-        "messages": [{"role": "system", "content": "Be brief."}, {"role": "user", "content": [
-            {"type": "text", "text": "part one"}]}]})
+    status, _, _ = srv.request(
+        "POST",
+        "/v1/chat/completions",
+        {
+            "model": "earnedroute/auto",
+            "max_completion_tokens": 77,
+            "temperature": 0.2,
+            "messages": [
+                {"role": "system", "content": "Be brief."},
+                {"role": "user", "content": [{"type": "text", "text": "part one"}]},
+            ],
+        },
+    )
     assert status == 200
     sent = srv.provider.calls[-1]
     assert sent.system == "Be brief." and sent.max_tokens == 77 and sent.temperature == 0.2
@@ -138,24 +159,43 @@ def test_system_max_tokens_and_temperature_are_mapped(make):
 
 def test_tool_call_round_trip(make):
     srv = make()
-    tools = [{"type": "function", "function": {"name": "get_weather", "description": "Weather for a city",
-                                               "parameters": {"type": "object", "properties": {
-                                                   "city": {"type": "string"}}}}}]
-    srv.provider.script["small"].append({"text": "", "stop_reason": STOP_TOOL_USE, "tool_calls": (
-        ToolCall(id="call_1", name="get_weather", arguments={"city": "Rome"}),)})
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "Weather for a city",
+                "parameters": {"type": "object", "properties": {"city": {"type": "string"}}},
+            },
+        }
+    ]
+    srv.provider.script["small"].append(
+        {
+            "text": "",
+            "stop_reason": STOP_TOOL_USE,
+            "tool_calls": (ToolCall(id="call_1", name="get_weather", arguments={"city": "Rome"}),),
+        }
+    )
     status, _, body = srv.chat(content="Weather in Rome?", tools=tools)
     assert status == 200
     choice = body["choices"][0]
     assert choice["finish_reason"] == "tool_calls"
     call = choice["message"]["tool_calls"][0]
-    assert call == {"id": "call_1", "type": "function",
-                    "function": {"name": "get_weather", "arguments": json.dumps({"city": "Rome"})}}
+    assert call == {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "get_weather", "arguments": json.dumps({"city": "Rome"})},
+    }
     assert srv.provider.calls[-1].tools[0].name == "get_weather"
 
-    messages = [{"role": "user", "content": "Weather in Rome?"}, choice["message"],
-                {"role": "tool", "tool_call_id": "call_1", "content": "sunny, 21 C"}]
-    status, _, text = srv.request("POST", "/v1/chat/completions",
-                                  {"model": "earnedroute/auto", "messages": messages, "tools": tools})
+    messages = [
+        {"role": "user", "content": "Weather in Rome?"},
+        choice["message"],
+        {"role": "tool", "tool_call_id": "call_1", "content": "sunny, 21 C"},
+    ]
+    status, _, text = srv.request(
+        "POST", "/v1/chat/completions", {"model": "earnedroute/auto", "messages": messages, "tools": tools}
+    )
     assert status == 200
     sent = srv.provider.calls[-1].messages
     assert [m.role for m in sent] == ["user", "assistant", "tool"]
@@ -200,7 +240,7 @@ def test_models_and_healthz(make):
 
 
 def _sse(text):
-    return [line[len("data: "):] for line in text.split("\n\n") if line.startswith("data: ")]
+    return [line[len("data: ") :] for line in text.split("\n\n") if line.startswith("data: ")]
 
 
 def test_simulated_streaming_format(make):
@@ -312,8 +352,9 @@ def test_cascade_stops_after_max_escalations(make):
 def test_heuristic_rules():
     def resp(text, **kw):
         return CompletionResponse(text=text, model="m", input_tokens=1, output_tokens=1, **kw)
+
     assert heuristic_failure(resp("fine"), False) is None
-    assert heuristic_failure(resp("```json\n{\"a\": 1}\n```"), True) is None
+    assert heuristic_failure(resp('```json\n{"a": 1}\n```'), True) is None
     assert heuristic_failure(resp("I can\u2019t assist with that"), False) == "refusal"
     assert heuristic_failure(resp("", tool_calls=(ToolCall("1", "t"),)), False) is None
 
@@ -330,12 +371,20 @@ def test_token_checked_when_set(make):
     srv = make(token="s3cret-token-value")
     status, _, body = srv.chat()
     assert status == 401 and json.loads(json.dumps(body))["error"]["code"] == "invalid_api_key"
-    status, _, _ = srv.request("POST", "/v1/chat/completions", {"model": "earnedroute/auto", "messages": [
-        {"role": "user", "content": "x"}]}, headers={"authorization": "Bearer wrong"})
+    status, _, _ = srv.request(
+        "POST",
+        "/v1/chat/completions",
+        {"model": "earnedroute/auto", "messages": [{"role": "user", "content": "x"}]},
+        headers={"authorization": "Bearer wrong"},
+    )
     assert status == 401
     assert srv.request("GET", "/v1/models", headers={"authorization": "Bearer wrong"})[0] == 401
-    status, _, _ = srv.request("POST", "/v1/chat/completions", {"model": "earnedroute/auto", "messages": [
-        {"role": "user", "content": "x"}]}, headers={"authorization": "Bearer s3cret-token-value"})
+    status, _, _ = srv.request(
+        "POST",
+        "/v1/chat/completions",
+        {"model": "earnedroute/auto", "messages": [{"role": "user", "content": "x"}]},
+        headers={"authorization": "Bearer s3cret-token-value"},
+    )
     assert status == 200
     assert srv.provider.calls and len(srv.provider.calls) == 1
 
@@ -395,35 +444,56 @@ def test_unexpected_exception_is_a_plain_500(make):
 
 def test_anthropic_messages_endpoint(make):
     srv = make()
-    srv.provider.script["large"].append({"text": "Checking.", "stop_reason": STOP_TOOL_USE, "tool_calls": (
-        ToolCall(id="tu_1", name="lookup", arguments={"q": "x"}),)})
-    body = {"model": "large", "max_tokens": 64, "system": "Be brief.", "messages": [
-        {"role": "user", "content": "Find x"}],
-        "tools": [{"name": "lookup", "description": "look up", "input_schema": {"type": "object"}}]}
+    srv.provider.script["large"].append(
+        {
+            "text": "Checking.",
+            "stop_reason": STOP_TOOL_USE,
+            "tool_calls": (ToolCall(id="tu_1", name="lookup", arguments={"q": "x"}),),
+        }
+    )
+    body = {
+        "model": "large",
+        "max_tokens": 64,
+        "system": "Be brief.",
+        "messages": [{"role": "user", "content": "Find x"}],
+        "tools": [{"name": "lookup", "description": "look up", "input_schema": {"type": "object"}}],
+    }
     status, headers, text = srv.request("POST", "/v1/messages", body)
     reply = json.loads(text)
     assert status == 200 and headers["x-earnedroute-route"] == "large"
     assert reply["type"] == "message" and reply["stop_reason"] == "tool_use"
-    assert reply["content"] == [{"type": "text", "text": "Checking."},
-                                {"type": "tool_use", "id": "tu_1", "name": "lookup", "input": {"q": "x"}}]
-    body["messages"] += [{"role": "assistant", "content": reply["content"]}, {"role": "user", "content": [
-        {"type": "tool_result", "tool_use_id": "tu_1", "content": "found"}]}]
+    assert reply["content"] == [
+        {"type": "text", "text": "Checking."},
+        {"type": "tool_use", "id": "tu_1", "name": "lookup", "input": {"q": "x"}},
+    ]
+    body["messages"] += [
+        {"role": "assistant", "content": reply["content"]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu_1", "content": "found"}]},
+    ]
     body["stream"] = True
     status, headers, text = srv.request("POST", "/v1/messages", body)
     sent = srv.provider.calls[-1]
     assert sent.system == "Be brief." and sent.max_tokens == 64
     assert [m.role for m in sent.messages] == ["user", "assistant", "tool"]
     assert (sent.messages[2].name, sent.messages[2].content) == ("lookup", "found")
-    names = [line[len("event: "):] for line in text.split("\n") if line.startswith("event: ")]
-    assert names == ["message_start", "content_block_start", "content_block_delta", "content_block_stop",
-                     "message_delta", "message_stop"]
-    status, _, text = srv.request("POST", "/v1/messages", {"model": "nope", "max_tokens": 5,
-                                                           "messages": [{"role": "user", "content": "x"}]})
+    names = [line[len("event: ") :] for line in text.split("\n") if line.startswith("event: ")]
+    assert names == [
+        "message_start",
+        "content_block_start",
+        "content_block_delta",
+        "content_block_stop",
+        "message_delta",
+        "message_stop",
+    ]
+    status, _, text = srv.request(
+        "POST", "/v1/messages", {"model": "nope", "max_tokens": 5, "messages": [{"role": "user", "content": "x"}]}
+    )
     assert status == 404 and json.loads(text)["error"]["type"] == "not_found_error"
 
 
 def test_serve_config_from_policy_yaml(tmp_path):
     from earnedroute.proxy import load_serve_config
+
     path = tmp_path / "policy.yaml"
     path.write_text("default: auto\nserve:\n  verify: off\n  default_task_type: coding\n")
     config = load_serve_config(path)

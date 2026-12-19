@@ -25,8 +25,13 @@ def scenarios(worker):
 
 
 def job():
-    sub = Subtask("s0", "Make add() return the sum. The acceptance check is held by the reviewer.", "coding",
-                  done_criteria=(CRITERION,), reviewer_files={"check.py": CHECK})
+    sub = Subtask(
+        "s0",
+        "Make add() return the sum. The acceptance check is held by the reviewer.",
+        "coding",
+        done_criteria=(CRITERION,),
+        reviewer_files={"check.py": CHECK},
+    )
     return Job(name="hidden", goal="fix calc", subtasks=(sub,))
 
 
@@ -39,8 +44,9 @@ def ws(tmp_path):
 
 
 def test_worker_cannot_see_the_file_and_the_reviewer_runs_it(two_family_roster, ws, tmp_path):
-    worker = MockScenario(agent_script=(tool_turn(RUN_CHECK), tool_turn(GOOD_FIX), tool_turn(OWN_CHECK),
-                                        final_turn("Fixed add().")))
+    worker = MockScenario(
+        agent_script=(tool_turn(RUN_CHECK), tool_turn(GOOD_FIX), tool_turn(OWN_CHECK), final_turn("Fixed add()."))
+    )
     with Memory(str(tmp_path / "r.db")) as memory:
         orch = orchestrator(two_family_roster, scenarios(worker), memory, tmp_path)
         result = orch.run(job(), workspace=ws, run_id="h1")
@@ -58,8 +64,10 @@ def test_worker_cannot_see_the_file_and_the_reviewer_runs_it(two_family_roster, 
 
 
 def test_a_wrong_fix_fails_the_hidden_check_even_with_a_passing_worker_copy(two_family_roster, ws, tmp_path):
-    worker = MockScenario(agent_script=(tool_turn(WRONG_FIX), tool_turn(OWN_CHECK), final_turn("Done.")),
-                          revision_script=(final_turn("Still done."),))
+    worker = MockScenario(
+        agent_script=(tool_turn(WRONG_FIX), tool_turn(OWN_CHECK), final_turn("Done.")),
+        revision_script=(final_turn("Still done."),),
+    )
     with Memory(str(tmp_path / "r.db")) as memory:
         orch = orchestrator(two_family_roster, scenarios(worker), memory, tmp_path)
         result = orch.run(job(), workspace=ws, run_id="h2")
@@ -69,8 +77,9 @@ def test_a_wrong_fix_fails_the_hidden_check_even_with_a_passing_worker_copy(two_
 
 
 def test_worker_copy_never_holds_the_file(two_family_roster, ws, tmp_path):
-    worker = MockScenario(agent_script=(tool_turn(("read_file", {"path": "check.py"})), tool_turn(GOOD_FIX),
-                                        final_turn("Fixed.")))
+    worker = MockScenario(
+        agent_script=(tool_turn(("read_file", {"path": "check.py"})), tool_turn(GOOD_FIX), final_turn("Fixed."))
+    )
     with Memory(str(tmp_path / "r.db")) as memory:
         orch = orchestrator(two_family_roster, scenarios(worker), memory, tmp_path)
         result = orch.run(job(), workspace=ws, run_id="h3")
@@ -94,9 +103,20 @@ def test_overlay_replaces_a_worker_file_and_the_hash_counts_the_worker_version(t
 def test_job_file_reviewer_files(tmp_path):
     (tmp_path / "hidden").mkdir()
     (tmp_path / "hidden" / "t_test.py").write_text("def test_x():\n    pass\n")
-    data = {"name": "j", "subtasks": [{"id": "s", "prompt": "p", "task_type": "coding",
-                                       "reviewer_files": [{"path": "hidden/t_test.py", "name": "t_test.py"},
-                                                          {"name": "deep/x.txt", "content": "x"}]}]}
+    data = {
+        "name": "j",
+        "subtasks": [
+            {
+                "id": "s",
+                "prompt": "p",
+                "task_type": "coding",
+                "reviewer_files": [
+                    {"path": "hidden/t_test.py", "name": "t_test.py"},
+                    {"name": "deep/x.txt", "content": "x"},
+                ],
+            }
+        ],
+    }
     sub = parse_job(data, base_dir=tmp_path).subtasks[0]
     assert sub.reviewer_files == {"t_test.py": "def test_x():\n    pass\n", "deep/x.txt": "x"}
     for bad in ("../escape.py", "/abs.py", ".git/config"):

@@ -103,9 +103,7 @@ class ProviderError(Exception):
 
     retryable = False
 
-    def __init__(
-        self, message: str, *, status_code: int | None = None, retryable: bool | None = None
-    ) -> None:
+    def __init__(self, message: str, *, status_code: int | None = None, retryable: bool | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
         if retryable is not None:
@@ -117,9 +115,7 @@ class RateLimitError(ProviderError):
 
     retryable = True
 
-    def __init__(
-        self, message: str, *, retry_after: float | None = None, status_code: int | None = 429
-    ) -> None:
+    def __init__(self, message: str, *, retry_after: float | None = None, status_code: int | None = 429) -> None:
         super().__init__(message, status_code=status_code)
         self.retry_after = retry_after
 

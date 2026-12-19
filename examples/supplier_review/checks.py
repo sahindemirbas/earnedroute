@@ -71,8 +71,15 @@ def check_documents(documents: Iterable[tuple[str, str]], price_tolerance_pct: f
         supplier, number = invoice["supplier"], invoice["invoice_number"]
         key = (supplier, number)
         if key in seen:
-            findings.append(Finding("duplicate_invoice", supplier, number, None,
-                                    f"{name} repeats invoice {number} already received as {seen[key]}"))
+            findings.append(
+                Finding(
+                    "duplicate_invoice",
+                    supplier,
+                    number,
+                    None,
+                    f"{name} repeats invoice {number} already received as {seen[key]}",
+                )
+            )
             continue  # line checks run once per invoice
         seen[key] = name
         delivered = notes.get(invoice.get("delivery_note", ""))
@@ -83,21 +90,38 @@ def check_documents(documents: Iterable[tuple[str, str]], price_tolerance_pct: f
                 findings.append(Finding("not_on_price_list", supplier, number, sku, "SKU is not on the price list"))
             elif line["unit_price"] > agreed["price"] * (1 + price_tolerance_pct / 100) + 1e-9:
                 extra = (line["unit_price"] - agreed["price"]) * line["quantity"]
-                findings.append(Finding(
-                    "price_above_list", supplier, number, sku,
-                    f"invoiced {line['unit_price']:.2f} EUR, agreed {agreed['price']:.2f} EUR, "
-                    f"{line['quantity']} units, {extra:.2f} EUR above list",
-                ))
+                findings.append(
+                    Finding(
+                        "price_above_list",
+                        supplier,
+                        number,
+                        sku,
+                        f"invoiced {line['unit_price']:.2f} EUR, agreed {agreed['price']:.2f} EUR, "
+                        f"{line['quantity']} units, {extra:.2f} EUR above list",
+                    )
+                )
             if delivered is None:
                 findings.append(Finding("quantity_mismatch", supplier, number, sku, "no delivery note found"))
             elif abs(delivered.get(sku, 0.0) - line["quantity"]) > 1e-9:
-                findings.append(Finding(
-                    "quantity_mismatch", supplier, number, sku,
-                    f"invoiced {line['quantity']}, delivery note shows {delivered.get(sku, 0.0):g}",
-                ))
+                findings.append(
+                    Finding(
+                        "quantity_mismatch",
+                        supplier,
+                        number,
+                        sku,
+                        f"invoiced {line['quantity']}, delivery note shows {delivered.get(sku, 0.0):g}",
+                    )
+                )
             if not str(line.get("lot") or "").strip():
                 findings.append(Finding("missing_lot", supplier, number, sku, "no lot number on the invoice line"))
             if agreed is not None and agreed["allergen_info_required"] and not line.get("allergens"):
-                findings.append(Finding("missing_allergen_info", supplier, number, sku,
-                                        "allergen information is required for this SKU but missing"))
+                findings.append(
+                    Finding(
+                        "missing_allergen_info",
+                        supplier,
+                        number,
+                        sku,
+                        "allergen information is required for this SKU but missing",
+                    )
+                )
     return findings

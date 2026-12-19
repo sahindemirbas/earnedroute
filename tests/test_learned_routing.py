@@ -30,6 +30,7 @@ def always(route):
 
 # Difficulty estimate
 
+
 def test_difficulty_simple_with_signals():
     d = estimate("Extract the delivery dates from the table.", "extraction")
     assert d.bucket == SIMPLE and d.score == 0
@@ -37,12 +38,20 @@ def test_difficulty_simple_with_signals():
 
 
 def test_difficulty_medium_and_complex():
-    medium = estimate("Explain the trade-off between the two supplier offers.", "reasoning",
-                      done_criteria=("names both offers", "gives a recommendation"))
+    medium = estimate(
+        "Explain the trade-off between the two supplier offers.",
+        "reasoning",
+        done_criteria=("names both offers", "gives a recommendation"),
+    )
     assert medium.bucket == MEDIUM and medium.score == 3
     assert "task type reasoning: +1" in medium.signals and "2 done criteria: +1" in medium.signals
-    complex_ = estimate("Refactor the parser and debug the failing case. " * 40, "coding",
-                        done_criteria=("a", "b", "c", "d"), depends_on=("x", "y"), agent=True)
+    complex_ = estimate(
+        "Refactor the parser and debug the failing case. " * 40,
+        "coding",
+        done_criteria=("a", "b", "c", "d"),
+        depends_on=("x", "y"),
+        agent=True,
+    )
     assert complex_.bucket == COMPLEX
     assert complex_.score == 2 + 2 + 1 + 1 + 1 + 2
     assert estimate("Refactor it", "coding") == estimate("Refactor it", "coding")  # deterministic
@@ -58,6 +67,7 @@ def test_difficulty_is_recorded_in_audit_and_outcomes(two_family_roster):
 
 
 # Decision rule
+
 
 def test_wilson_lower_bound():
     assert wilson_lower(0, 0) == 0.0
@@ -123,8 +133,9 @@ def test_pin_wins_over_learned_choice_and_probes(two_family_roster):
 
 def test_policy_routing_block():
     assert Policy.from_dict({}).routing == RoutingPolicy()
-    routing = Policy.from_dict({"routing": {"learned": True, "probe_every": 3, "min_samples": 4,
-                                            "min_success_bound": 0.6}}).routing
+    routing = Policy.from_dict(
+        {"routing": {"learned": True, "probe_every": 3, "min_samples": 4, "min_success_bound": 0.6}}
+    ).routing
     assert routing == RoutingPolicy(True, 4, 0.6, 3)
     for bad in ({"learned": "yes"}, {"probe_every": -1}, {"min_success_bound": 1.5}, {"min_samples": 0}):
         with pytest.raises(PolicyError):
@@ -134,8 +145,12 @@ def test_policy_routing_block():
 def test_orchestrator_sees_bucket_evidence_only_when_learned(two_family_roster):
     memory = Memory()
     Ledger(memory).record("a-small", "extraction", GOOD, difficulty=SIMPLE)
-    orch = Orchestrator(two_family_roster, {"mock": MockProvider()}, memory=memory,
-                        policy=Policy(actions=ALLOW, routing=RoutingPolicy(learned=True)))
+    orch = Orchestrator(
+        two_family_roster,
+        {"mock": MockProvider()},
+        memory=memory,
+        policy=Policy(actions=ALLOW, routing=RoutingPolicy(learned=True)),
+    )
     text = "\n".join(roster_lines(orch.selector))
     assert "successes/outcomes by task type/difficulty: extraction/simple 1/1" in text
     plain = Orchestrator(two_family_roster, {"mock": MockProvider()}, memory=memory)
@@ -144,11 +159,14 @@ def test_orchestrator_sees_bucket_evidence_only_when_learned(two_family_roster):
 
 # Migration
 
+
 def test_old_database_is_migrated(tmp_path):
     path = tmp_path / "old.sqlite"
     conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE route_outcomes (seq INTEGER PRIMARY KEY AUTOINCREMENT, route TEXT NOT NULL, "
-                 "task_type TEXT NOT NULL, grade TEXT NOT NULL, run_id TEXT, subtask_id TEXT, ts REAL NOT NULL)")
+    conn.execute(
+        "CREATE TABLE route_outcomes (seq INTEGER PRIMARY KEY AUTOINCREMENT, route TEXT NOT NULL, "
+        "task_type TEXT NOT NULL, grade TEXT NOT NULL, run_id TEXT, subtask_id TEXT, ts REAL NOT NULL)"
+    )
     for _ in range(3):
         conn.execute("INSERT INTO route_outcomes (route, task_type, grade, ts) VALUES ('a-small', 'coding', 'bad', 1)")
     conn.commit()
@@ -165,6 +183,7 @@ def test_old_database_is_migrated(tmp_path):
 
 # Probes
 
+
 def _demote(memory, route="a-small", task_type="extraction"):
     for _ in range(3):
         Ledger(memory).record(route, task_type, BAD)
@@ -173,8 +192,12 @@ def _demote(memory, route="a-small", task_type="extraction"):
 def test_demoted_route_recovers_through_probes(two_family_roster):
     memory = Memory()
     _demote(memory)
-    orch = Orchestrator(two_family_roster, {"mock": MockProvider()}, memory=memory,
-                        policy=Policy(actions=ALLOW, routing=RoutingPolicy(probe_every=2)))
+    orch = Orchestrator(
+        two_family_roster,
+        {"mock": MockProvider()},
+        memory=memory,
+        policy=Policy(actions=ALLOW, routing=RoutingPolicy(probe_every=2)),
+    )
     routes, probes = [], []
     for _ in range(5):
         result = orch.run(simple_job(1))
@@ -191,8 +214,12 @@ def test_demoted_route_recovers_through_probes(two_family_roster):
 def test_probe_marked_in_audit_and_summary(two_family_roster):
     memory = Memory()
     _demote(memory)
-    orch = Orchestrator(two_family_roster, {"mock": MockProvider()}, memory=memory,
-                        policy=Policy(actions=ALLOW, routing=RoutingPolicy(probe_every=1)))
+    orch = Orchestrator(
+        two_family_roster,
+        {"mock": MockProvider()},
+        memory=memory,
+        policy=Policy(actions=ALLOW, routing=RoutingPolicy(probe_every=1)),
+    )
     result = orch.run(simple_job(1))
     res = result.subtasks[0]
     assert res.probe == "a-small" and res.assigned_by == "probe" and res.reviewer
@@ -205,24 +232,35 @@ def test_probe_marked_in_audit_and_summary(two_family_roster):
 def test_no_probe_without_review(two_family_roster):
     memory = Memory()
     _demote(memory)
-    orch = Orchestrator(two_family_roster, {"mock": MockProvider()}, memory=memory, review_enabled=False,
-                        policy=Policy(actions=ALLOW, routing=RoutingPolicy(probe_every=1)))
+    orch = Orchestrator(
+        two_family_roster,
+        {"mock": MockProvider()},
+        memory=memory,
+        review_enabled=False,
+        policy=Policy(actions=ALLOW, routing=RoutingPolicy(probe_every=1)),
+    )
     assert orch.run(simple_job(1)).subtasks[0].route == "b-small"
     assert memory.conn.execute("SELECT COUNT(*) FROM routing_counters").fetchone()[0] == 0
 
 
 # Feedback
 
+
 def _run(db, roster, task_type="extraction", routing=None):
     with Memory(db) as memory:
-        orch = Orchestrator(roster, {"mock": MockProvider()}, memory=memory,
-                            policy=Policy(actions=ALLOW, routing=routing or RoutingPolicy()))
+        orch = Orchestrator(
+            roster,
+            {"mock": MockProvider()},
+            memory=memory,
+            policy=Policy(actions=ALLOW, routing=routing or RoutingPolicy()),
+        )
         return orch.run(simple_job(1, task_type=task_type))
 
 
 @pytest.mark.parametrize("label, successes, failures", [(TOO_WEAK, 1, 1), (JUST_RIGHT, 2, 0)])
-def test_feedback_counts_as_evidence_and_can_be_removed(tmp_path, capsys, two_family_roster, label, successes,
-                                                        failures):
+def test_feedback_counts_as_evidence_and_can_be_removed(
+    tmp_path, capsys, two_family_roster, label, successes, failures
+):
     db = str(tmp_path / "m.sqlite")
     result = _run(db, two_family_roster)
     assert cli.main(["feedback", result.run_id, "s0", label, "--note", "checked by hand", "--db", db]) == 0

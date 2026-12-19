@@ -133,8 +133,9 @@ class Memory:
         outcome_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(route_outcomes)")}
         if "difficulty" not in outcome_columns:
             self.conn.execute("ALTER TABLE route_outcomes ADD COLUMN difficulty TEXT")
-        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_outcomes_bucket ON route_outcomes "
-                          "(task_type, difficulty, route)")
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_outcomes_bucket ON route_outcomes (task_type, difficulty, route)"
+        )
 
     def close(self) -> None:
         self.conn.close()
@@ -153,9 +154,7 @@ class Memory:
         )
         self.conn.commit()
 
-    def finish_run(
-        self, run_id: str, status: str, spent_usd: float, iterations: int, stop_reason: str | None
-    ) -> None:
+    def finish_run(self, run_id: str, status: str, spent_usd: float, iterations: int, stop_reason: str | None) -> None:
         self.conn.execute(
             "UPDATE runs SET status = ?, spent_usd = ?, iterations = ?, stop_reason = ?, "
             "finished_at = ? WHERE run_id = ?",
@@ -181,8 +180,7 @@ class Memory:
 
     def get_audit(self, run_id: str) -> list[AuditEntry]:
         rows = self.conn.execute(
-            "SELECT seq, run_id, ts, event, subtask_id, data_json FROM audit_log "
-            "WHERE run_id = ? ORDER BY seq",
+            "SELECT seq, run_id, ts, event, subtask_id, data_json FROM audit_log WHERE run_id = ? ORDER BY seq",
             (run_id,),
         ).fetchall()
         return [
@@ -195,15 +193,20 @@ class Memory:
         return dict(row) if row else None
 
     def get_subtasks(self, run_id: str) -> list[dict[str, Any]]:
-        rows = self.conn.execute(
-            "SELECT * FROM subtask_results WHERE run_id = ? ORDER BY rowid", (run_id,)
-        ).fetchall()
+        rows = self.conn.execute("SELECT * FROM subtask_results WHERE run_id = ? ORDER BY rowid", (run_id,)).fetchall()
         return [dict(r) for r in rows]
 
     # route outcomes (used by ledger.Ledger)
 
-    def add_outcome(self, route: str, task_type: str, grade: str, run_id: str = "", subtask_id: str = "",
-                    difficulty: str | None = None) -> None:
+    def add_outcome(
+        self,
+        route: str,
+        task_type: str,
+        grade: str,
+        run_id: str = "",
+        subtask_id: str = "",
+        difficulty: str | None = None,
+    ) -> None:
         self.conn.execute(
             "INSERT INTO route_outcomes (route, task_type, grade, run_id, subtask_id, ts, difficulty) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -274,8 +277,7 @@ class Memory:
 
     def outcomes_since(self, route: str, task_type: str, difficulty: str, seq: int) -> int:
         row = self.conn.execute(
-            "SELECT COUNT(*) AS n FROM route_outcomes WHERE route = ? AND task_type = ? AND difficulty = ? "
-            "AND seq > ?",
+            "SELECT COUNT(*) AS n FROM route_outcomes WHERE route = ? AND task_type = ? AND difficulty = ? AND seq > ?",
             (route, task_type, difficulty, seq),
         ).fetchone()
         return int(row["n"])
@@ -289,16 +291,22 @@ class Memory:
                 (name,),
             )
             self.conn.commit()
-            return int(self.conn.execute("SELECT value FROM routing_counters WHERE name = ?",
-                                         (name,)).fetchone()[0])
+            return int(self.conn.execute("SELECT value FROM routing_counters WHERE name = ?", (name,)).fetchone()[0])
 
-    def add_feedback(self, run_id: str, subtask_id: str, route: str, task_type: str, difficulty: str | None,
-                     label: str, note: str = "") -> int:
+    def add_feedback(
+        self,
+        run_id: str,
+        subtask_id: str,
+        route: str,
+        task_type: str,
+        difficulty: str | None,
+        label: str,
+        note: str = "",
+    ) -> int:
         cursor = self.conn.execute(
             "INSERT INTO route_feedback (run_id, subtask_id, route, task_type, difficulty, label, note, "
             "outcome_seq, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (run_id, subtask_id, route, task_type, difficulty, label, note, self.last_outcome_seq(),
-             self._clock()),
+            (run_id, subtask_id, route, task_type, difficulty, label, note, self.last_outcome_seq(), self._clock()),
         )
         self.conn.commit()
         return int(cursor.lastrowid)
@@ -315,12 +323,14 @@ class Memory:
         rows = self.conn.execute(f"SELECT * FROM route_feedback{where} ORDER BY feedback_id", params).fetchall()
         return [dict(r) for r in rows]
 
-    def delete_feedback(self, feedback_id: int | None = None, run_id: str | None = None,
-                        subtask_id: str | None = None) -> int:
+    def delete_feedback(
+        self, feedback_id: int | None = None, run_id: str | None = None, subtask_id: str | None = None
+    ) -> int:
         if feedback_id is not None:
             cursor = self.conn.execute("DELETE FROM route_feedback WHERE feedback_id = ?", (feedback_id,))
         else:
-            cursor = self.conn.execute("DELETE FROM route_feedback WHERE run_id = ? AND subtask_id = ?",
-                                       (run_id, subtask_id))
+            cursor = self.conn.execute(
+                "DELETE FROM route_feedback WHERE run_id = ? AND subtask_id = ?", (run_id, subtask_id)
+            )
         self.conn.commit()
         return cursor.rowcount

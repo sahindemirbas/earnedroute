@@ -56,7 +56,12 @@ class ReviewMixin:
     """
 
     def _verify(
-        self, run_id: str, subtask: Subtask, producer: Route, task_prompt: str, res: SubtaskResult,
+        self,
+        run_id: str,
+        subtask: Subtask,
+        producer: Route,
+        task_prompt: str,
+        res: SubtaskResult,
         breaker: BudgetBreaker,
     ) -> bool | None:
         """Deterministic checks first, then a cross-family review. None means not verifiable."""
@@ -72,19 +77,30 @@ class ReviewMixin:
             return True if subtask.checks else None
         if res.review_depth == DEPTH_CHECKS:
             self._checks_only(run_id, subtask, res)
-            return self._security_gate(run_id, subtask, producer, task_prompt, res.output, res, breaker,
-                                       True if subtask.checks else None)
+            return self._security_gate(
+                run_id, subtask, producer, task_prompt, res.output, res, breaker, True if subtask.checks else None
+            )
         reviewers = self._reviewer_chain(producer, res)
         if not reviewers:
             res.review_status = "no_other_family"
-            res.review_notes = (f"no reviewer available from a family other than '{producer.family}'; "
-                                "output was not reviewed (self-review is not used)")
+            res.review_notes = (
+                f"no reviewer available from a family other than '{producer.family}'; "
+                "output was not reviewed (self-review is not used)"
+            )
             self._audit(run_id, "review_skipped", subtask.id, reason=res.review_notes)
             return None
         review_prompt = build_review_prompt(task_prompt, res.output)
         try:
-            outcome, limit = self._call_untruncated(run_id, subtask.id, "review", reviewers[:2], review_prompt,
-                                                    self.gate.policy.review_max_tokens, breaker, res)
+            outcome, limit = self._call_untruncated(
+                run_id,
+                subtask.id,
+                "review",
+                reviewers[:2],
+                review_prompt,
+                self.gate.policy.review_max_tokens,
+                breaker,
+                res,
+            )
         except AllModelsFailed as exc:
             res.review_status = "reviewer_failed"
             res.review_notes = f"all reviewer candidates failed: {exc}"
@@ -101,13 +117,25 @@ class ReviewMixin:
         res.reviewer = outcome.route.name
         res.review_status = "passed" if verdict.passed else "failed"
         res.review_notes = verdict.notes
-        self._audit(run_id, "review", subtask.id, reviewer=outcome.route.name,
-                    reviewer_family=outcome.route.family, producer_family=producer.family,
-                    verdict=res.review_status, notes=verdict.notes)
+        self._audit(
+            run_id,
+            "review",
+            subtask.id,
+            reviewer=outcome.route.name,
+            reviewer_family=outcome.route.family,
+            producer_family=producer.family,
+            verdict=res.review_status,
+            notes=verdict.notes,
+        )
         return self._security_gate(run_id, subtask, producer, task_prompt, res.output, res, breaker, verdict.passed)
 
     def _agent_review(
-        self, run_id: str, subtask: Subtask, producer: Route, brief: Brief, res: SubtaskResult,
+        self,
+        run_id: str,
+        subtask: Subtask,
+        producer: Route,
+        brief: Brief,
+        res: SubtaskResult,
         breaker: BudgetBreaker,
     ) -> bool | None:
         """A reviewer agent from another family checks the work in its own throwaway copy.
@@ -121,68 +149,124 @@ class ReviewMixin:
             return None
         if res.review_depth == DEPTH_CHECKS:
             self._checks_only(run_id, subtask, res)
-            return self._security_gate(run_id, subtask, producer, brief.render(), self._agent_material(res), res,
-                                       breaker, None)
+            return self._security_gate(
+                run_id, subtask, producer, brief.render(), self._agent_material(res), res, breaker, None
+            )
         reviewers = self._reviewer_chain(producer, res)
         if not reviewers:
             res.review_status = "no_other_family"
-            res.review_notes = (f"no reviewer available from a family other than '{producer.family}'; "
-                                "the work was not reviewed (self-review is not used)")
+            res.review_notes = (
+                f"no reviewer available from a family other than '{producer.family}'; "
+                "the work was not reviewed (self-review is not used)"
+            )
             self._audit(run_id, "review_skipped", subtask.id, reason=res.review_notes)
             return None
         criteria = brief.done_criteria or (f"The goal is met: {' '.join(brief.goal.split())}",)
-        context = build_agent_review_context(Brief(brief.goal, brief.context, criteria).render(), res.output,
-                                             res.files_changed)
+        context = build_agent_review_context(
+            Brief(brief.goal, brief.context, criteria).render(), res.output, res.files_changed
+        )
         if subtask.reviewer_files:
-            context += ("\n\nReviewer-only files, present in your copy and never shown to the worker: "
-                        f"{', '.join(sorted(subtask.reviewer_files))}. Where the worker had a file at the same "
-                        "path, yours replaces it in your copy.")
+            context += (
+                "\n\nReviewer-only files, present in your copy and never shown to the worker: "
+                f"{', '.join(sorted(subtask.reviewer_files))}. Where the worker had a file at the same "
+                "path, yours replaces it in your copy."
+            )
         review_brief = Brief(
             goal=AGENT_REVIEW_GOAL,
             context=context,
-            done_criteria=criteria, closing=REVIEW_CLOSING,
+            done_criteria=criteria,
+            closing=REVIEW_CLOSING,
         )
         result, verdict = self._run_review(run_id, subtask, reviewers, review_brief, criteria, res, breaker)
         if verdict is None:
             return None
-        if verdict.passed and self.gate.policy.review.require_receipt and not self._has_pass_receipt(run_id, res,
-                                                                                                    criteria):
+        if (
+            verdict.passed
+            and self.gate.policy.review.require_receipt
+            and not self._has_pass_receipt(run_id, res, criteria)
+        ):
             # A pass with no passing check behind it is a claim. Ask once more for the checks themselves.
             commands = self._criterion_commands(criteria)
-            self._audit(run_id, "review_without_receipt", subtask.id, reviewer=res.reviewer, attempt=1,
-                        action="asked again", commands=commands)
+            self._audit(
+                run_id,
+                "review_without_receipt",
+                subtask.id,
+                reviewer=res.reviewer,
+                attempt=1,
+                action="asked again",
+                commands=commands,
+            )
             first_checks = list(res.checks)
-            recheck = dataclasses.replace(review_brief,
-                                          context=build_receipt_recheck_context(review_brief.context, commands))
+            recheck = dataclasses.replace(
+                review_brief, context=build_receipt_recheck_context(review_brief.context, commands)
+            )
             result, verdict = self._run_review(run_id, subtask, reviewers, recheck, criteria, res, breaker)
             res.checks = first_checks + list(res.checks)
             if verdict is None:
                 return None
             if verdict.passed and not self._has_pass_receipt(run_id, res, criteria):
                 res.review_status = "no_receipt"
-                res.review_notes = ("the reviewer passed the work twice without a check that passed on these "
-                                    "files (review.require_receipt); not reviewed, and the worker's route is not "
-                                    "graded for the reviewer's omission")
-                self._audit(run_id, "review_without_receipt", subtask.id, reviewer=res.reviewer, attempt=2,
-                            action="unreviewed", commands=commands)
-                self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
-                           criteria=[], findings=[res.review_notes])
+                res.review_notes = (
+                    "the reviewer passed the work twice without a check that passed on these "
+                    "files (review.require_receipt); not reviewed, and the worker's route is not "
+                    "graded for the reviewer's omission"
+                )
+                self._audit(
+                    run_id,
+                    "review_without_receipt",
+                    subtask.id,
+                    reviewer=res.reviewer,
+                    attempt=2,
+                    action="unreviewed",
+                    commands=commands,
+                )
+                self._emit(
+                    "verdict",
+                    subtask_id=subtask.id,
+                    reviewer=res.reviewer,
+                    status=res.review_status,
+                    criteria=[],
+                    findings=[res.review_notes],
+                )
                 return None
         reviewer = self.roster.get(res.reviewer)
         res.review_status = "passed" if verdict.passed else "failed"
         res.review_notes = verdict.notes()
         res.review_criteria = [asdict(c) for c in verdict.criteria]
-        self._audit(run_id, "review", subtask.id, mode=AGENT_MODE, reviewer=reviewer.name,
-                    reviewer_family=reviewer.family, producer_family=producer.family, verdict=res.review_status,
-                    criteria=res.review_criteria, findings=list(verdict.findings), steps=result.steps)
-        self._emit("verdict", subtask_id=subtask.id, reviewer=reviewer.name, status=res.review_status,
-                   criteria=res.review_criteria, findings=list(verdict.findings))
-        return self._security_gate(run_id, subtask, producer, brief.render(), self._agent_material(res), res,
-                                   breaker, verdict.passed)
+        self._audit(
+            run_id,
+            "review",
+            subtask.id,
+            mode=AGENT_MODE,
+            reviewer=reviewer.name,
+            reviewer_family=reviewer.family,
+            producer_family=producer.family,
+            verdict=res.review_status,
+            criteria=res.review_criteria,
+            findings=list(verdict.findings),
+            steps=result.steps,
+        )
+        self._emit(
+            "verdict",
+            subtask_id=subtask.id,
+            reviewer=reviewer.name,
+            status=res.review_status,
+            criteria=res.review_criteria,
+            findings=list(verdict.findings),
+        )
+        return self._security_gate(
+            run_id, subtask, producer, brief.render(), self._agent_material(res), res, breaker, verdict.passed
+        )
 
     def _run_review(
-        self, run_id: str, subtask: Subtask, reviewers: list[Route], review_brief: Brief,
-        criteria: tuple[str, ...], res: SubtaskResult, breaker: BudgetBreaker,
+        self,
+        run_id: str,
+        subtask: Subtask,
+        reviewers: list[Route],
+        review_brief: Brief,
+        criteria: tuple[str, ...],
+        res: SubtaskResult,
+        breaker: BudgetBreaker,
     ) -> tuple[AgentResult, AgentVerdict | None]:
         """One reviewer agent run in a throwaway copy. The verdict is None when the work stays unreviewed."""
         assert self._work is not None
@@ -191,12 +275,24 @@ class ReviewMixin:
         # Reviewer-only files go into the throwaway copy; receipts count the worker's version of those paths.
         replace = path_digests(self._work.path, subtask.reviewer_files) if subtask.reviewer_files else None
         with throwaway_copy(self._work.path, overlay=subtask.reviewer_files) as copy:
-            toolset = self._review_toolset(build_toolset(copy, commands=self.gate.policy.commands, gate=self.gate,
-                                                         subtask_id=subtask.id, read_only=True), copy, pending,
-                                           replace)
-            result = self.review_runner.run(reviewers[:2], review_brief, toolset, breaker, run_id=run_id,
-                                            subtask_id=subtask.id, limits=self.gate.policy.agent,
-                                            on_event=self._agent_events(subtask.id, "reviewer"))
+            toolset = self._review_toolset(
+                build_toolset(
+                    copy, commands=self.gate.policy.commands, gate=self.gate, subtask_id=subtask.id, read_only=True
+                ),
+                copy,
+                pending,
+                replace,
+            )
+            result = self.review_runner.run(
+                reviewers[:2],
+                review_brief,
+                toolset,
+                breaker,
+                run_id=run_id,
+                subtask_id=subtask.id,
+                limits=self.gate.policy.agent,
+                on_event=self._agent_events(subtask.id, "reviewer"),
+            )
         if tracked_snapshot(self._work.path) != before:
             # Only possible if a command wrote outside its own folder by absolute path.
             self._audit(run_id, "reviewer_touched_workspace", subtask.id)
@@ -206,30 +302,62 @@ class ReviewMixin:
         no_evidence = self._review_evidence(run_id, subtask.id, res.reviewer, pending, res)
         if result.status != COMPLETED:
             res.review_status = {TRUNCATED: "reviewer_truncated", STEP_LIMIT: "reviewer_step_limit"}.get(
-                result.status, "reviewer_failed")
+                result.status, "reviewer_failed"
+            )
             res.review_notes = f"the reviewer agent stopped early ({result.status}: {result.error}); not reviewed"
             self._audit(run_id, "review_skipped", subtask.id, reviewer=res.reviewer, reason=res.review_notes)
-            self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
-                       criteria=[], findings=[res.review_notes])
+            self._emit(
+                "verdict",
+                subtask_id=subtask.id,
+                reviewer=res.reviewer,
+                status=res.review_status,
+                criteria=[],
+                findings=[res.review_notes],
+            )
             return result, None
         verdict = parse_agent_verdict(result.report, criteria)
         if not verdict.parsed:
             res.review_status = "unparseable_verdict"
             res.review_notes = f"the reviewer's verdict could not be parsed ({verdict.error}); not reviewed"
-            self._audit(run_id, "review_skipped", subtask.id, reviewer=res.reviewer, reason=res.review_notes,
-                        reply=result.report[:500])
-            self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
-                       criteria=[], findings=[res.review_notes])
+            self._audit(
+                run_id,
+                "review_skipped",
+                subtask.id,
+                reviewer=res.reviewer,
+                reason=res.review_notes,
+                reply=result.report[:500],
+            )
+            self._emit(
+                "verdict",
+                subtask_id=subtask.id,
+                reviewer=res.reviewer,
+                status=res.review_status,
+                criteria=[],
+                findings=[res.review_notes],
+            )
             return result, None
         if no_evidence is not None:
             # None of the reviewer's commands ran: no evidence either way, so no grade (blocked or not_executed).
             res.review_status = no_evidence
             res.review_notes = "the reviewer's checks could not run: " + "; ".join(
-                c["reason"] for c in res.checks if c["reason"])
-            self._audit(run_id, "review_skipped", subtask.id, reviewer=res.reviewer, reason=res.review_notes,
-                        check_state=no_evidence)
-            self._emit("verdict", subtask_id=subtask.id, reviewer=res.reviewer, status=res.review_status,
-                       criteria=[], findings=[res.review_notes])
+                c["reason"] for c in res.checks if c["reason"]
+            )
+            self._audit(
+                run_id,
+                "review_skipped",
+                subtask.id,
+                reviewer=res.reviewer,
+                reason=res.review_notes,
+                check_state=no_evidence,
+            )
+            self._emit(
+                "verdict",
+                subtask_id=subtask.id,
+                reviewer=res.reviewer,
+                status=res.review_status,
+                criteria=[],
+                findings=[res.review_notes],
+            )
             return result, None
         return result, verdict
 
@@ -269,8 +397,17 @@ class ReviewMixin:
         security = res.security or subtask.security is None
         if res.risk != before or security != res.security:
             res.security = security
-            self._audit(run_id, "risk_raised", subtask.id, risk=res.risk, previous=before, reason=res.risk_reason,
-                        review_depth=res.review_depth, security=res.security, files=hits[:20])
+            self._audit(
+                run_id,
+                "risk_raised",
+                subtask.id,
+                risk=res.risk,
+                previous=before,
+                reason=res.risk_reason,
+                review_depth=res.review_depth,
+                security=res.security,
+                files=hits[:20],
+            )
 
     def _reviewer_chain(self, producer: Route, res: SubtaskResult) -> list[Route]:
         reviewers = self.selector.reviewers(producer)
@@ -280,8 +417,7 @@ class ReviewMixin:
 
     def _checks_only(self, run_id: str, subtask: Subtask, res: SubtaskResult) -> None:
         res.review_status = "checks_only"
-        res.review_notes = (f"risk {res.risk}: review depth '{DEPTH_CHECKS}', deterministic checks only, "
-                            "no model review")
+        res.review_notes = f"risk {res.risk}: review depth '{DEPTH_CHECKS}', deterministic checks only, no model review"
         self._audit(run_id, "review_skipped", subtask.id, reason=res.review_notes, risk=res.risk)
 
     def _agent_material(self, res: SubtaskResult) -> str:
@@ -306,8 +442,17 @@ class ReviewMixin:
         others = [r for r in options if r.name != res.reviewer]
         return (others or options or [None])[0]
 
-    def _security_gate(self, run_id: str, subtask: Subtask, producer: Route, task: str, material: str,
-                       res: SubtaskResult, breaker: BudgetBreaker, passed: bool | None) -> bool | None:
+    def _security_gate(
+        self,
+        run_id: str,
+        subtask: Subtask,
+        producer: Route,
+        task: str,
+        material: str,
+        res: SubtaskResult,
+        breaker: BudgetBreaker,
+        passed: bool | None,
+    ) -> bool | None:
         """Run the security reviewer after the normal review for security-relevant subtasks.
 
         A failed normal review is returned as is (the revision comes first). A
@@ -325,8 +470,16 @@ class ReviewMixin:
         res.security_reviewer = route.name
         try:
             outcome, limit = self._call_untruncated(
-                run_id, subtask.id, "security_review", [route], build_security_review_prompt(task, material),
-                self.gate.policy.review_max_tokens, breaker, res, system=SECURITY_REVIEW_SYSTEM_PROMPT)
+                run_id,
+                subtask.id,
+                "security_review",
+                [route],
+                build_security_review_prompt(task, material),
+                self.gate.policy.review_max_tokens,
+                breaker,
+                res,
+                system=SECURITY_REVIEW_SYSTEM_PROMPT,
+            )
         except AllModelsFailed as exc:
             res.security_status, res.security_notes = "reviewer_failed", f"security reviewer failed: {exc}"
             self._audit(run_id, "security_review_skipped", subtask.id, reason=res.security_notes)
@@ -339,9 +492,17 @@ class ReviewMixin:
         verdict = parse_verdict(outcome.response.text)
         res.security_status = "passed" if verdict.passed else "failed"
         res.security_notes = verdict.notes
-        self._audit(run_id, "security_review", subtask.id, reviewer=route.name, reviewer_family=route.family,
-                    producer_family=producer.family, verdict=res.security_status, notes=verdict.notes,
-                    risk=res.risk)
+        self._audit(
+            run_id,
+            "security_review",
+            subtask.id,
+            reviewer=route.name,
+            reviewer_family=route.family,
+            producer_family=producer.family,
+            verdict=res.security_status,
+            notes=verdict.notes,
+            risk=res.risk,
+        )
         if verdict.passed:
             return passed
         res.review_status = "security_failed"

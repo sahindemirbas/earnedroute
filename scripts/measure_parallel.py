@@ -27,8 +27,11 @@ def measure(workers: int, subtasks: int, latency: float) -> tuple[float, str, in
     provider = MockProvider(latency_s=latency)
     providers = {name: provider for name in {r.provider for r in roster.routes}}
     policy = Policy.from_dict({"actions": {"generate": "auto"}, "parallel": {"max_workers": workers}})
-    job = Job(name="independent", goal="", subtasks=tuple(
-        Subtask(f"s{i}", f"Note number {i}.", "extraction") for i in range(subtasks)))
+    job = Job(
+        name="independent",
+        goal="",
+        subtasks=tuple(Subtask(f"s{i}", f"Note number {i}.", "extraction") for i in range(subtasks)),
+    )
     with Memory() as memory:
         orch = Orchestrator(roster, providers, memory=memory, policy=policy, approval=approve_all)
         start = time.perf_counter()

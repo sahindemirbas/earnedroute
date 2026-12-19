@@ -34,8 +34,9 @@ from bench import (  # noqa: E402
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="fetch the pinned public benchmark")
     parser.add_argument("--cache-dir", default=str(CACHE_DIR))
-    parser.add_argument("--write-task-list", action="store_true",
-                        help=f"regenerate {TASK_LIST_FILE.name} from the seeded shuffle")
+    parser.add_argument(
+        "--write-task-list", action="store_true", help=f"regenerate {TASK_LIST_FILE.name} from the seeded shuffle"
+    )
     parser.add_argument("--size", type=int, default=DEFAULT_SAMPLE_SIZE)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     args = parser.parse_args(argv)

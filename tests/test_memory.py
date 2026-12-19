@@ -14,16 +14,19 @@ def test_audit_log_is_persisted_in_sqlite(tmp_path, two_family_roster):
         result = orch.run(simple_job(2, chain=True), run_id="run-test-1")
 
     conn = sqlite3.connect(db)
-    events = [row[0] for row in conn.execute(
-        "SELECT event FROM audit_log WHERE run_id = ? ORDER BY seq", ("run-test-1",))]
+    events = [
+        row[0] for row in conn.execute("SELECT event FROM audit_log WHERE run_id = ? ORDER BY seq", ("run-test-1",))
+    ]
     assert events[0] == "run_started" and events[-1] == "run_finished"
     for expected in ("approval", "routed", "attempt", "model_call", "review", "subtask_finished"):
         assert expected in events
     run = conn.execute("SELECT status, spent_usd, mode FROM runs WHERE run_id = 'run-test-1'").fetchone()
     assert run[0] == "completed" and run[2] == "mock"
     assert run[1] == result.spent_usd > 0
-    rows = conn.execute("SELECT subtask_id, status, route, reviewer FROM subtask_results "
-                        "WHERE run_id = 'run-test-1' ORDER BY subtask_id").fetchall()
+    rows = conn.execute(
+        "SELECT subtask_id, status, route, reviewer FROM subtask_results "
+        "WHERE run_id = 'run-test-1' ORDER BY subtask_id"
+    ).fetchall()
     assert [r[0] for r in rows] == ["s0", "s1"]
     assert all(r[1] == "done" and r[2] and r[3] for r in rows)
     conn.close()
@@ -39,4 +42,5 @@ def test_audit_entries_roundtrip_and_stats(two_family_roster):
     assert all(c.data["simulated"] for c in calls)
     assert sum(c.data["cost_usd"] for c in calls) == result.spent_usd
     from earnedroute.ledger import Ledger
+
     assert [(r.route, r.task_type, r.good) for r in Ledger(memory).rows()] == [("a-small", "extraction", 1)]

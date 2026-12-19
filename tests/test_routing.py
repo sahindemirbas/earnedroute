@@ -21,13 +21,19 @@ GOAL = Job(name="g", goal="Summarise a supplier delivery and draft a note.", sub
 
 # Roster
 
+
 def test_committed_rosters_load():
     mock = load_roster(ROSTER_YAML)
     assert mock.orchestrator == "mock-large-a"
     assert not any(r.enabled for r in mock.routes if r.provider != "mock")
     live = load_roster(LIVE_ROSTER_YAML)
-    assert {r.model_id for r in live.routes} == {"gemini-4-hydrogen", "gemini-3.5-flash-lite", "claude-haiku-5-5",
-                                                 "claude-sonnet-5-5", "claude-opus-5-5"}
+    assert {r.model_id for r in live.routes} == {
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+        "claude-haiku-5-5",
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+    }
     assert live.get("claude-haiku-5-5").input_cost_per_mtok == 0.10
     assert live.orchestrator == "claude-opus-5-5"
 
@@ -37,12 +43,15 @@ def test_roster_has_no_numeric_scores():
         parse_roster({"routes": [{**route("x", "a", 1, 1, 1, ["extraction"]), "scores": {"extraction": 0.9}}]})
 
 
-@pytest.mark.parametrize("bad, message", [
-    ({"default_for": ["poetry"]}, "poetry"),
-    ({"tier": 0}, "tier"),
-    ({"escalate_to": "nobody"}, "nobody"),
-    ({"provider": "acme"}, "provider"),
-])
+@pytest.mark.parametrize(
+    "bad, message",
+    [
+        ({"default_for": ["poetry"]}, "poetry"),
+        ({"tier": 0}, "tier"),
+        ({"escalate_to": "nobody"}, "nobody"),
+        ({"provider": "acme"}, "provider"),
+    ],
+)
 def test_roster_validation_messages(bad, message):
     with pytest.raises(RosterError, match=message):
         parse_roster({"routes": [{**route("x", "a", 1, 1, 1, ["extraction"]), **bad}]})
@@ -54,6 +63,7 @@ def test_per_route_timeout_default_and_override():
 
 
 # Selection
+
 
 def test_fallback_uses_roster_default_in_tier_order(two_family_roster):
     sel = RouteSelector(two_family_roster)
@@ -101,8 +111,10 @@ def test_ledger_reset_and_recovery(two_family_roster):
 def test_escalation_prefers_escalate_to_then_next_tier(two_family_roster):
     sel = RouteSelector(two_family_roster)
     assert sel.escalation(two_family_roster.get("a-small"), "coding").name == "a-large"
-    assert sel.escalation(two_family_roster.get("b-small"), "extraction") is None or \
-        sel.escalation(two_family_roster.get("b-small"), "extraction").tier >= 1
+    assert (
+        sel.escalation(two_family_roster.get("b-small"), "extraction") is None
+        or sel.escalation(two_family_roster.get("b-small"), "extraction").tier >= 1
+    )
 
 
 def test_reviewers_come_from_another_family(two_family_roster):
@@ -111,8 +123,9 @@ def test_reviewers_come_from_another_family(two_family_roster):
 
 
 def test_unavailable_provider_is_not_usable():
-    roster = make_roster(route("live", "x", 1, 1, 1, ["extraction"], provider="openai"),
-                         route("m", "y", 2, 1, 1, ["extraction"]))
+    roster = make_roster(
+        route("live", "x", 1, 1, 1, ["extraction"], provider="openai"), route("m", "y", 2, 1, 1, ["extraction"])
+    )
     sel = RouteSelector(roster, available_providers={"mock"})
     assert sel.choose("extraction")[0].name == "m"
     with pytest.raises(NoRouteError):
@@ -127,6 +140,7 @@ def test_policy_pins_validated():
 
 # Orchestrator assignment
 
+
 def plan_text(*items):
     keys = ("id", "task_type", "route", "brief", "reason")
     return json.dumps({"subtasks": [dict(zip(keys, i, strict=True)) for i in items]})
@@ -136,10 +150,12 @@ def test_assignment_plan_is_validated_strictly(two_family_roster):
     sel = RouteSelector(two_family_roster)
     plan = parse_assignment(plan_text(("a", "extraction", "a-small", "Do a.", "cheap and fine")), sel, 8)
     assert plan[0].route == "a-small" and plan[0].reason == "cheap and fine"
-    for bad in (plan_text(("a", "poetry", "a-small", "x", "y")),
-                plan_text(("a", "extraction", "nobody", "x", "y")),
-                plan_text(*[(f"s{i}", "extraction", "a-small", "x", "y") for i in range(9)]),
-                "not json"):
+    for bad in (
+        plan_text(("a", "poetry", "a-small", "x", "y")),
+        plan_text(("a", "extraction", "nobody", "x", "y")),
+        plan_text(*[(f"s{i}", "extraction", "a-small", "x", "y") for i in range(9)]),
+        "not json",
+    ):
         with pytest.raises(PlanValidationError):
             parse_assignment(bad, sel, 8)
 
@@ -149,15 +165,17 @@ def test_assignment_rejects_demoted_route(two_family_roster):
     for _ in range(3):
         ledger.record("a-small", "extraction", BAD)
     with pytest.raises(PlanValidationError, match="demoted"):
-        parse_assignment(plan_text(("a", "extraction", "a-small", "x", "y")),
-                         RouteSelector(two_family_roster, ledger=ledger), 8)
+        parse_assignment(
+            plan_text(("a", "extraction", "a-small", "x", "y")), RouteSelector(two_family_roster, ledger=ledger), 8
+        )
 
 
 def test_assignment_retries_once_then_fails_clearly(two_family_roster):
     replies = iter(["junk", plan_text(("a", "extraction", "a-small", "Do a.", "ok"))])
     rejected = []
-    planner = AssignmentPlanner(lambda p: next(replies), RouteSelector(two_family_roster),
-                                on_rejected=lambda *a: rejected.append(a))
+    planner = AssignmentPlanner(
+        lambda p: next(replies), RouteSelector(two_family_roster), on_rejected=lambda *a: rejected.append(a)
+    )
     assert [s.id for s in planner.plan(GOAL)] == ["a"] and len(rejected) == 1
     with pytest.raises(PlanningError, match="2 attempts"):
         AssignmentPlanner(lambda p: "junk", RouteSelector(two_family_roster)).plan(GOAL)
@@ -190,6 +208,7 @@ def test_no_orchestrator_route_falls_back_to_roster_default():
 
 
 # Review, grading, escalation
+
 
 def test_cross_family_review_and_good_grade(two_family_roster):
     memory = Memory()
@@ -227,10 +246,18 @@ def test_repeated_bad_results_demote_route_for_that_task_type(two_family_roster)
 
 def test_deterministic_check_runs_before_review(two_family_roster):
     from earnedroute.planner import Subtask
-    job = Job(name="c", goal="", subtasks=(Subtask(id="s", prompt="Task number 1", task_type="extraction",
-                                                   checks=("never",)),))
-    orch = Orchestrator(two_family_roster, {"mock": MockProvider()}, checks={"never": lambda out: "always fails"},
-                        escalation_enabled=False)
+
+    job = Job(
+        name="c",
+        goal="",
+        subtasks=(Subtask(id="s", prompt="Task number 1", task_type="extraction", checks=("never",)),),
+    )
+    orch = Orchestrator(
+        two_family_roster,
+        {"mock": MockProvider()},
+        checks={"never": lambda out: "always fails"},
+        escalation_enabled=False,
+    )
     res = orch.run(job).subtasks[0]
     assert res.review_status == "check_failed" and res.reviewer is None and res.grades == {"a-small": BAD}
 

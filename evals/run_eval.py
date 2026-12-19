@@ -47,11 +47,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="earnedroute evaluation harness")
     parser.add_argument("--mock", action="store_true", help="simulated run, no API keys")
     parser.add_argument("--roster", default=str(HERE.parent / "config" / "roster.yaml"))
-    parser.add_argument("--suite", choices=tuple(SUITES), default=DEFAULT_SUITE,
-                        help="smoke (pipeline check, default), hard (meant to separate models) or all")
+    parser.add_argument(
+        "--suite",
+        choices=tuple(SUITES),
+        default=DEFAULT_SUITE,
+        help="smoke (pipeline check, default), hard (meant to separate models) or all",
+    )
     parser.add_argument("--tasks", default=None, help="a task folder; overrides --suite")
-    parser.add_argument("--strategies", default=",".join(STRATEGIES),
-                        help=f"comma separated subset of {','.join(STRATEGIES)}")
+    parser.add_argument(
+        "--strategies", default=",".join(STRATEGIES), help=f"comma separated subset of {','.join(STRATEGIES)}"
+    )
     parser.add_argument("--limit", type=int, default=None, help="run only the first N tasks")
     parser.add_argument("--out-dir", default=str(HERE))
     parser.add_argument("--repeats", type=int, default=1, help="runs per task and strategy (3 is suggested live)")
@@ -69,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     roster = load_roster(args.roster)
     tasks = load_tasks(args.tasks) if args.tasks else load_suite(HERE, args.suite)
     if args.limit is not None:
-        tasks = tasks[:args.limit]
+        tasks = tasks[: args.limit]
     if args.mock:
         providers = mock_providers(roster, tasks)
     else:
@@ -80,11 +85,21 @@ def main(argv: list[str] | None = None) -> int:
             print("error: no live route is configured for this roster; use --mock", file=sys.stderr)
             return 2
     calls = planned_calls(tasks, strategies, args.repeats)
-    print(f"Evaluation ({'mock' if args.mock else 'live'}, suite {args.suite}): {len(tasks)} tasks x "
-          f"{len(strategies)} strategies x {args.repeats} repeats = {calls} model calls planned")
-    report = run_evaluation(roster, tasks, providers, strategies=strategies, simulated=args.mock,
-                            repeats=args.repeats, max_cost_usd=args.max_cost,
-                            output_dir=Path(args.out_dir) / "output", suite=args.suite)
+    print(
+        f"Evaluation ({'mock' if args.mock else 'live'}, suite {args.suite}): {len(tasks)} tasks x "
+        f"{len(strategies)} strategies x {args.repeats} repeats = {calls} model calls planned"
+    )
+    report = run_evaluation(
+        roster,
+        tasks,
+        providers,
+        strategies=strategies,
+        simulated=args.mock,
+        repeats=args.repeats,
+        max_cost_usd=args.max_cost,
+        output_dir=Path(args.out_dir) / "output",
+        suite=args.suite,
+    )
     md, js = write_report(report, args.out_dir, report_stem(args.suite, args.mock))
     if args.mock:
         print(MOCK_NOTICE)
